@@ -71,6 +71,8 @@ const ASSIGNED: ReadonlyMap<string, number> = new Map([
   ["knowledge-base", 4],
   // The last free slot. With this the palette is exhausted: see EXHAUSTED below.
   ["freeze-protection", 2],
+  // `wire-sheets` (Tridium Niagara, 2026-10-30) is deliberately absent: no
+  // colour is free, so it wears EXHAUSTED until a palette decision is made.
 ]);
 
 /**

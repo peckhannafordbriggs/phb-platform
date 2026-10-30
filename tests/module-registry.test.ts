@@ -58,7 +58,7 @@ const SEEDED_ON_PRODUCTION_BY_HAND = ["change-orders", "bas"] as const;
  * drives. They are in the seed too, so a seed-populated database holds them;
  * the last describe below checks each one has its migration.
  */
-const REGISTERED_BY_OWN_MIGRATION = ["freeze-protection"] as const;
+const REGISTERED_BY_OWN_MIGRATION = ["freeze-protection", "wire-sheets"] as const;
 
 /** Every row the seed writes. One number, so adding a module changes one list above and nothing here. */
 const SEEDED_MODULE_COUNT =

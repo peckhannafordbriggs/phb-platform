@@ -86,6 +86,13 @@ describe("a module with no assignment", () => {
     }
   });
 
+  it("gives Tridium Niagara (wire-sheets) the chrome purple until a colour is decided", () => {
+    // Decision 2026-10-30: no colour was free, so the module takes the fallback.
+    for (const index of [0, 5]) {
+      expect(moduleAccent("wire-sheets", index).fill).toBe("var(--phb-purple)");
+    }
+  });
+
   it("wraps rather than returning undefined when the palette is exhausted", () => {
     const accent = moduleAccent("future", 99);
 

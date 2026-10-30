@@ -61,6 +61,14 @@ const MODULES = [
     icon: "snowflake",
     sortOrder: 500,
   },
+  {
+    key: "wire-sheets",
+    displayName: "Tridium Niagara",
+    description:
+      "Check Niagara wire sheets against the sequence of operations, by project.",
+    icon: "workflow",
+    sortOrder: 600,
+  },
 ];
 
 // From docs/05-database-and-sources.md, so early users are not all choosing
