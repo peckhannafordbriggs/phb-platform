@@ -163,3 +163,7 @@ ds-bundle/
 # The BAS migration export (scripts/bas-migrate-to-azure/export.sql): 87,000
 # readings and the credentials ciphertext. Never committed.
 bas-migration-data/
+
+
+## Wire sheet related
+tests/fixtures/wire-sheets/

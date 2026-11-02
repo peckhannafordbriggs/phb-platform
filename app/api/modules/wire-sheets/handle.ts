@@ -43,3 +43,4 @@ export async function handleWrite<S extends z.ZodType, T>(
 }
 
 export type IdParams = { params: Promise<{ id: string }> };
+export type DocParams = { params: Promise<{ id: string; docId: string }> };

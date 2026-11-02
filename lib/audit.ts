@@ -201,10 +201,14 @@ export type AuditAction =
    * writes one of these in the same transaction, and they are the project's
    * History tab. Metadata always carries `projectId` and the project `name`;
    * an update carries `previousName` and `previousJobNumber` for what changed.
+   * Document rows carry `documentId`, `kind`, `fileName`, `revision` and
+   * `sha256`, never file content: the file is in ws_documents and only there.
    */
   | "ws.project_created"
   | "ws.project_updated"
   | "ws.project_deleted"
+  | "ws.document_uploaded"
+  | "ws.document_deleted"
   | "position.created"
   | "position.updated"
   | "department.created"

@@ -12,10 +12,11 @@ vi.mock("next/navigation", () => ({
   notFound: vi.fn(),
 }));
 
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ProjectList } from "@/app/(modules)/wire-sheets/shell";
-import type { WsProjectSummary } from "@/lib/modules/wire-sheets/types";
+import { DocumentList, ProjectList } from "@/app/(modules)/wire-sheets/shell";
+import type { WsDocumentSummary, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
 
 const ROW: WsProjectSummary = {
   id: "7",
@@ -27,6 +28,21 @@ const ROW: WsProjectSummary = {
   wireSheetCount: 7,
   lastActivityAt: "2026-10-30T17:05:00.000Z",
 };
+
+describe("the client/server boundary", () => {
+  it("ui.tsx exports components only", () => {
+    // A constant exported from a "use client" file reaches a server component
+    // as a stub function. BASE did, on 2026-11-02, and every project link
+    // became "/wire-sheets/1/function() { throw ... }" - a 404 for every tab.
+    // Vitest does not apply the boundary, so this is checked on the source.
+    const source = readFileSync("app/(modules)/wire-sheets/ui.tsx", "utf8");
+    expect(source).toMatch(/^"use client";/);
+    const exported = [...source.matchAll(/^export (?:async )?(\w+) (\w+)/gm)].map((m) => `${m[1]} ${m[2]}`);
+    expect(exported.length).toBeGreaterThan(0);
+    // Types are erased before the boundary exists, so they are allowed.
+    for (const e of exported) expect(e, e).toMatch(/^(function [A-Z]|type )/);
+  });
+});
 
 describe("project list", () => {
   it("says there are no projects rather than showing an empty table", () => {
@@ -48,5 +64,37 @@ describe("project list", () => {
     expect(html).toContain("Former employee");
     // New York time: 17:05Z on 30 October is 1:05 PM there.
     expect(html).toContain("1:05 PM");
+  });
+});
+
+describe("document list", () => {
+  const DOC: WsDocumentSummary = {
+    id: "3",
+    kind: "wire_sheet",
+    fileName: "EF2Logic.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 9257,
+    revision: "9.30.26",
+    parseStatus: "unparsed",
+    read: false,
+    uploadedBy: null,
+    uploadedAt: "2026-11-02T16:00:00.000Z",
+  };
+
+  it("says nothing is uploaded rather than showing empty groups", () => {
+    const html = renderToStaticMarkup(createElement(DocumentList, { projectId: "7", documents: [] }));
+    expect(html).toContain("Nothing uploaded yet");
+    expect(html).not.toContain("Wire sheets (");
+  });
+
+  it("groups by kind, says a file is not read yet, and links the download", () => {
+    const html = renderToStaticMarkup(
+      createElement(DocumentList, { projectId: "7", documents: [{ ...DOC, id: "2", kind: "soo", fileName: "M500.pdf", revision: null }, DOC] }),
+    );
+    expect(html.indexOf("Sequences of operations (1)")).toBeLessThan(html.indexOf("Wire sheets (1)"));
+    expect(html).toContain("Not read yet");
+    expect(html).toContain("rev 9.30.26");
+    expect(html).toContain("PDF · 9 KB · Former employee");
+    expect(html).toContain('href="/api/modules/wire-sheets/projects/7/documents/3/file"');
   });
 });

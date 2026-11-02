@@ -164,6 +164,13 @@ function wsProject(meta: Record<string, unknown>): string {
   return name === null ? "a Tridium Niagara project" : `the Tridium Niagara project "${name}"`;
 }
 
+/** "the wire sheet EF2Logic.pdf", "the SOO M500.pdf (rev 9.2.25)". */
+function wsDocument(meta: Record<string, unknown>): string {
+  const kind = stringField(meta, "kind") === "soo" ? "the SOO" : "the wire sheet";
+  const revision = stringField(meta, "revision");
+  return `${kind} ${stringField(meta, "fileName") ?? "(unnamed)"}${revision === null ? "" : ` (rev ${revision})`}`;
+}
+
 /** The unit's name. Rows written before 2026-10-23 called it "tag". */
 function fpUnit(meta: Record<string, unknown>): string {
   return stringField(meta, "name") ?? stringField(meta, "tag") ?? "a unit";
@@ -594,6 +601,8 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
       : `${actor} ${changes.join(" and ")} on ${wsProject(meta)}`;
   },
   "ws.project_deleted": ({ actor, meta }) => `${actor} deleted ${wsProject(meta)} and its documents`,
+  "ws.document_uploaded": ({ actor, meta }) => `${actor} uploaded ${wsDocument(meta)} to ${wsProject(meta)}`,
+  "ws.document_deleted": ({ actor, meta }) => `${actor} removed ${wsDocument(meta)} from ${wsProject(meta)}`,
 
   "grant.admin_removed": ({ actor, target, module }) =>
     `${actor} removed ${target ?? "an employee"}'s administrator access for ${module}`,
@@ -868,6 +877,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "ws.project_created": "Tridium Niagara project created",
   "ws.project_updated": "Tridium Niagara project changed",
   "ws.project_deleted": "Tridium Niagara project deleted",
+  "ws.document_uploaded": "Tridium Niagara document uploaded",
+  "ws.document_deleted": "Tridium Niagara document removed",
   "position.created": "Position added",
   "position.updated": "Position renamed or hidden",
   "department.created": "Department added",

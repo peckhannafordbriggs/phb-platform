@@ -1,9 +1,11 @@
 import { CheckCircle2, Circle } from "lucide-react";
 import { notFound } from "next/navigation";
+import { WIRE_SHEETS_PATH as BASE } from "@/lib/modules/wire-sheets/constants";
+import { listDocuments } from "@/lib/modules/wire-sheets/documents";
 import { getProject, getProjectHistory } from "@/lib/modules/wire-sheets/projects";
 import type { WsProject } from "@/lib/modules/wire-sheets/types";
-import { WsShell, formatAt, plural, requireAccess } from "../../shell";
-import { BASE, Button, Card, Empty, Label } from "../../ui";
+import { DocumentList, WsShell, formatAt, plural, requireAccess } from "../../shell";
+import { Button, Card, Empty, Label, UploadPanel } from "../../ui";
 
 export const dynamic = "force-dynamic";
 
@@ -24,10 +26,10 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     <WsShell project={project}>
       {view === "analyze" && <Analyze project={project} />}
       {view === "documents" && (
-        <Card>
-          <Label>Documents</Label>
-          <Empty>Uploading SOOs and wire sheets is the next milestone.</Empty>
-        </Card>
+        <>
+          <UploadPanel projectId={project.id} />
+          <DocumentList projectId={project.id} documents={await listDocuments(project.id)} />
+        </>
       )}
       {view === "history" && <History projectId={project.id} />}
     </WsShell>

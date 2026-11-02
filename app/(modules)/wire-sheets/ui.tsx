@@ -1,21 +1,26 @@
 "use client";
 
-import { Loader2, Plus } from "lucide-react";
+import { Loader2, Plus, Upload } from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import type { WsProject } from "@/lib/modules/wire-sheets/types";
+import { useRef, useState, useTransition } from "react";
+import { WIRE_SHEETS_PATH as BASE } from "@/lib/modules/wire-sheets/constants";
+import type { WsDocumentSummary, WsProject } from "@/lib/modules/wire-sheets/types";
+import type { DocumentKind } from "@/lib/modules/wire-sheets/vocab";
 
 /**
  * Every client piece of the Tridium Niagara screens, in one file: the API
- * call, the small surfaces, the tab bar and the two project forms. Server
+ * calls, the small surfaces, the tab bar, the project forms, upload and
+ * remove. Server
  * pieces are in ./shell.tsx.
+ *
+ * Export components only. Any other value exported from a "use client" file
+ * reaches a server component as a stub function, not the value
+ * (tests/ws-views.test.tsx holds this file to it).
  *
  * Colour rule: this module's identity is the chrome purple, so purple never
  * carries state here. State is teal, orange or maroon, always with words.
  */
-
-export const BASE = "/wire-sheets";
 
 // ---------------------------------------------------------------------------
 // API
@@ -23,17 +28,22 @@ export const BASE = "/wire-sheets";
 
 type CallResult<T> = { ok: true; data: T } | { ok: false; message: string };
 
-/** A write to the module API. Returns the server's own sentence on a refusal, never throws. */
+/**
+ * A write to the module API: JSON, or a FormData upload. Returns the server's
+ * own sentence on a refusal, never throws.
+ */
 async function call<T = unknown>(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<CallResult<T>> {
+  const json = body !== undefined && !(body instanceof FormData);
   try {
     const res = await fetch(`/api/modules/wire-sheets${path}`, {
       method,
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: json ? { "content-type": "application/json" } : undefined,
+      body: body === undefined ? undefined : json ? JSON.stringify(body) : (body as FormData),
     });
-    const json = (await res.json().catch(() => null)) as { data: T } | { error: { message: string } } | null;
-    if (res.ok && json && "data" in json) return { ok: true, data: json.data };
-    if (json && "error" in json) return { ok: false, message: json.error.message };
+    const out = (await res.json().catch(() => null)) as { data: T } | { error: { message: string } } | null;
+    if (res.ok && out && "data" in out) return { ok: true, data: out.data };
+    if (out && "error" in out) return { ok: false, message: out.error.message };
+    if (res.status === 413) return { ok: false, message: "The file is over the 25 MB limit." };
     return { ok: false, message: "Something went wrong. Try again." };
   } catch {
     return { ok: false, message: "Could not reach the platform. Check your connection and try again." };
@@ -104,6 +114,19 @@ export function Button({
       {children}
     </button>
   );
+}
+
+export type Tone = "ok" | "warn" | "bad" | "neutral";
+const PILL: Record<Tone, string> = {
+  ok: "bg-[color-mix(in_srgb,var(--phb-teal)_22%,transparent)] text-[var(--phb-teal-ink)]",
+  warn: "bg-[color-mix(in_srgb,var(--phb-orange)_20%,transparent)] text-[var(--phb-orange-ink)]",
+  bad: "bg-[color-mix(in_srgb,var(--phb-maroon)_12%,transparent)] text-[var(--phb-maroon)]",
+  neutral: "bg-[var(--neutral-100)] text-[var(--muted)]",
+};
+
+/** A state, always in words. */
+export function Pill({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+  return <span className={"inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[0.6875rem] font-medium " + PILL[tone]}>{children}</span>;
 }
 
 const INPUT =
@@ -264,5 +287,152 @@ export function ProjectActions({ project }: { project: WsProject }) {
         Delete
       </Button>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Documents
+// ---------------------------------------------------------------------------
+
+const KINDS: Array<{ value: DocumentKind; label: string; hint: string }> = [
+  { value: "wire_sheet", label: "Wire sheets", hint: "Workbench wire sheet exports (PDF) or screenshots (PNG)" },
+  { value: "soo", label: "Sequence of operations", hint: "Mechanical sheets or the full drawing set (PDF)" },
+];
+
+/**
+ * Pick the kind, optionally a revision, then drop or choose files. Several
+ * files go up one after another, one request each, and each reports for itself.
+ */
+export function UploadPanel({ projectId }: { projectId: string }) {
+  const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
+  const [kind, setKind] = useState<DocumentKind>("wire_sheet");
+  const [revision, setRevision] = useState("");
+  const [over, setOver] = useState(false);
+  const [results, setResults] = useState<Array<{ name: string; ok: boolean; message: string }>>([]);
+  const [pending, startTransition] = useTransition();
+
+  function send(files: File[]) {
+    if (files.length === 0) return;
+    setResults([]);
+    startTransition(async () => {
+      for (const file of files) {
+        const form = new FormData();
+        form.set("file", file);
+        form.set("kind", kind);
+        if (revision.trim() !== "") form.set("revision", revision.trim());
+        const r = await call<WsDocumentSummary>("POST", `/projects/${projectId}/documents`, form);
+        setResults((prev) => [...prev, { name: file.name, ok: r.ok, message: r.ok ? "uploaded" : r.message }]);
+      }
+      if (input.current) input.current.value = "";
+      router.refresh();
+    });
+  }
+
+  return (
+    <Card>
+      <Label>Upload</Label>
+      <div className="flex flex-wrap items-end gap-3">
+        <div role="radiogroup" aria-label="Document kind" className="flex rounded-[var(--radius-control)] border border-[var(--border)] bg-white p-0.5">
+          {KINDS.map((k) => (
+            <button
+              key={k.value}
+              type="button"
+              role="radio"
+              aria-checked={kind === k.value}
+              title={k.hint}
+              onClick={() => setKind(k.value)}
+              className={
+                "h-8 rounded-[calc(var(--radius-control)-2px)] px-3 text-[0.8125rem] " +
+                (kind === k.value ? "bg-[var(--neutral-100)] font-medium text-[var(--foreground)]" : "text-[var(--muted)] hover:text-[var(--foreground)]")
+              }
+            >
+              {k.label}
+            </button>
+          ))}
+        </div>
+        <label className="flex w-44 flex-col gap-1 text-[0.75rem] text-[var(--muted)]">
+          Revision (optional)
+          <input value={revision} onChange={(e) => setRevision(e.target.value)} placeholder="9.2.25" className={INPUT + " font-mono"} />
+        </label>
+      </div>
+
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          send([...e.dataTransfer.files]);
+        }}
+        className={
+          "mt-3 flex flex-col items-center gap-2 rounded-[var(--radius-control)] border border-dashed px-4 py-6 text-center text-[0.8125rem] text-[var(--muted)] transition-colors " +
+          (over ? "border-[var(--module-accent)] bg-[var(--neutral-50)]" : "border-[var(--border)]")
+        }
+      >
+        <Upload size={18} aria-hidden="true" />
+        <span>
+          Drop {kind === "soo" ? "SOO" : "wire sheet"} files here, or{" "}
+          <button type="button" className="font-medium text-[var(--foreground)] underline" onClick={() => input.current?.click()} disabled={pending}>
+            choose files
+          </button>
+          . PDF or PNG, up to 25 MB each.
+        </span>
+        <input ref={input} type="file" multiple accept="application/pdf,image/png,.pdf,.png" className="sr-only" onChange={(e) => send([...(e.target.files ?? [])])} />
+        {pending && <span>Uploading…</span>}
+      </div>
+
+      {results.length > 0 && (
+        <ul className="mt-3 flex flex-col gap-1 text-[0.8125rem]">
+          {results.map((r, i) => (
+            <li key={`${r.name}-${i}`} className={r.ok ? "" : "text-[var(--phb-maroon)]"}>
+              <span className="font-medium">{r.name}</span>: {r.message}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+/** "Remove", then "Confirm remove" in the same place. History keeps the file's name and hash. */
+export function RemoveDocument({ projectId, documentId }: { projectId: string; documentId: string }) {
+  const router = useRouter();
+  const [armed, setArmed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  const cls = "px-2 text-[0.75rem] text-[var(--muted)] hover:text-[var(--foreground)]";
+
+  if (!armed) {
+    return (
+      <button type="button" className={cls} onClick={() => setArmed(true)}>
+        Remove
+      </button>
+    );
+  }
+  return (
+    <span className="flex items-center">
+      <button type="button" className={cls} onClick={() => setArmed(false)}>
+        Keep
+      </button>
+      <button
+        type="button"
+        disabled={pending}
+        className={cls + " font-medium !text-[var(--phb-maroon)]"}
+        onClick={() =>
+          startTransition(async () => {
+            const r = await call("DELETE", `/projects/${projectId}/documents/${documentId}`);
+            if (!r.ok) return setError(r.message);
+            router.refresh();
+          })
+        }
+      >
+        Confirm remove
+      </button>
+      <Problem text={error} />
+    </span>
   );
 }
