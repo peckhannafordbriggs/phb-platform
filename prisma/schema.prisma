@@ -79,6 +79,9 @@ model Employee {
   fpProjectsReviewed  FpProject[]   @relation("FpProjectReviewedBy")
   fpEquipmentUpdated  FpEquipment[] @relation("FpEquipmentUpdatedBy")
 
+  wsProjectsCreated   WsProject[]  @relation("WsProjectCreatedBy")
+  wsDocumentsUploaded WsDocument[] @relation("WsDocumentUploadedBy")
+
   @@index([status])
   @@index([departmentId])
   @@index([positionId])
@@ -812,4 +815,61 @@ model FpEquipment {
 
   @@index([projectId])
   @@map("fp_equipment")
+}
+
+// ---------------------------------------------------------------------------
+// Tridium Niagara wire sheet reviews (ws_). Module key `wire-sheets`. Engineers
+// upload a sequence of operations and Workbench wire sheet exports; the
+// platform stores the files and what it read from them, because no other
+// system holds them together. Closed vocabularies are text with CHECK
+// constraints in the migration, matching lib/modules/wire-sheets/vocab.ts.
+// History is the audit log, as in Freeze Protection.
+// ---------------------------------------------------------------------------
+
+/// A review project. Every employee with the module grant sees every project
+model WsProject {
+  id          BigInt    @id @default(autoincrement())
+  name        String
+  /// Optional: a review is not always tied to one job number
+  jobNumber   String?   @map("job_number")
+  createdById String?   @map("created_by_id") @db.Uuid
+  createdBy   Employee? @relation("WsProjectCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  documents WsDocument[]
+
+  @@index([createdAt(sort: Desc)])
+  @@map("ws_projects")
+}
+
+/// An uploaded file, kept byte for byte, and what the parser read from it. Never select `content` in a list
+model WsDocument {
+  id            BigInt    @id @default(autoincrement())
+  projectId     BigInt    @map("project_id")
+  project       WsProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// soo | wire_sheet
+  kind          String
+  fileName      String    @map("file_name")
+  /// application/pdf | image/png, from the file's first bytes, never the browser's claim
+  mimeType      String    @map("mime_type")
+  sizeBytes     Int       @map("size_bytes")
+  /// Lowercase hex. The same file twice in one project is refused
+  sha256        String
+  content       Bytes
+  /// What the engineer calls this revision, e.g. "9.2.25". Free text
+  revision      String?
+  /// parsed | partial | unparsed | failed
+  parseStatus   String    @map("parse_status")
+  /// What the parser read (a wire sheet's blocks and wires, or an SOO's text). Null exactly when parsing failed
+  parsed        Json?
+  parseError    String?   @map("parse_error")
+  parserVersion Int?      @map("parser_version")
+  uploadedById  String?   @map("uploaded_by_id") @db.Uuid
+  uploadedBy    Employee? @relation("WsDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  uploadedAt    DateTime  @default(now()) @map("uploaded_at") @db.Timestamptz(3)
+
+  @@unique([projectId, sha256])
+  @@index([projectId])
+  @@map("ws_documents")
 }
