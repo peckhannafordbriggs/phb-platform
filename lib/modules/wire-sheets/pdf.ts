@@ -4,7 +4,7 @@
  * at the TOP-left and y growing downwards (the way the page is looked at).
  *
  * This is the only file that knows pdf.js exists. Everything that interprets a
- * page (./wire-sheet.ts, and the SOO reader in milestone 6) takes `PdfPage`
+ * page (./wire-sheet.ts, ./soo-text.ts) takes `PdfPage`
  * values and is a pure function, so it is tested without a PDF and cannot
  * reach the network or the filesystem.
  *

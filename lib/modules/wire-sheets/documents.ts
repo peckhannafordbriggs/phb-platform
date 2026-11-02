@@ -7,6 +7,7 @@ import { MAX_UPLOAD_BYTES, WIRE_SHEETS_MODULE_KEY as moduleKey } from "./constan
 import { readPdf } from "./pdf";
 import { type WsResult, cleanText, fail, isUniqueViolation, ok, parseId } from "./result";
 import type { UploadFields } from "./schemas";
+import { SOO_TEXT_VERSION, type SooText, readSooText } from "./soo-text";
 import type { WsDocumentDigest, WsDocumentSummary } from "./types";
 import type { DocumentKind, MimeType, ParseStatus } from "./vocab";
 import { WIRE_SHEET_PARSER_VERSION, type WireSheetParse, parseWireSheet, wireSheetStatus } from "./wire-sheet";
@@ -15,15 +16,15 @@ import { WIRE_SHEET_PARSER_VERSION, type WireSheetParse, parseWireSheet, wireShe
  * Uploaded documents. The original bytes are kept exactly as uploaded
  * (`ws_documents.content`), and what the parser read is stored beside them.
  *
- * A wire sheet PDF is read during the upload (well under a second for a
- * Workbench export). A file that cannot be read is still stored, as `failed`
- * with the reason. `parser_version` records which parser read a file; a file
- * with none, or an older one, can be read again. SOOs are stored unread until
- * their reader exists (milestone 6).
+ * A PDF is read during the upload: a wire sheet for its blocks, wires and links
+ * (well under a second for a Workbench export), an SOO for its text (about
+ * 1.5 s for the 3024 x 2160 M5.00 sheet). A file that cannot be read is still
+ * stored, as `failed` with the reason. `parser_version` records which parser
+ * read a file; a file with none, or an older one, can be read again.
  */
 
 /** The parser version per kind, or null where no reader exists yet. */
-const READER_VERSION: Record<DocumentKind, number | null> = { wire_sheet: WIRE_SHEET_PARSER_VERSION, soo: null };
+const READER_VERSION: Record<DocumentKind, number | null> = { wire_sheet: WIRE_SHEET_PARSER_VERSION, soo: SOO_TEXT_VERSION };
 
 /** The file's type from its first bytes. The browser's declared type and the file name are not trusted. */
 export function sniffMimeType(bytes: Uint8Array): MimeType | null {
@@ -49,7 +50,13 @@ export async function readDocument(kind: DocumentKind, mimeType: MimeType, bytes
     return { parseStatus: "unparsed", parsed: { kind }, parseError: null, parserVersion: version === null ? null : version };
   }
   try {
-    const parse = parseWireSheet(await readPdf(bytes));
+    const pages = await readPdf(bytes);
+    if (kind === "soo") {
+      const text = readSooText(pages);
+      // No text at all is a scan: stored, nothing to read.
+      return { parseStatus: text.characters === 0 ? "unparsed" : "parsed", parsed: text as unknown as Prisma.InputJsonValue, parseError: null, parserVersion: version };
+    }
+    const parse = parseWireSheet(pages);
     return { parseStatus: wireSheetStatus(parse), parsed: parse as unknown as Prisma.InputJsonValue, parseError: null, parserVersion: version };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -75,8 +82,13 @@ const SUMMARY_SELECT = {
 type SummaryRow = Prisma.WsDocumentGetPayload<{ select: typeof SUMMARY_SELECT }>;
 
 function digest(d: SummaryRow): WsDocumentDigest | null {
-  const p = d.parsed as unknown as WireSheetParse | null;
-  if (d.kind !== "wire_sheet" || d.parserVersion === null || p === null || !Array.isArray(p.blocks)) return null;
+  if (d.parserVersion === null || d.parsed === null) return null;
+  if (d.kind === "soo") {
+    const s = d.parsed as unknown as SooText;
+    return Array.isArray(s.paragraphs) && s.characters > 0 ? { kind: "soo", pages: s.pages, paragraphs: s.paragraphs.length } : null;
+  }
+  const p = d.parsed as unknown as WireSheetParse;
+  if (!Array.isArray(p.blocks) || p.blocks.length === 0) return null;
   return {
     kind: "wire_sheet",
     folderPath: p.folderPath,
@@ -123,14 +135,14 @@ export async function listDocuments(rawProjectId: string): Promise<WsDocumentSum
 export async function getParsedDocument(
   rawProjectId: string,
   rawId: string,
-): Promise<{ summary: WsDocumentSummary; wireSheet: WireSheetParse | null } | null> {
+): Promise<{ summary: WsDocumentSummary; parsed: WireSheetParse | SooText | null } | null> {
   const projectId = parseId(rawProjectId);
   const id = parseId(rawId);
   if (projectId === null || id === null) return null;
   const row = await prisma.wsDocument.findFirst({ where: { id, projectId }, select: SUMMARY_SELECT });
   if (row === null) return null;
   const summary = toSummary(row);
-  return { summary, wireSheet: summary.digest === null ? null : (row.parsed as unknown as WireSheetParse) };
+  return { summary, parsed: summary.digest === null ? null : (row.parsed as unknown as WireSheetParse | SooText) };
 }
 
 /** The original file. Scoped to its project, so an id from another project is a 404. */
@@ -232,7 +244,6 @@ export async function readAgain(actorId: string, rawProjectId: string, rawId: st
     select: { kind: true, mimeType: true, content: true, fileName: true, revision: true, sha256: true, project: { select: { name: true } } },
   });
   if (d === null) return fail("not_found", "Document not found.");
-  if (READER_VERSION[d.kind as DocumentKind] === null) return fail("invalid", "Reading SOOs is not built yet.");
 
   const reading = await readDocument(d.kind as DocumentKind, d.mimeType as MimeType, d.content);
   logFailedRead(reading, actorId, rawProjectId);

@@ -16,11 +16,11 @@ import { WIRE_SHEET_PARSER_VERSION } from "@/lib/modules/wire-sheets/wire-sheet"
 import { getProjectHistory } from "@/lib/modules/wire-sheets/projects";
 import type { WsDocumentSummary, WsProject, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
 import { createEmployee, disconnectDb, grantModule, resetDb, testDb } from "./db";
-import { PNG_BYTES, wireSheetFixture } from "./ws-fixtures";
+import { PNG_BYTES, textPdf, wireSheetFixture } from "./ws-fixtures";
 
 /**
  * Tridium Niagara documents: upload, list, download, remove (milestone 4), and
- * reading wire sheets at upload or again on request (milestone 5).
+ * reading at upload or again on request: wire sheets (milestone 5), SOOs (6).
  */
 
 const authMock = vi.mocked(auth);
@@ -117,7 +117,7 @@ describe("upload", () => {
     expect(row.parserVersion).toBe(WIRE_SHEET_PARSER_VERSION);
 
     const detail = await getParsedDocument(p.id, doc.id);
-    expect(detail?.wireSheet?.wires).toHaveLength(13);
+    expect(detail?.parsed?.kind === "wire_sheet" && detail.parsed.wires).toHaveLength(13);
 
     const listed = await data<WsProjectSummary[]>(await projects.GET());
     expect(listed[0]).toMatchObject({ wireSheetCount: 1, sooCount: 0 });
@@ -152,11 +152,21 @@ describe("upload", () => {
     expect(doc).toMatchObject({ mimeType: "image/png", parseStatus: "unparsed", read: true, canReadAgain: false, digest: null });
   });
 
-  it("stores an SOO unread until its reader exists", async () => {
+  it("reads an SOO for its text", async () => {
     await signIn(true);
     const p = await newProject();
-    const doc = await data<WsDocumentSummary>(await upload(p.id, { kind: "soo", file: { bytes: wireSheetFixture("EF1.pdf"), name: "M500.pdf" } }));
-    expect(doc).toMatchObject({ kind: "soo", parseStatus: "unparsed", read: false, canReadAgain: false, digest: null });
+    const bytes = textPdf(["EXHAUST FAN EF-2", "THE FAN SHALL RUN ANYTIME THE ZONE TEMPERATURE EXCEEDS ITS COOLING SETPOINT."]);
+    const doc = await data<WsDocumentSummary>(await upload(p.id, { kind: "soo", file: { bytes, name: "M500.pdf" } }));
+    expect(doc).toMatchObject({ kind: "soo", parseStatus: "parsed", read: true, canReadAgain: false, digest: { kind: "soo", pages: 1, paragraphs: 1 } });
+    const detail = await getParsedDocument(p.id, doc.id);
+    expect(detail?.parsed?.kind === "soo" && detail.parsed.paragraphs[0]!.text).toContain("THE FAN SHALL RUN");
+  });
+
+  it("an SOO with no text is a scan: stored, nothing to read", async () => {
+    await signIn(true);
+    const p = await newProject();
+    const doc = await data<WsDocumentSummary>(await upload(p.id, { kind: "soo", file: { bytes: textPdf([]), name: "scan.pdf" } }));
+    expect(doc).toMatchObject({ parseStatus: "unparsed", read: true, digest: null });
   });
 
   it("stores a broken PDF as failed, with the reason", async () => {
@@ -263,13 +273,21 @@ describe("read again", () => {
     expect(latest!.sentence).toContain('read the wire sheet EF2Logic.pdf again on the Tridium Niagara project "Seton" (parsed)');
   });
 
-  it("refuses to read an SOO before its reader exists, and a document from another project", async () => {
+  it("reads an SOO uploaded before SOOs were read", async () => {
+    await signIn(true);
+    const p = await newProject();
+    const doc = await data<WsDocumentSummary>(await upload(p.id, { kind: "soo", file: { bytes: textPdf(["EXHAUST FAN EF-2"]), name: "M500.pdf" } }));
+    await testDb.wsDocument.update({ where: { id: BigInt(doc.id) }, data: { parseStatus: "unparsed", parsed: { kind: "soo" }, parserVersion: null } });
+    const res = await document.POST(json("POST"), docCtx(p.id, doc.id));
+    expect(await data<WsDocumentSummary>(res)).toMatchObject({ parseStatus: "parsed", read: true, digest: { kind: "soo", paragraphs: 1 } });
+  });
+
+  it("404s a document from another project", async () => {
     await signIn(true);
     const p = await newProject("A");
     const other = await newProject("B");
-    const soo = await data<WsDocumentSummary>(await upload(p.id, { kind: "soo", file: { bytes: wireSheetFixture("EF1.pdf"), name: "M500.pdf" } }));
-    expect((await document.POST(json("POST"), docCtx(p.id, soo.id))).status).toBe(422);
-    expect((await document.POST(json("POST"), docCtx(other.id, soo.id))).status).toBe(404);
+    const doc = await data<WsDocumentSummary>(await upload(p.id, { kind: "wire_sheet", file: ef2() }));
+    expect((await document.POST(json("POST"), docCtx(other.id, doc.id))).status).toBe(404);
   });
 });
 

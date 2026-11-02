@@ -211,6 +211,12 @@ export type AuditAction =
   | "ws.document_deleted"
   /** A stored document read again by a newer parser. Carries the new `parseStatus`. */
   | "ws.document_read"
+  /**
+   * One analysis run, written when it ends. Carries `analysisId`,
+   * `equipment`, the document ids in scope, `model`, the outcome `status`
+   * and the count of `requirements` kept. Never the SOO text or the answer.
+   */
+  | "ws.analysis_run"
   | "position.created"
   | "position.updated"
   | "department.created"

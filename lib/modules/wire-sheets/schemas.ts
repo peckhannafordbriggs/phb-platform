@@ -25,6 +25,14 @@ export const uploadFieldsSchema = z.strictObject({
   revision: name.nullable().optional(),
 });
 
+/** One analysis: the equipment as the SOO names it, one SOO, and the wire sheets that implement it. */
+export const startAnalysisSchema = z.strictObject({
+  equipment: z.string().max(100),
+  sooDocumentId: z.string().regex(/^[1-9]\d{0,18}$/),
+  wireSheetDocumentIds: z.array(z.string().regex(/^[1-9]\d{0,18}$/)).max(20),
+});
+
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 export type UploadFields = z.infer<typeof uploadFieldsSchema>;
+export type StartAnalysisInput = z.infer<typeof startAnalysisSchema>;

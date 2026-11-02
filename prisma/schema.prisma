@@ -81,6 +81,7 @@ model Employee {
 
   wsProjectsCreated   WsProject[]  @relation("WsProjectCreatedBy")
   wsDocumentsUploaded WsDocument[] @relation("WsDocumentUploadedBy")
+  wsAnalysesStarted   WsAnalysis[] @relation("WsAnalysisCreatedBy")
 
   @@index([status])
   @@index([departmentId])
@@ -838,6 +839,7 @@ model WsProject {
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   documents WsDocument[]
+  analyses  WsAnalysis[]
 
   @@index([createdAt(sort: Desc)])
   @@map("ws_projects")
@@ -869,7 +871,60 @@ model WsDocument {
   uploadedBy    Employee? @relation("WsDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
   uploadedAt    DateTime  @default(now()) @map("uploaded_at") @db.Timestamptz(3)
 
+  analyses WsAnalysis[]
+
   @@unique([projectId, sha256])
   @@index([projectId])
   @@map("ws_documents")
+}
+
+/// One analysis run: which equipment, which documents, which model, and how it went. Milestone 7 extracts requirements; 8 compares them
+model WsAnalysis {
+  id             BigInt      @id @default(autoincrement())
+  projectId      BigInt      @map("project_id")
+  project        WsProject   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// As the engineer typed it, e.g. "EF-2"
+  equipment      String
+  /// Null when the SOO was removed after the run. The requirements keep their quotes
+  sooDocumentId  BigInt?     @map("soo_document_id")
+  sooDocument    WsDocument? @relation(fields: [sooDocumentId], references: [id], onDelete: SetNull)
+  /// The wire sheet document ids in scope, as strings. Kept as data, not keys: a removed sheet must not erase the record
+  wireSheetIds   Json        @map("wire_sheet_ids")
+  /// extracting | extracted | failed
+  status         String
+  model          String
+  promptVersion  Int         @map("prompt_version")
+  /// Tokens in and out, as the API reported them
+  usage          Json?
+  /// What went wrong, in a sentence a person can act on
+  error          String?
+  /// Requirements the model gave whose quote is not in the SOO: refused, kept here so the refusal is visible
+  rejected       Json?
+  createdById    String?     @map("created_by_id") @db.Uuid
+  createdBy      Employee?   @relation("WsAnalysisCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt     DateTime?   @map("finished_at") @db.Timestamptz(3)
+
+  requirements WsRequirement[]
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@map("ws_analyses")
+}
+
+/// One requirement the SOO states for the equipment, with the words it was read from
+model WsRequirement {
+  id          BigInt     @id @default(autoincrement())
+  analysisId  BigInt     @map("analysis_id")
+  analysis    WsAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  ordinal     Int
+  /// One of REQUIREMENT_CATEGORIES in lib/modules/wire-sheets/vocab.ts
+  category    String
+  text        String
+  /// The SOO paragraph the quote is from, e.g. "P46"
+  paragraphId String     @map("paragraph_id")
+  /// Verbatim from the SOO. Code checked it is there before this row was written
+  quote       String
+
+  @@unique([analysisId, ordinal])
+  @@map("ws_requirements")
 }

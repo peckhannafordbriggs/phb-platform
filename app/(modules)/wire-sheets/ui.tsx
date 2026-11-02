@@ -5,7 +5,7 @@ import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { WIRE_SHEETS_PATH as BASE } from "@/lib/modules/wire-sheets/constants";
-import type { WsDocumentSummary, WsProject } from "@/lib/modules/wire-sheets/types";
+import type { WsAnalysis, WsDocumentSummary, WsProject } from "@/lib/modules/wire-sheets/types";
 import type { DocumentKind } from "@/lib/modules/wire-sheets/vocab";
 
 /**
@@ -446,5 +446,93 @@ export function DocumentActions({ projectId, documentId, canReadAgain }: { proje
       )}
       <Problem text={error} />
     </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Analyze
+// ---------------------------------------------------------------------------
+
+type Option = { id: string; label: string };
+
+/** "EF-2" from "/Control Logic/EF-2": a sheet's folder is usually named for its equipment. */
+const folderName = (path: string | null) => path?.split("/").filter(Boolean).at(-1) ?? null;
+
+/**
+ * The scope bar: equipment as the SOO names it, the SOO, and the wire sheets
+ * that implement it. Typing an equipment name ticks the sheets whose folder
+ * carries that name, until a sheet is ticked by hand.
+ */
+export function AnalyzeForm({ projectId, soos, sheets }: { projectId: string; soos: Option[]; sheets: Array<Option & { folder: string | null }> }) {
+  const router = useRouter();
+  const [equipment, setEquipment] = useState("");
+  const [soo, setSoo] = useState(soos[0]?.id ?? "");
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  const matching = new Set(sheets.filter((s) => equipment.trim() !== "" && folderName(s.folder)?.toLowerCase() === equipment.trim().toLowerCase()).map((s) => s.id));
+  const chosen = picked ?? matching;
+  const suggestions = [...new Set(sheets.map((s) => folderName(s.folder)).filter((f): f is string => f !== null))];
+
+  const toggle = (id: string) => {
+    const next = new Set(chosen);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  };
+
+  return (
+    <Card>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setError(null);
+          startTransition(async () => {
+            const r = await call<WsAnalysis>("POST", `/projects/${projectId}/analyses`, { equipment, sooDocumentId: soo, wireSheetDocumentIds: [...chosen] });
+            if (!r.ok) return setError(r.message);
+            router.push(`${BASE}/${projectId}?analysis=${r.data.id}`, { scroll: false });
+            router.refresh();
+          });
+        }}
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex w-48 flex-col gap-1 text-[0.75rem] text-[var(--muted)]">
+            Equipment
+            <input required list="ws-equipment" value={equipment} onChange={(e) => setEquipment(e.target.value)} placeholder="EF-2" className={INPUT + " font-mono"} />
+            <datalist id="ws-equipment">
+              {suggestions.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </label>
+          <label className="flex min-w-[14rem] flex-1 flex-col gap-1 text-[0.75rem] text-[var(--muted)]">
+            Sequence of operations
+            <select value={soo} onChange={(e) => setSoo(e.target.value)} className={INPUT}>
+              {soos.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button type="submit" variant="primary" disabled={pending}>
+            {pending ? "Analyzing…" : "Analyze"}
+          </Button>
+        </div>
+        <fieldset className="flex flex-wrap gap-x-4 gap-y-1 text-[0.8125rem]">
+          <legend className="mb-1 text-[0.75rem] text-[var(--muted)]">Wire sheets</legend>
+          {sheets.map((s) => (
+            <label key={s.id} className="flex items-center gap-1.5">
+              <input type="checkbox" checked={chosen.has(s.id)} onChange={() => toggle(s.id)} />
+              {s.label}
+            </label>
+          ))}
+        </fieldset>
+        {pending && <p className="text-[0.75rem] text-[var(--muted)]">Reading the SOO for {equipment.trim() || "the equipment"}. This takes up to a minute.</p>}
+        <Problem text={error} />
+      </form>
+    </Card>
   );
 }

@@ -9,7 +9,8 @@ import {
   WIRE_SHEETS_MODULE_KEY,
   WIRE_SHEETS_MODULE_NAME,
 } from "@/lib/modules/wire-sheets/constants";
-import type { WsDocumentSummary, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
+import type { WsAnalysis, WsDocumentSummary, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
+import type { SooText } from "@/lib/modules/wire-sheets/soo-text";
 import type { ParseStatus } from "@/lib/modules/wire-sheets/vocab";
 import type { WireSheetParse } from "@/lib/modules/wire-sheets/wire-sheet";
 import { Card, DocumentActions, Empty, Label, Pill, ProjectActions, type Tone, Tabs } from "./ui";
@@ -135,9 +136,12 @@ const status = (d: WsDocumentSummary) => (d.read ? STATUS[d.parseStatus] : { ton
 /** What was read, in one line. */
 function digestLine(d: WsDocumentSummary): string | null {
   if (d.parseStatus === "failed") return d.parseError;
-  if (d.read && d.parseStatus === "unparsed") return "A screenshot. Stored; reading images is not built yet.";
+  if (d.read && d.parseStatus === "unparsed") {
+    return d.mimeType === "image/png" ? "A screenshot. Stored; reading images is not built yet." : "No text or drawing in this PDF. It may be a scan.";
+  }
   const g = d.digest;
   if (g === null) return null;
+  if (g.kind === "soo") return `${plural(g.pages, "page")} · ${plural(g.paragraphs, "paragraph")}`;
   return [g.folderPath, plural(g.blocks, "block"), plural(g.wires, "wire"), plural(g.links, "link")].filter(Boolean).join(" · ");
 }
 
@@ -194,10 +198,11 @@ export function DocumentList({ projectId, documents, selected = null }: { projec
 }
 
 /**
- * Everything read from one wire sheet. This is the evidence a review will cite,
- * so it is shown in full, to be checked against Workbench before trusting it.
+ * Everything read from one document. This is the evidence a review will cite,
+ * so it is shown in full, to be checked against the drawing or Workbench
+ * before anything is built on it.
  */
-export function WireSheetDetail({ projectId, summary, parse }: { projectId: string; summary: WsDocumentSummary; parse: WireSheetParse }) {
+export function DocumentDetail({ projectId, summary, parsed }: { projectId: string; summary: WsDocumentSummary; parsed: WireSheetParse | SooText }) {
   const s = status(summary);
   const at = (r: { block: string; slot: string }) => `${r.block}.${r.slot}`;
   const th = "px-2 py-1 font-normal text-[var(--muted)]";
@@ -216,14 +221,56 @@ export function WireSheetDetail({ projectId, summary, parse }: { projectId: stri
           <p className="truncate text-[0.875rem] font-medium">{summary.fileName}</p>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-[var(--muted)]">
             <Pill tone={s.tone}>{s.word}</Pill>
-            <span className="font-mono">{parse.folderPath ?? "Folder not found on the sheet"}</span>
-            {parse.exportedOn !== null && <span>exported {parse.exportedOn}</span>}
+            {parsed.kind === "soo" ? (
+              <span>{digestLine(summary)}</span>
+            ) : (
+              <>
+                <span className="font-mono">{parsed.folderPath ?? "Folder not found on the sheet"}</span>
+                {parsed.exportedOn !== null && <span>exported {parsed.exportedOn}</span>}
+              </>
+            )}
           </p>
         </div>
         <Link href={`${BASE}/${projectId}/documents`} scroll={false} className="text-[var(--muted)] hover:text-[var(--foreground)]">
           Close
         </Link>
       </div>
+      {parsed.kind === "soo" ? <SooParagraphs text={parsed} /> : <WireSheetSections parse={parsed} at={at} th={th} td={td} section={section} />}
+    </Card>
+  );
+}
+
+/** An SOO's paragraphs in reading order, each with the id a requirement will quote it by. */
+function SooParagraphs({ text }: { text: SooText }) {
+  return (
+    <ol className="flex max-h-[70vh] flex-col gap-2 overflow-auto border-t border-[var(--divider-soft)] pt-3">
+      {text.paragraphs.map((p) => (
+        <li key={p.id} className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-2">
+          <span className="font-mono text-[var(--muted)]" title={`Page ${p.page}, ${p.x} from the left, ${p.y} from the top`}>
+            {p.id}
+          </span>
+          <span className="whitespace-pre-line">{p.text}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function WireSheetSections({
+  parse,
+  at,
+  th,
+  td,
+  section,
+}: {
+  parse: WireSheetParse;
+  at: (r: { block: string; slot: string }) => string;
+  th: string;
+  td: string;
+  section: (title: string, body: React.ReactNode, open?: boolean) => React.ReactNode;
+}) {
+  return (
+    <>
       {parse.warnings.length > 0 && (
         <ul className="mb-3 list-disc pl-5 text-[var(--phb-orange-ink)]">
           {parse.warnings.map((w) => (
@@ -306,6 +353,102 @@ export function WireSheetDetail({ projectId, summary, parse }: { projectId: stri
             ))}
           </ul>,
         )}
+    </>
+  );
+}
+
+const RUN: Record<WsAnalysis["status"], { tone: Tone; word: string }> = {
+  extracting: { tone: "neutral", word: "Running" },
+  extracted: { tone: "ok", word: "Requirements found" },
+  failed: { tone: "bad", word: "Did not finish" },
+  stalled: { tone: "bad", word: "Stopped responding" },
+};
+
+/**
+ * One run: its scope, what the SOO requires of the equipment, each with the
+ * words it came from, and any answer code refused. Earlier runs are links.
+ */
+export function AnalysisView({ projectId, analysis, earlier }: { projectId: string; analysis: WsAnalysis; earlier: WsAnalysis[] }) {
+  const run = RUN[analysis.status];
+  const th = "px-2 py-1.5 font-normal text-[var(--muted)]";
+  const td = "px-2 py-1.5 align-top border-t border-[var(--divider-soft)]";
+  const soo = analysis.soo === null ? "a removed SOO" : `${analysis.soo.fileName}${analysis.soo.revision === null ? "" : ` rev ${analysis.soo.revision}`}`;
+  const sheets = analysis.wireSheets.map((w) => w.fileName ?? "a removed sheet");
+
+  return (
+    <Card padding="p-0" className="overflow-hidden">
+      <div className="px-5 pt-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-[0.9375rem] font-medium">{analysis.equipment}</span>
+          <Pill tone={run.tone}>{run.word}</Pill>
+          {analysis.status === "extracted" && <span className="text-[0.8125rem]">{plural(analysis.requirements.length, "requirement")}</span>}
+        </div>
+        <p className="mt-1 text-[0.75rem] text-[var(--muted)]">
+          {soo} · {sheets.length === 0 ? "no wire sheets" : sheets.join(", ")} · {analysis.createdBy ?? "Former employee"} · {formatAt(analysis.createdAt)} · {analysis.model}
+        </p>
+        {analysis.error !== null && <p className="mt-2 text-[0.8125rem] text-[var(--phb-maroon)]">{analysis.error}</p>}
+        {analysis.status === "stalled" && <p className="mt-2 text-[0.8125rem] text-[var(--phb-maroon)]">The run never reported back. Run it again.</p>}
+        {analysis.status === "extracted" && (
+          <p className="mt-2 text-[0.75rem] text-[var(--muted)]">Each requirement quotes the SOO, and the platform checked every quote is there. Comparing them with the wire sheets is the next milestone.</p>
+        )}
+      </div>
+
+      {analysis.requirements.length > 0 && (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-[0.8125rem]">
+            <thead>
+              <tr>
+                <th className={th + " pl-5"}>#</th>
+                <th className={th}>Kind</th>
+                <th className={th}>Requirement</th>
+                <th className={th + " pr-5"}>From the SOO</th>
+              </tr>
+            </thead>
+            <tbody>
+              {analysis.requirements.map((r) => (
+                <tr key={r.ordinal}>
+                  <td className={td + " pl-5 font-mono text-[var(--muted)]"}>{r.ordinal}</td>
+                  <td className={td + " whitespace-nowrap text-[var(--muted)]"}>{r.category.replace("_", " ")}</td>
+                  <td className={td}>{r.text}</td>
+                  <td className={td + " pr-5 text-[0.75rem] text-[var(--muted)]"}>
+                    <span className="font-mono">{r.paragraphId}</span> &ldquo;{r.quote}&rdquo;
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {analysis.rejected.length > 0 && (
+        <details className="mx-5 mt-3 border-t border-[var(--divider-soft)] pt-2 text-[0.75rem]">
+          <summary className="cursor-pointer text-[var(--phb-orange-ink)]">
+            {plural(analysis.rejected.length, "answer")} left out: the quote could not be found in the SOO
+          </summary>
+          <ul className="mt-2 flex flex-col gap-1.5">
+            {analysis.rejected.map((r, i) => (
+              <li key={i}>
+                {r.text} <span className="text-[var(--muted)]">({r.reason} Quoted: &ldquo;{r.quote}&rdquo;)</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {earlier.length > 0 && (
+        <div className="mt-3 border-t border-[var(--divider-soft)] px-5 py-3 text-[0.75rem]">
+          <span className="text-[var(--muted)]">Earlier runs: </span>
+          {earlier.map((a, i) => (
+            <span key={a.id}>
+              {i > 0 && <span className="text-[var(--muted)]"> · </span>}
+              <Link href={`${BASE}/${projectId}?analysis=${a.id}`} scroll={false} className="hover:underline">
+                {a.equipment}, {formatAt(a.createdAt)}
+              </Link>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="h-5" />
     </Card>
   );
 }

@@ -5,7 +5,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
  * CIP shape. Routes turn a code into a status with WS_ERROR_STATUS and nothing else.
  */
 
-export type WsErrorCode = "not_found" | "invalid" | "duplicate_file" | "too_large" | "unsupported_file";
+export type WsErrorCode = "not_found" | "invalid" | "duplicate_file" | "too_large" | "unsupported_file" | "busy" | "not_configured";
 
 export type WsResult<T> = { ok: true; data: T } | { ok: false; code: WsErrorCode; message: string };
 
@@ -15,6 +15,8 @@ export const WS_ERROR_STATUS: Record<WsErrorCode, number> = {
   duplicate_file: 409,
   too_large: 413,
   unsupported_file: 415,
+  busy: 409,
+  not_configured: 503,
 };
 
 export const ok = <T>(data: T): WsResult<T> => ({ ok: true, data });

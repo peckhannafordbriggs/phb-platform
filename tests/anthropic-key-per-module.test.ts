@@ -118,6 +118,7 @@ const stripComments = (source: string) =>
 
 const CHANGE_ORDER_TREES = ["lib/modules/change-orders", "app/(modules)/change-orders"];
 const BAS_TREES = ["lib/modules/bas", "app/(modules)/bas"];
+const WIRE_SHEETS_TREES = ["lib/modules/wire-sheets", "app/(modules)/wire-sheets", "app/api/modules/wire-sheets"];
 
 async function readTrees(trees: string[]): Promise<Array<{ file: string; code: string }>> {
   const out: Array<{ file: string; code: string }> = [];
@@ -149,6 +150,17 @@ describe("nothing under either module reads the other module's key", () => {
     }
   });
 
+  it("Tridium Niagara code names only its own key, and only through its own reader", async () => {
+    const files = await readTrees(WIRE_SHEETS_TREES);
+    expect(files.length).toBeGreaterThan(10);
+    for (const { file, code } of files) {
+      expect(code, file).not.toMatch(/(?<!(CO_|NIAGARA_))ANTHROPIC_API_KEY/);
+      expect(code, file).not.toMatch(/CO_ANTHROPIC_API_KEY/);
+      expect(code, file).not.toMatch(/\breadAnthropicApiKey\b|\breadChangeOrderAnthropic|\breadAnalyzeEnv\b/);
+      expect(code, file).not.toMatch(/process\.env/);
+    }
+  });
+
   it("BAS code never names CO_ANTHROPIC_API_KEY or the change-order reader", async () => {
     for (const { file, code } of await readTrees(BAS_TREES)) {
       expect(code, file).not.toMatch(/CO_ANTHROPIC_API_KEY/);
@@ -163,7 +175,7 @@ describe("nothing under either module reads the other module's key", () => {
     // BAS key; under BAS it is a second, implicit route to the same key. Both
     // modules pass `apiKey` on every construction.
     let clients = 0;
-    for (const { file, code } of await readTrees([...CHANGE_ORDER_TREES, ...BAS_TREES])) {
+    for (const { file, code } of await readTrees([...CHANGE_ORDER_TREES, ...BAS_TREES, ...WIRE_SHEETS_TREES])) {
       const constructions = code.match(/new Anthropic\s*\(/g) ?? [];
       const explicit = code.match(/new Anthropic\s*\(\s*\{[^}]*\bapiKey\b/g) ?? [];
       expect(explicit.length, `${file}: every new Anthropic(...) must pass apiKey`).toBe(

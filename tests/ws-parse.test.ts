@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { type PdfPage, type Segment, readPdf } from "@/lib/modules/wire-sheets/pdf";
+import { normalizeForMatch, readSooText } from "@/lib/modules/wire-sheets/soo-text";
 import { decodeSlotPath, parseWireSheet, wireSheetStatus } from "@/lib/modules/wire-sheets/wire-sheet";
-import { WIRE_SHEET_FIXTURES, wireSheetFixture } from "./ws-fixtures";
+import { WIRE_SHEET_FIXTURES, textPdf, wireSheetFixture } from "./ws-fixtures";
 
 /**
  * The wire sheet parser against Workbench's real output.
@@ -196,5 +197,38 @@ describe("helpers", () => {
   it("decodes Niagara's $xx escapes", () => {
     expect(decodeSlotPath("slot:/Control$20Logic/Unit$20Heaters")).toBe("/Control Logic/Unit Heaters");
     expect(decodeSlotPath("slot:/Control$20Logic/EF$2d2")).toBe("/Control Logic/EF-2");
+  });
+});
+
+describe("SOO text", () => {
+  it("reads lines into a paragraph with its page and position", async () => {
+    const soo = readSooText(await readPdf(textPdf(["EXHAUST FAN - EF-2", "THE UNIT SHALL MAINTAIN A COOLING", "SETPOINT OF 104 DEG F (ADJ.)."])));
+    expect(soo.paragraphs).toHaveLength(1);
+    expect(soo.paragraphs[0]).toMatchObject({ id: "P1", page: 1, x: 72 });
+    expect(normalizeForMatch(soo.paragraphs[0]!.text)).toContain("maintain a cooling setpoint of 104 deg f");
+  });
+
+  it("splits text that is far apart into separate paragraphs, in reading order", () => {
+    const t = (str: string, x: number, y: number) => ({ str, x, y, width: str.length * 5, height: 9 });
+    const page: PdfPage = {
+      number: 1,
+      width: 3024,
+      height: 2160,
+      rects: [],
+      segments: [],
+      // Two columns: right column first in the content stream, to show order is rebuilt.
+      texts: [t("RIGHT COLUMN FIRST LINE", 1600, 100), t("RIGHT COLUMN SECOND LINE", 1600, 112), t("LEFT COLUMN", 100, 100), t("A DIAGRAM LABEL", 100, 900)],
+    };
+    const soo = readSooText([page]);
+    expect(soo.paragraphs.map((p) => p.text)).toEqual(["LEFT COLUMN", "A DIAGRAM LABEL", "RIGHT COLUMN FIRST LINE\nRIGHT COLUMN SECOND LINE"]);
+  });
+
+  it("a PDF with no text has zero characters", async () => {
+    expect(readSooText(await readPdf(textPdf([]))).characters).toBe(0);
+  });
+
+  it("folds case, spacing, line breaks, dashes and bullets for quote matching", () => {
+    expect(normalizeForMatch("EXHAUST FAN \u2013 TEMPERATURE\nCONTROLLED  (EF-2)")).toBe("exhaust fan - temperature controlled (ef-2)");
+    expect(normalizeForMatch("\u2022\nCONTINUOUS OPERATION")).toBe("continuous operation");
   });
 });

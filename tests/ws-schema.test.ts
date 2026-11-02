@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { MAX_UPLOAD_BYTES } from "@/lib/modules/wire-sheets/constants";
-import { DOCUMENT_KINDS, MIME_TYPES, PARSE_STATUSES } from "@/lib/modules/wire-sheets/vocab";
+import { ANALYSIS_STATUSES, DOCUMENT_KINDS, MIME_TYPES, PARSE_STATUSES, REQUIREMENT_CATEGORIES } from "@/lib/modules/wire-sheets/vocab";
 import { createEmployee, disconnectDb, resetDb, testDb } from "./db";
 
 /**
@@ -26,6 +26,8 @@ describe("closed vocabularies agree with the database", () => {
     ["ws_documents_kind_check", DOCUMENT_KINDS],
     ["ws_documents_mime_type_check", MIME_TYPES],
     ["ws_documents_parse_status_check", PARSE_STATUSES],
+    ["ws_analyses_status_check", ANALYSIS_STATUSES],
+    ["ws_requirements_category_check", REQUIREMENT_CATEGORIES],
   ] as const)("%s", async (constraint, values) => {
     expect(listed(await constraintDef(constraint))).toEqual([...values].sort());
   });

@@ -15,8 +15,9 @@ vi.mock("next/navigation", () => ({
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DocumentList, ProjectList } from "@/app/(modules)/wire-sheets/shell";
-import type { WsDocumentSummary, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
+import { AnalysisView, DocumentDetail, DocumentList, ProjectList } from "@/app/(modules)/wire-sheets/shell";
+import { AnalyzeForm } from "@/app/(modules)/wire-sheets/ui";
+import type { WsAnalysis, WsDocumentSummary, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
 
 const ROW: WsProjectSummary = {
   id: "7",
@@ -131,5 +132,106 @@ describe("read again and failures", () => {
     expect(html.match(/Read again/g)).toHaveLength(1);
     expect(html).toContain("Could not be read");
     expect(html).toContain("Invalid PDF structure");
+  });
+});
+
+describe("an SOO", () => {
+  const SOO: WsDocumentSummary = {
+    id: "5",
+    kind: "soo",
+    fileName: "M500.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 470803,
+    revision: "9.2.25",
+    parseStatus: "parsed",
+    parseError: null,
+    read: true,
+    canReadAgain: false,
+    digest: { kind: "soo", pages: 1, paragraphs: 318 },
+    uploadedBy: "Dana Whitfield",
+    uploadedAt: "2026-11-02T16:00:00.000Z",
+  };
+
+  it("says how much text was read and links its detail", () => {
+    const html = renderToStaticMarkup(createElement(DocumentList, { projectId: "7", documents: [SOO] }));
+    expect(html).toContain("1 page · 318 paragraphs");
+    expect(html).toContain('href="/wire-sheets/7/documents?doc=5"');
+  });
+
+  it("shows each paragraph under the id a requirement will quote it by", () => {
+    const html = renderToStaticMarkup(
+      createElement(DocumentDetail, {
+        projectId: "7",
+        summary: { ...SOO, digest: { kind: "soo", pages: 1, paragraphs: 1 } },
+        parsed: {
+          kind: "soo",
+          parserVersion: 1,
+          pages: 1,
+          characters: 60,
+          paragraphs: [{ id: "P46", page: 1, x: 446, y: 758, text: "CONTINUOUS OPERATION: THE UNIT SHALL MAINTAIN A COOLING\nSETPOINT OF 104°F (ADJ.)." }],
+        },
+      }),
+    );
+    expect(html).toContain("P46");
+    expect(html).toContain("SETPOINT OF 104°F (ADJ.).");
+    expect(html).toContain("Page 1, 446 from the left, 758 from the top");
+  });
+});
+
+describe("analyze", () => {
+  const RUN: WsAnalysis = {
+    id: "9",
+    equipment: "EF-2",
+    soo: { id: "5", fileName: "M500.pdf", revision: "9.2.25" },
+    wireSheets: [{ id: "3", fileName: "EF2Logic.pdf" }, { id: "4", fileName: null }],
+    status: "extracted",
+    model: "claude-opus-5-5",
+    error: null,
+    createdBy: "Dana Whitfield",
+    createdAt: "2026-11-02T17:00:00.000Z",
+    finishedAt: "2026-11-02T17:00:40.000Z",
+    requirements: [{ ordinal: 1, category: "failure_position", text: "The damper fails open.", paragraphId: "P49", quote: "THE DAMPER POSITION OF FAILURE SHALL BE OPEN" }],
+    rejected: [{ text: "Alarm on high temperature.", paragraphId: "P48", quote: "HIGH TEMP ALARM", reason: "The quote is not in P48." }],
+  };
+
+  it("shows each requirement with the SOO words it came from, the refused answers, the scope and earlier runs", () => {
+    const html = renderToStaticMarkup(createElement(AnalysisView, { projectId: "7", analysis: RUN, earlier: [{ ...RUN, id: "8", equipment: "EF-1" }] }));
+    expect(html).toContain("Requirements found");
+    expect(html).toContain("1 requirement");
+    expect(html).toContain("failure position");
+    expect(html).toContain("The damper fails open.");
+    expect(html).toContain("P49");
+    expect(html).toContain("THE DAMPER POSITION OF FAILURE SHALL BE OPEN");
+    expect(html).toContain("1 answer left out: the quote could not be found in the SOO");
+    expect(html).toContain("M500.pdf rev 9.2.25 · EF2Logic.pdf, a removed sheet");
+    expect(html).toContain('href="/wire-sheets/7?analysis=8"');
+  });
+
+  it("says why a run did not finish, and that a stalled run should be run again", () => {
+    const failed = renderToStaticMarkup(
+      createElement(AnalysisView, { projectId: "7", analysis: { ...RUN, status: "failed", error: "The SOO does not mention AHU-9.", requirements: [], rejected: [] }, earlier: [] }),
+    );
+    expect(failed).toContain("Did not finish");
+    expect(failed).toContain("The SOO does not mention AHU-9.");
+    expect(failed).not.toContain("<table");
+    const stalled = renderToStaticMarkup(createElement(AnalysisView, { projectId: "7", analysis: { ...RUN, status: "stalled", requirements: [], rejected: [] }, earlier: [] }));
+    expect(stalled).toContain("Run it again.");
+  });
+
+  it("the form offers each sheet's folder as an equipment name and lists every sheet", () => {
+    const html = renderToStaticMarkup(
+      createElement(AnalyzeForm, {
+        projectId: "7",
+        soos: [{ id: "5", label: "M500.pdf rev 9.2.25" }],
+        sheets: [
+          { id: "3", label: "EF2Logic.pdf", folder: "/Control Logic/EF-2" },
+          { id: "4", label: "sheet.png", folder: null },
+        ],
+      }),
+    );
+    expect(html).toContain('<option value="EF-2">');
+    expect(html).toContain("M500.pdf rev 9.2.25");
+    expect(html).toContain("EF2Logic.pdf");
+    expect(html).toContain("sheet.png");
   });
 });

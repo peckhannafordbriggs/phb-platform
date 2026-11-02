@@ -1,11 +1,12 @@
 import { CheckCircle2, Circle } from "lucide-react";
 import { notFound } from "next/navigation";
 import { WIRE_SHEETS_PATH as BASE } from "@/lib/modules/wire-sheets/constants";
+import { listAnalyses } from "@/lib/modules/wire-sheets/analyses";
 import { getParsedDocument, listDocuments } from "@/lib/modules/wire-sheets/documents";
 import { getProject, getProjectHistory } from "@/lib/modules/wire-sheets/projects";
-import type { WsProject } from "@/lib/modules/wire-sheets/types";
-import { DocumentList, WireSheetDetail, WsShell, formatAt, plural, requireAccess } from "../../shell";
-import { Button, Card, Empty, Label, UploadPanel } from "../../ui";
+import type { WsDocumentSummary } from "@/lib/modules/wire-sheets/types";
+import { AnalysisView, DocumentDetail, DocumentList, WsShell, formatAt, plural, requireAccess } from "../../shell";
+import { AnalyzeForm, Button, Card, Empty, Label, UploadPanel } from "../../ui";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export default async function ProjectPage({
   searchParams,
 }: {
   params: Promise<{ projectId: string; tab?: string[] }>;
-  searchParams: Promise<{ doc?: string }>;
+  searchParams: Promise<{ doc?: string; analysis?: string }>;
 }) {
   await requireAccess();
   const { projectId, tab = [] } = await params;
@@ -30,7 +31,7 @@ export default async function ProjectPage({
 
   return (
     <WsShell project={project}>
-      {view === "analyze" && <Analyze project={project} />}
+      {view === "analyze" && <Analyze projectId={project.id} analysisId={(await searchParams).analysis} />}
       {view === "documents" && <Documents projectId={project.id} doc={(await searchParams).doc} />}
       {view === "history" && <History projectId={project.id} />}
     </WsShell>
@@ -38,45 +39,52 @@ export default async function ProjectPage({
 }
 
 /**
- * Until the review is built (milestones 7 and 8 of docs/niagara-plan.md) this
- * says what the project has and what a review needs, so the tab is not blank.
+ * The scope bar and the selected run (?analysis=, or the newest). Until the
+ * project has an SOO with text and a wire sheet, a checklist says what to upload.
  */
-function Analyze({ project }: { project: WsProject }) {
-  const checks = [
-    project.sooCount > 0
-      ? { done: true, text: `${plural(project.sooCount, "sequence of operations", "sequences of operations")} uploaded` }
-      : { done: false, text: "Upload the sequence of operations" },
-    project.wireSheetCount > 0
-      ? { done: true, text: `${plural(project.wireSheetCount, "wire sheet")} uploaded` }
-      : { done: false, text: "Upload at least one Workbench wire sheet PDF" },
-  ];
-  return (
-    <Card>
-      <Label>Analyze</Label>
-      <ul className="flex flex-col gap-2 text-[0.8125rem]">
-        {checks.map((c) => (
-          <li key={c.text} className="flex items-center gap-2">
-            {c.done ? (
-              <CheckCircle2 size={16} className="text-[var(--phb-teal-ink)]" aria-label="Done" />
-            ) : (
-              <Circle size={16} className="text-[var(--muted)]" aria-label="Not yet" />
-            )}
-            {c.text}
-          </li>
-        ))}
-      </ul>
-      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-[var(--divider-soft)] pt-4">
-        <Button variant="primary" disabled>
-          Analyze
+async function Analyze({ projectId, analysisId }: { projectId: string; analysisId: string | undefined }) {
+  const [documents, analyses] = await Promise.all([listDocuments(projectId), listAnalyses(projectId)]);
+  const label = (d: WsDocumentSummary) => `${d.fileName}${d.revision === null ? "" : ` rev ${d.revision}`}`;
+  const soos = documents.filter((d) => d.kind === "soo" && d.digest !== null);
+  const sheets = documents.filter((d) => d.kind === "wire_sheet");
+  const selected = analyses.find((a) => a.id === analysisId) ?? analyses[0];
+
+  if (soos.length === 0 || sheets.length === 0) {
+    const checks = [
+      { done: soos.length > 0, text: soos.length > 0 ? "A sequence of operations with text" : "Upload the sequence of operations (a PDF with text)" },
+      { done: sheets.length > 0, text: sheets.length > 0 ? plural(sheets.length, "wire sheet") : "Upload at least one Workbench wire sheet PDF" },
+    ];
+    return (
+      <Card>
+        <Label>Analyze</Label>
+        <ul className="flex flex-col gap-2 text-[0.8125rem]">
+          {checks.map((c) => (
+            <li key={c.text} className="flex items-center gap-2">
+              {c.done ? (
+                <CheckCircle2 size={16} className="text-[var(--phb-teal-ink)]" aria-label="Done" />
+              ) : (
+                <Circle size={16} className="text-[var(--muted)]" aria-label="Not yet" />
+              )}
+              {c.text}
+            </li>
+          ))}
+        </ul>
+        <Button href={`${BASE}/${projectId}/documents`} className="mt-4">
+          Go to Documents
         </Button>
-        <span className="text-[0.8125rem] text-[var(--muted)]">Comparing the SOO with the wire sheets is not built yet.</span>
-        {!checks.every((c) => c.done) && (
-          <Button href={`${BASE}/${project.id}/documents`} className="ml-auto">
-            Go to Documents
-          </Button>
-        )}
-      </div>
-    </Card>
+      </Card>
+    );
+  }
+
+  return (
+    <>
+      <AnalyzeForm
+        projectId={projectId}
+        soos={soos.map((d) => ({ id: d.id, label: label(d) }))}
+        sheets={sheets.map((d) => ({ id: d.id, label: label(d), folder: d.digest?.kind === "wire_sheet" ? d.digest.folderPath : null }))}
+      />
+      {selected !== undefined && <AnalysisView projectId={projectId} analysis={selected} earlier={analyses.filter((a) => a.id !== selected.id)} />}
+    </>
   );
 }
 
@@ -84,7 +92,7 @@ function Analyze({ project }: { project: WsProject }) {
 async function Documents({ projectId, doc }: { projectId: string; doc: string | undefined }) {
   const [documents, detail] = await Promise.all([listDocuments(projectId), doc === undefined ? null : getParsedDocument(projectId, doc)]);
   const list = <DocumentList projectId={projectId} documents={documents} selected={detail?.summary.id ?? null} />;
-  if (detail?.wireSheet == null) {
+  if (detail?.parsed == null) {
     return (
       <>
         <UploadPanel projectId={projectId} />
@@ -98,7 +106,7 @@ async function Documents({ projectId, doc }: { projectId: string; doc: string | 
         <UploadPanel projectId={projectId} />
         {list}
       </div>
-      <WireSheetDetail projectId={projectId} summary={detail.summary} parse={detail.wireSheet} />
+      <DocumentDetail projectId={projectId} summary={detail.summary} parsed={detail.parsed} />
     </div>
   );
 }

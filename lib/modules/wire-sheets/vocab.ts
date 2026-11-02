@@ -20,3 +20,26 @@ export type MimeType = (typeof MIME_TYPES)[number];
  */
 export const PARSE_STATUSES = ["parsed", "partial", "unparsed", "failed"] as const;
 export type ParseStatus = (typeof PARSE_STATUSES)[number];
+
+/**
+ * extracting: the model is reading the SOO.
+ * extracted:  requirements are stored (milestone 7 ends here).
+ * failed:     the run stopped; `error` says why.
+ */
+export const ANALYSIS_STATUSES = ["extracting", "extracted", "failed"] as const;
+export type AnalysisStatus = (typeof ANALYSIS_STATUSES)[number];
+
+/** What kind of behaviour a requirement describes. The model picks one; the screen groups by it. */
+export const REQUIREMENT_CATEGORIES = [
+  "mode",
+  "setpoint",
+  "control",
+  "timing",
+  "alarm",
+  "interlock",
+  "safety",
+  "failure_position",
+  "monitoring",
+  "other",
+] as const;
+export type RequirementCategory = (typeof REQUIREMENT_CATEGORIES)[number];

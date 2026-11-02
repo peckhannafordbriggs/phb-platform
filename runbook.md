@@ -11344,3 +11344,39 @@ review after any later change.
 **Fix.** Review again: remove the review signature, then a different engineer
 signs. The unit's History, or Admin → Audit filtered to Freeze Protection,
 shows what changed and who changed it.
+
+## Tridium Niagara Analyze says it could not connect to the Anthropic API
+
+**Symptom.** Analyze ends in *Did not finish* with *Could not connect to the
+Anthropic API (CODE).* within a few seconds. Before 2026-11-02 the screen said
+only *The model could not be reached: Connection error.*
+
+**Cause.** The request never reached Anthropic, so the key and the prompt are
+not involved. The code in brackets is the network's own:
+
+- `SELF_SIGNED_CERT_IN_CHAIN`, `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`,
+  `UNABLE_TO_VERIFY_LEAF_SIGNATURE`: a company firewall is inspecting HTTPS and
+  presenting its own certificate. Browsers trust it through Windows; Node does
+  not, by default.
+- `ENOTFOUND`, `ETIMEDOUT`, `ECONNREFUSED`, `ECONNRESET`: no route to
+  `api.anthropic.com`, usually a proxy or firewall rule, or no network.
+
+**Check, from the repository folder** (needs no key; a status of 401 means the
+network is fine):
+
+```
+node -e "fetch('https://api.anthropic.com/v1/models').then(r=>console.log('reached Anthropic, status',r.status)).catch(e=>console.log('failed:',e.cause?.code||e.cause||e))"
+```
+
+If BAS Analyze answers questions on the same machine, the network is fine and
+the problem is elsewhere: compare `NIAGARA_ANTHROPIC_API_KEY` with
+`ANTHROPIC_API_KEY` in `.env.local`.
+
+**Fix.** For a certificate code: make Node trust the company's root
+certificate. On Node 22.15 or newer, start the dev server with
+`NODE_USE_SYSTEM_CA=1` set, which uses the Windows certificate store. On older
+Node, export the root certificate as a `.pem` file (IT can provide it) and set
+`NODE_EXTRA_CA_CERTS` to its path. Either way restart `npm run dev`, and never
+set `NODE_TLS_REJECT_UNAUTHORIZED=0`, which turns checking off for everything.
+For a route code: ask IT to allow `api.anthropic.com` on port 443. Production
+runs in Azure and is not behind the office network.
