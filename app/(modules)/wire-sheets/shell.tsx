@@ -11,7 +11,8 @@ import {
 } from "@/lib/modules/wire-sheets/constants";
 import type { WsDocumentSummary, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
 import type { ParseStatus } from "@/lib/modules/wire-sheets/vocab";
-import { Card, Empty, Label, Pill, ProjectActions, RemoveDocument, type Tone, Tabs } from "./ui";
+import type { WireSheetParse } from "@/lib/modules/wire-sheets/wire-sheet";
+import { Card, DocumentActions, Empty, Label, Pill, ProjectActions, type Tone, Tabs } from "./ui";
 
 /**
  * Every server piece of the Tridium Niagara screens: the grant check, the
@@ -129,9 +130,19 @@ const STATUS: Record<ParseStatus, { tone: Tone; word: string }> = {
   unparsed: { tone: "neutral", word: "Nothing to read" },
   failed: { tone: "bad", word: "Could not be read" },
 };
+const status = (d: WsDocumentSummary) => (d.read ? STATUS[d.parseStatus] : { tone: "neutral" as const, word: "Not read yet" });
 
-/** A project's documents, SOOs above wire sheets. Download and remove on each row. */
-export function DocumentList({ projectId, documents }: { projectId: string; documents: WsDocumentSummary[] }) {
+/** What was read, in one line. */
+function digestLine(d: WsDocumentSummary): string | null {
+  if (d.parseStatus === "failed") return d.parseError;
+  if (d.read && d.parseStatus === "unparsed") return "A screenshot. Stored; reading images is not built yet.";
+  const g = d.digest;
+  if (g === null) return null;
+  return [g.folderPath, plural(g.blocks, "block"), plural(g.wires, "wire"), plural(g.links, "link")].filter(Boolean).join(" · ");
+}
+
+/** A project's documents, SOOs above wire sheets. A name opens what was read from it. */
+export function DocumentList({ projectId, documents, selected = null }: { projectId: string; documents: WsDocumentSummary[]; selected?: string | null }) {
   const groups = [
     { title: "Sequences of operations", docs: documents.filter((d) => d.kind === "soo") },
     { title: "Wire sheets", docs: documents.filter((d) => d.kind === "wire_sheet") },
@@ -150,34 +161,151 @@ export function DocumentList({ projectId, documents }: { projectId: string; docu
           </p>
           <ul>
             {g.docs.map((d) => {
-              const s = d.read ? STATUS[d.parseStatus] : { tone: "neutral" as const, word: "Not read yet" };
+              const s = status(d);
+              const line = digestLine(d);
               return (
-                <li key={d.id} className="flex items-start gap-3 border-t border-[var(--divider-soft)] px-5 py-2.5">
+                <li key={d.id} className={"flex items-start gap-3 border-t border-[var(--divider-soft)] px-5 py-2.5 " + (d.id === selected ? "bg-[var(--neutral-50)]" : "")}>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-[0.8125rem] font-medium">{d.fileName}</span>
+                      {d.digest !== null ? (
+                        <Link href={`${BASE}/${projectId}/documents?doc=${d.id}`} scroll={false} className="truncate text-[0.8125rem] font-medium hover:underline">
+                          {d.fileName}
+                        </Link>
+                      ) : (
+                        <span className="truncate text-[0.8125rem] font-medium">{d.fileName}</span>
+                      )}
                       {d.revision !== null && <span className="font-mono text-[0.75rem] text-[var(--muted)]">rev {d.revision}</span>}
                       <Pill tone={s.tone}>{s.word}</Pill>
                     </div>
+                    {line !== null && <p className="mt-0.5 truncate text-[0.75rem] text-[var(--muted)]">{line}</p>}
                     <p className="text-[0.6875rem] text-[var(--muted)]">
                       {d.mimeType === "image/png" ? "PNG" : "PDF"} · {formatBytes(d.sizeBytes)} · {d.uploadedBy ?? "Former employee"} · {formatAt(d.uploadedAt)}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <a
-                      href={`/api/modules/wire-sheets/projects/${projectId}/documents/${d.id}/file`}
-                      className="px-2 text-[0.75rem] text-[var(--muted)] hover:text-[var(--foreground)]"
-                    >
-                      Download
-                    </a>
-                    <RemoveDocument projectId={projectId} documentId={d.id} />
-                  </div>
+                  <DocumentActions projectId={projectId} documentId={d.id} canReadAgain={d.canReadAgain} />
                 </li>
               );
             })}
           </ul>
         </div>
       ))}
+    </Card>
+  );
+}
+
+/**
+ * Everything read from one wire sheet. This is the evidence a review will cite,
+ * so it is shown in full, to be checked against Workbench before trusting it.
+ */
+export function WireSheetDetail({ projectId, summary, parse }: { projectId: string; summary: WsDocumentSummary; parse: WireSheetParse }) {
+  const s = status(summary);
+  const at = (r: { block: string; slot: string }) => `${r.block}.${r.slot}`;
+  const th = "px-2 py-1 font-normal text-[var(--muted)]";
+  const td = "px-2 py-1 align-top border-t border-[var(--divider-soft)]";
+  const section = (title: string, body: React.ReactNode, open = false) => (
+    <details open={open} className="border-t border-[var(--divider-soft)] py-2">
+      <summary className="cursor-pointer text-[0.8125rem] font-medium">{title}</summary>
+      <div className="mt-2 max-h-96 overflow-auto">{body}</div>
+    </details>
+  );
+
+  return (
+    <Card className="min-w-0 text-[0.75rem]">
+      <div className="mb-3 flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[0.875rem] font-medium">{summary.fileName}</p>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-[var(--muted)]">
+            <Pill tone={s.tone}>{s.word}</Pill>
+            <span className="font-mono">{parse.folderPath ?? "Folder not found on the sheet"}</span>
+            {parse.exportedOn !== null && <span>exported {parse.exportedOn}</span>}
+          </p>
+        </div>
+        <Link href={`${BASE}/${projectId}/documents`} scroll={false} className="text-[var(--muted)] hover:text-[var(--foreground)]">
+          Close
+        </Link>
+      </div>
+      {parse.warnings.length > 0 && (
+        <ul className="mb-3 list-disc pl-5 text-[var(--phb-orange-ink)]">
+          {parse.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+      {parse.unlabelledStubs > 0 && (
+        <p className="mb-3 text-[var(--muted)]">
+          {plural(parse.unlabelledStubs, "link stub")} without a visible marker. The link table below still lists every link.
+        </p>
+      )}
+      {section(
+        `Blocks (${parse.blocks.length})`,
+        <table className="w-full text-left">
+          <thead>
+            <tr>
+              <th className={th}>Name</th>
+              <th className={th}>Type</th>
+              <th className={th}>Visible slots</th>
+            </tr>
+          </thead>
+          <tbody>
+            {parse.blocks.map((b) => (
+              <tr key={b.name}>
+                <td className={td + " font-medium"}>{b.name}</td>
+                <td className={td + " text-[var(--muted)]"}>{b.type ?? ""}</td>
+                <td className={td + " font-mono"}>{b.slots.join(", ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>,
+        true,
+      )}
+      {section(
+        `Wires on the sheet (${parse.wires.length})`,
+        <table className="w-full text-left">
+          <tbody>
+            {parse.wires.map((w) => (
+              <tr key={w.id}>
+                <td className={td + " font-mono text-[var(--muted)]"}>{w.id}</td>
+                <td className={td + " font-mono"}>{at(w.from)}</td>
+                <td className={td + " text-[var(--muted)]"}>to</td>
+                <td className={td + " font-mono"}>{at(w.to)}</td>
+                <td className={td + " text-[var(--muted)]"}>{w.drawn === "stubs" ? "drawn as stubs" : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>,
+      )}
+      {section(
+        `Links off the sheet (${parse.links.length})`,
+        <table className="w-full text-left">
+          <thead>
+            <tr>
+              <th className={th}>Link</th>
+              <th className={th}>On the sheet</th>
+              <th className={th}>Source</th>
+              <th className={th}>Target</th>
+            </tr>
+          </thead>
+          <tbody>
+            {parse.links.map((l, i) => (
+              <tr key={`${l.id}-${i}`}>
+                <td className={td + " font-mono text-[var(--muted)]"}>{l.id}</td>
+                <td className={td + " font-mono"}>{l.at === null ? "" : at(l.at)}</td>
+                <td className={td + " break-all font-mono"}>{l.source}</td>
+                <td className={td + " break-all font-mono"}>{l.target}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>,
+      )}
+      {parse.labels.length > 0 &&
+        section(
+          `Text on the sheet (${parse.labels.length})`,
+          <ul className="flex flex-col gap-0.5">
+            {parse.labels.map((t, i) => (
+              <li key={`${t}-${i}`}>{t}</li>
+            ))}
+          </ul>,
+        )}
     </Card>
   );
 }

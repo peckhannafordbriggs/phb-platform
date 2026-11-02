@@ -603,6 +603,8 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
   "ws.project_deleted": ({ actor, meta }) => `${actor} deleted ${wsProject(meta)} and its documents`,
   "ws.document_uploaded": ({ actor, meta }) => `${actor} uploaded ${wsDocument(meta)} to ${wsProject(meta)}`,
   "ws.document_deleted": ({ actor, meta }) => `${actor} removed ${wsDocument(meta)} from ${wsProject(meta)}`,
+  "ws.document_read": ({ actor, meta }) =>
+    `${actor} read ${wsDocument(meta)} again on ${wsProject(meta)} (${stringField(meta, "parseStatus") ?? "status unknown"})`,
 
   "grant.admin_removed": ({ actor, target, module }) =>
     `${actor} removed ${target ?? "an employee"}'s administrator access for ${module}`,
@@ -879,6 +881,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "ws.project_deleted": "Tridium Niagara project deleted",
   "ws.document_uploaded": "Tridium Niagara document uploaded",
   "ws.document_deleted": "Tridium Niagara document removed",
+  "ws.document_read": "Tridium Niagara document read again",
   "position.created": "Position added",
   "position.updated": "Position renamed or hidden",
   "department.created": "Department added",

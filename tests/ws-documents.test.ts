@@ -11,13 +11,17 @@ import * as documents from "@/app/api/modules/wire-sheets/projects/[id]/document
 import * as document from "@/app/api/modules/wire-sheets/projects/[id]/documents/[docId]/route";
 import * as file from "@/app/api/modules/wire-sheets/projects/[id]/documents/[docId]/file/route";
 import { WIRE_SHEETS_MODULE_KEY } from "@/lib/modules/wire-sheets/constants";
-import { sniffMimeType } from "@/lib/modules/wire-sheets/documents";
+import { getParsedDocument, sniffMimeType } from "@/lib/modules/wire-sheets/documents";
+import { WIRE_SHEET_PARSER_VERSION } from "@/lib/modules/wire-sheets/wire-sheet";
 import { getProjectHistory } from "@/lib/modules/wire-sheets/projects";
 import type { WsDocumentSummary, WsProject, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
 import { createEmployee, disconnectDb, grantModule, resetDb, testDb } from "./db";
 import { PNG_BYTES, wireSheetFixture } from "./ws-fixtures";
 
-/** Tridium Niagara documents, milestone 4: upload, list, download, remove. Nothing is read yet. */
+/**
+ * Tridium Niagara documents: upload, list, download, remove (milestone 4), and
+ * reading wire sheets at upload or again on request (milestone 5).
+ */
 
 const authMock = vi.mocked(auth);
 
@@ -59,6 +63,7 @@ async function upload(projectId: string, fields: Parameters<typeof form>[0]) {
 const EVERY_ROUTE: [string, () => Promise<Response>][] = [
   ["GET documents", () => documents.GET(json("GET"), ctx("1"))],
   ["POST documents", () => upload("1", { kind: "wire_sheet", file: ef2() })],
+  ["POST document (read again)", () => document.POST(json("POST"), docCtx("1", "1"))],
   ["DELETE document", () => document.DELETE(json("DELETE"), docCtx("1", "1"))],
   ["GET file", () => file.GET(json("GET"), docCtx("1", "1"))],
 ];
@@ -87,7 +92,7 @@ describe("access", () => {
 });
 
 describe("upload", () => {
-  it("stores the file byte for byte, not yet read, and counts it on the project", async () => {
+  it("stores a wire sheet byte for byte, reads it, and counts it on the project", async () => {
     const me = await signIn(true);
     const p = await newProject();
     const res = await upload(p.id, { kind: "wire_sheet", revision: " 9.30.26 ", file: ef2() });
@@ -98,8 +103,10 @@ describe("upload", () => {
       fileName: "EF2Logic.pdf",
       mimeType: "application/pdf",
       revision: "9.30.26",
-      parseStatus: "unparsed",
-      read: false,
+      parseStatus: "parsed",
+      read: true,
+      canReadAgain: false,
+      digest: { kind: "wire_sheet", folderPath: "/Control Logic/EF-2", exportedOn: "30-Sep-2026", blocks: 12, wires: 13, links: 5, warnings: [] },
       uploadedBy: `${me.firstName} ${me.lastName}`,
     });
 
@@ -107,7 +114,10 @@ describe("upload", () => {
     const bytes = wireSheetFixture("EF2Logic.pdf");
     expect(Buffer.from(row.content).equals(Buffer.from(bytes))).toBe(true);
     expect(row.sha256).toBe(createHash("sha256").update(bytes).digest("hex"));
-    expect(row.parserVersion).toBeNull();
+    expect(row.parserVersion).toBe(WIRE_SHEET_PARSER_VERSION);
+
+    const detail = await getParsedDocument(p.id, doc.id);
+    expect(detail?.wireSheet?.wires).toHaveLength(13);
 
     const listed = await data<WsProjectSummary[]>(await projects.GET());
     expect(listed[0]).toMatchObject({ wireSheetCount: 1, sooCount: 0 });
@@ -135,11 +145,27 @@ describe("upload", () => {
     expect((await upload(b.id, { kind: "wire_sheet", file: ef2() })).status).toBe(201);
   });
 
-  it("takes a screenshot", async () => {
+  it("keeps a screenshot as read with nothing in it, rather than pretending to read it", async () => {
     await signIn(true);
     const p = await newProject();
     const doc = await data<WsDocumentSummary>(await upload(p.id, { kind: "wire_sheet", file: { bytes: PNG_BYTES, name: "sheet.png" } }));
-    expect(doc).toMatchObject({ mimeType: "image/png", read: false });
+    expect(doc).toMatchObject({ mimeType: "image/png", parseStatus: "unparsed", read: true, canReadAgain: false, digest: null });
+  });
+
+  it("stores an SOO unread until its reader exists", async () => {
+    await signIn(true);
+    const p = await newProject();
+    const doc = await data<WsDocumentSummary>(await upload(p.id, { kind: "soo", file: { bytes: wireSheetFixture("EF1.pdf"), name: "M500.pdf" } }));
+    expect(doc).toMatchObject({ kind: "soo", parseStatus: "unparsed", read: false, canReadAgain: false, digest: null });
+  });
+
+  it("stores a broken PDF as failed, with the reason", async () => {
+    await signIn(true);
+    const p = await newProject();
+    const broken = new TextEncoder().encode("%PDF-1.4\nthis is not really a pdf");
+    const doc = await data<WsDocumentSummary>(await upload(p.id, { kind: "wire_sheet", file: { bytes: broken, name: "broken.pdf" } }));
+    expect(doc).toMatchObject({ parseStatus: "failed", read: true, digest: null });
+    expect(doc.parseError).toMatch(/could not be read as a PDF/);
   });
 
   it("refuses what is not a PDF or PNG, whatever it is called", async () => {
@@ -217,6 +243,33 @@ describe("list, download and remove", () => {
     expect(await testDb.wsDocument.count()).toBe(0);
     const [latest] = await getProjectHistory(p.id);
     expect(latest!.sentence).toContain('removed the wire sheet EF2Logic.pdf from the Tridium Niagara project "Seton"');
+  });
+});
+
+describe("read again", () => {
+  it("reads a file stored before reading existed, and says so in History", async () => {
+    await signIn(true);
+    const p = await newProject("Seton");
+    const doc = await data<WsDocumentSummary>(await upload(p.id, { kind: "wire_sheet", file: ef2() }));
+    // As milestone 4 stored it: unparsed, no parser version.
+    await testDb.wsDocument.update({ where: { id: BigInt(doc.id) }, data: { parseStatus: "unparsed", parsed: { kind: "wire_sheet" }, parserVersion: null } });
+    const before = (await data<WsDocumentSummary[]>(await documents.GET(json("GET"), ctx(p.id))))[0]!;
+    expect(before).toMatchObject({ read: false, canReadAgain: true, digest: null });
+
+    const res = await document.POST(json("POST"), docCtx(p.id, doc.id));
+    expect(res.status).toBe(200);
+    expect(await data<WsDocumentSummary>(res)).toMatchObject({ parseStatus: "parsed", read: true, canReadAgain: false, digest: { wires: 13 } });
+    const [latest] = await getProjectHistory(p.id);
+    expect(latest!.sentence).toContain('read the wire sheet EF2Logic.pdf again on the Tridium Niagara project "Seton" (parsed)');
+  });
+
+  it("refuses to read an SOO before its reader exists, and a document from another project", async () => {
+    await signIn(true);
+    const p = await newProject("A");
+    const other = await newProject("B");
+    const soo = await data<WsDocumentSummary>(await upload(p.id, { kind: "soo", file: { bytes: wireSheetFixture("EF1.pdf"), name: "M500.pdf" } }));
+    expect((await document.POST(json("POST"), docCtx(p.id, soo.id))).status).toBe(422);
+    expect((await document.POST(json("POST"), docCtx(other.id, soo.id))).status).toBe(404);
   });
 });
 

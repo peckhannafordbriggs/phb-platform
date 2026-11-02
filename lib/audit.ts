@@ -209,6 +209,8 @@ export type AuditAction =
   | "ws.project_deleted"
   | "ws.document_uploaded"
   | "ws.document_deleted"
+  /** A stored document read again by a newer parser. Carries the new `parseStatus`. */
+  | "ws.document_read"
   | "position.created"
   | "position.updated"
   | "department.created"

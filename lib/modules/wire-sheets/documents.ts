@@ -1,22 +1,29 @@
 import { createHash } from "node:crypto";
 import { writeAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
-import type { Prisma } from "@/lib/generated/prisma/client";
+import { Prisma } from "@/lib/generated/prisma/client";
+import { logUnexpected } from "@/lib/logger";
 import { MAX_UPLOAD_BYTES, WIRE_SHEETS_MODULE_KEY as moduleKey } from "./constants";
+import { readPdf } from "./pdf";
 import { type WsResult, cleanText, fail, isUniqueViolation, ok, parseId } from "./result";
 import type { UploadFields } from "./schemas";
-import type { WsDocumentSummary } from "./types";
+import type { WsDocumentDigest, WsDocumentSummary } from "./types";
 import type { DocumentKind, MimeType, ParseStatus } from "./vocab";
+import { WIRE_SHEET_PARSER_VERSION, type WireSheetParse, parseWireSheet, wireSheetStatus } from "./wire-sheet";
 
 /**
  * Uploaded documents. The original bytes are kept exactly as uploaded
- * (`ws_documents.content`), so a file can always be downloaded again and read
- * again when the parsers improve.
+ * (`ws_documents.content`), and what the parser read is stored beside them.
  *
- * Milestone 4 stores files without reading them: every upload is `unparsed`
- * with no `parser_version`, which the screen shows as "Not read yet".
- * Milestone 5 adds reading at upload and "Read again" for these.
+ * A wire sheet PDF is read during the upload (well under a second for a
+ * Workbench export). A file that cannot be read is still stored, as `failed`
+ * with the reason. `parser_version` records which parser read a file; a file
+ * with none, or an older one, can be read again. SOOs are stored unread until
+ * their reader exists (milestone 6).
  */
+
+/** The parser version per kind, or null where no reader exists yet. */
+const READER_VERSION: Record<DocumentKind, number | null> = { wire_sheet: WIRE_SHEET_PARSER_VERSION, soo: null };
 
 /** The file's type from its first bytes. The browser's declared type and the file name are not trusted. */
 export function sniffMimeType(bytes: Uint8Array): MimeType | null {
@@ -27,6 +34,29 @@ export function sniffMimeType(bytes: Uint8Array): MimeType | null {
   return null;
 }
 
+interface Reading {
+  parseStatus: ParseStatus;
+  parsed: Prisma.InputJsonValue | undefined;
+  parseError: string | null;
+  parserVersion: number | null;
+}
+
+/** Reads a file as the kind the engineer said it is. Never throws. */
+export async function readDocument(kind: DocumentKind, mimeType: MimeType, bytes: Uint8Array): Promise<Reading> {
+  const version = READER_VERSION[kind];
+  // No reader for this kind yet, or a screenshot: stored, nothing read.
+  if (version === null || mimeType === "image/png") {
+    return { parseStatus: "unparsed", parsed: { kind }, parseError: null, parserVersion: version === null ? null : version };
+  }
+  try {
+    const parse = parseWireSheet(await readPdf(bytes));
+    return { parseStatus: wireSheetStatus(parse), parsed: parse as unknown as Prisma.InputJsonValue, parseError: null, parserVersion: version };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { parseStatus: "failed", parsed: undefined, parseError: `The file could not be read as a PDF: ${reason}`.slice(0, 500), parserVersion: version };
+  }
+}
+
 const SUMMARY_SELECT = {
   id: true,
   kind: true,
@@ -35,12 +65,31 @@ const SUMMARY_SELECT = {
   sizeBytes: true,
   revision: true,
   parseStatus: true,
+  parseError: true,
   parserVersion: true,
+  parsed: true,
   uploadedAt: true,
   uploadedBy: { select: { firstName: true, lastName: true } },
 } as const satisfies Prisma.WsDocumentSelect;
 
-function toSummary(d: Prisma.WsDocumentGetPayload<{ select: typeof SUMMARY_SELECT }>): WsDocumentSummary {
+type SummaryRow = Prisma.WsDocumentGetPayload<{ select: typeof SUMMARY_SELECT }>;
+
+function digest(d: SummaryRow): WsDocumentDigest | null {
+  const p = d.parsed as unknown as WireSheetParse | null;
+  if (d.kind !== "wire_sheet" || d.parserVersion === null || p === null || !Array.isArray(p.blocks)) return null;
+  return {
+    kind: "wire_sheet",
+    folderPath: p.folderPath,
+    exportedOn: p.exportedOn,
+    blocks: p.blocks.length,
+    wires: p.wires.length,
+    links: p.links.length,
+    warnings: p.warnings,
+  };
+}
+
+function toSummary(d: SummaryRow): WsDocumentSummary {
+  const reader = READER_VERSION[d.kind as DocumentKind];
   return {
     id: d.id.toString(),
     kind: d.kind as DocumentKind,
@@ -49,7 +98,10 @@ function toSummary(d: Prisma.WsDocumentGetPayload<{ select: typeof SUMMARY_SELEC
     sizeBytes: d.sizeBytes,
     revision: d.revision,
     parseStatus: d.parseStatus as ParseStatus,
+    parseError: d.parseError,
     read: d.parserVersion !== null,
+    canReadAgain: reader !== null && d.mimeType === "application/pdf" && d.parserVersion !== reader,
+    digest: digest(d),
     uploadedBy: d.uploadedBy === null ? null : `${d.uploadedBy.firstName} ${d.uploadedBy.lastName}`,
     uploadedAt: d.uploadedAt.toISOString(),
   };
@@ -67,6 +119,20 @@ export async function listDocuments(rawProjectId: string): Promise<WsDocumentSum
   return rows.map(toSummary);
 }
 
+/** One document and everything read from it, for its detail view. Scoped to its project. */
+export async function getParsedDocument(
+  rawProjectId: string,
+  rawId: string,
+): Promise<{ summary: WsDocumentSummary; wireSheet: WireSheetParse | null } | null> {
+  const projectId = parseId(rawProjectId);
+  const id = parseId(rawId);
+  if (projectId === null || id === null) return null;
+  const row = await prisma.wsDocument.findFirst({ where: { id, projectId }, select: SUMMARY_SELECT });
+  if (row === null) return null;
+  const summary = toSummary(row);
+  return { summary, wireSheet: summary.digest === null ? null : (row.parsed as unknown as WireSheetParse) };
+}
+
 /** The original file. Scoped to its project, so an id from another project is a 404. */
 export async function getDocumentFile(
   rawProjectId: string,
@@ -81,6 +147,13 @@ export async function getDocumentFile(
 export interface UploadInput extends UploadFields {
   fileName: string;
   bytes: Uint8Array;
+}
+
+function logFailedRead(reading: Reading, actorId: string, rawProjectId: string) {
+  // Logged without the file name: names can carry client or site details.
+  if (reading.parseStatus === "failed") {
+    logUnexpected("ws.document_read_failed", new Error(reading.parseError ?? "unknown"), { moduleKey, employeeId: actorId, reason: `project ${rawProjectId}` });
+  }
 }
 
 export async function uploadDocument(actorId: string, rawProjectId: string, input: UploadInput): Promise<WsResult<WsDocumentSummary>> {
@@ -103,6 +176,9 @@ export async function uploadDocument(actorId: string, rawProjectId: string, inpu
   if (existing !== null) return fail("duplicate_file", `This file is already in the project as ${existing.fileName}.`);
   const revision = cleanText(input.revision);
 
+  const reading = await readDocument(input.kind, mimeType, input.bytes);
+  logFailedRead(reading, actorId, rawProjectId);
+
   try {
     const id = await prisma.$transaction(async (tx) => {
       const d = await tx.wsDocument.create({
@@ -115,9 +191,7 @@ export async function uploadDocument(actorId: string, rawProjectId: string, inpu
           sha256,
           content: Buffer.from(input.bytes),
           revision,
-          // Not read yet (milestone 4): unparsed, with no parser version.
-          parseStatus: "unparsed",
-          parsed: { kind: input.kind },
+          ...reading,
           uploadedById: actorId,
         },
         select: { id: true },
@@ -135,6 +209,7 @@ export async function uploadDocument(actorId: string, rawProjectId: string, inpu
           revision,
           sha256,
           sizeBytes: input.bytes.byteLength,
+          parseStatus: reading.parseStatus,
         },
       });
       return d.id;
@@ -145,6 +220,43 @@ export async function uploadDocument(actorId: string, rawProjectId: string, inpu
     if (isUniqueViolation(error)) return fail("duplicate_file", `${fileName} is already in the project.`);
     throw error;
   }
+}
+
+/** Reads a stored file again with the current parser and replaces what was read before. */
+export async function readAgain(actorId: string, rawProjectId: string, rawId: string): Promise<WsResult<WsDocumentSummary>> {
+  const projectId = parseId(rawProjectId);
+  const id = parseId(rawId);
+  if (projectId === null || id === null) return fail("not_found", "Document not found.");
+  const d = await prisma.wsDocument.findFirst({
+    where: { id, projectId },
+    select: { kind: true, mimeType: true, content: true, fileName: true, revision: true, sha256: true, project: { select: { name: true } } },
+  });
+  if (d === null) return fail("not_found", "Document not found.");
+  if (READER_VERSION[d.kind as DocumentKind] === null) return fail("invalid", "Reading SOOs is not built yet.");
+
+  const reading = await readDocument(d.kind as DocumentKind, d.mimeType as MimeType, d.content);
+  logFailedRead(reading, actorId, rawProjectId);
+  await prisma.$transaction(async (tx) => {
+    // Prisma needs DbNull, not undefined, to clear a JSON column.
+    await tx.wsDocument.update({ where: { id }, data: { ...reading, parsed: reading.parsed ?? Prisma.DbNull } });
+    await writeAuditEvent(tx, {
+      action: "ws.document_read",
+      actorEmployeeId: actorId,
+      moduleKey,
+      metadata: {
+        projectId: rawProjectId,
+        name: d.project.name,
+        documentId: rawId,
+        kind: d.kind,
+        fileName: d.fileName,
+        revision: d.revision,
+        sha256: d.sha256,
+        parseStatus: reading.parseStatus,
+        parserVersion: reading.parserVersion,
+      },
+    });
+  });
+  return ok(toSummary(await prisma.wsDocument.findUniqueOrThrow({ where: { id }, select: SUMMARY_SELECT })));
 }
 
 export async function deleteDocument(actorId: string, rawProjectId: string, rawId: string): Promise<WsResult<{ id: string }>> {

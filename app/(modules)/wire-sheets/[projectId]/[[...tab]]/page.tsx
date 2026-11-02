@@ -1,10 +1,10 @@
 import { CheckCircle2, Circle } from "lucide-react";
 import { notFound } from "next/navigation";
 import { WIRE_SHEETS_PATH as BASE } from "@/lib/modules/wire-sheets/constants";
-import { listDocuments } from "@/lib/modules/wire-sheets/documents";
+import { getParsedDocument, listDocuments } from "@/lib/modules/wire-sheets/documents";
 import { getProject, getProjectHistory } from "@/lib/modules/wire-sheets/projects";
 import type { WsProject } from "@/lib/modules/wire-sheets/types";
-import { DocumentList, WsShell, formatAt, plural, requireAccess } from "../../shell";
+import { DocumentList, WireSheetDetail, WsShell, formatAt, plural, requireAccess } from "../../shell";
 import { Button, Card, Empty, Label, UploadPanel } from "../../ui";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,13 @@ export const dynamic = "force-dynamic";
  * A project's three tabs, one route: /wire-sheets/{id} is Analyze,
  * /documents and /history the others. Anything else is a 404.
  */
-export default async function ProjectPage({ params }: { params: Promise<{ projectId: string; tab?: string[] }> }) {
+export default async function ProjectPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ projectId: string; tab?: string[] }>;
+  searchParams: Promise<{ doc?: string }>;
+}) {
   await requireAccess();
   const { projectId, tab = [] } = await params;
   const project = await getProject(projectId);
@@ -25,12 +31,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
   return (
     <WsShell project={project}>
       {view === "analyze" && <Analyze project={project} />}
-      {view === "documents" && (
-        <>
-          <UploadPanel projectId={project.id} />
-          <DocumentList projectId={project.id} documents={await listDocuments(project.id)} />
-        </>
-      )}
+      {view === "documents" && <Documents projectId={project.id} doc={(await searchParams).doc} />}
       {view === "history" && <History projectId={project.id} />}
     </WsShell>
   );
@@ -76,6 +77,29 @@ function Analyze({ project }: { project: WsProject }) {
         )}
       </div>
     </Card>
+  );
+}
+
+/** Upload and the list; with ?doc= the list narrows and what was read from that file sits beside it. */
+async function Documents({ projectId, doc }: { projectId: string; doc: string | undefined }) {
+  const [documents, detail] = await Promise.all([listDocuments(projectId), doc === undefined ? null : getParsedDocument(projectId, doc)]);
+  const list = <DocumentList projectId={projectId} documents={documents} selected={detail?.summary.id ?? null} />;
+  if (detail?.wireSheet == null) {
+    return (
+      <>
+        <UploadPanel projectId={projectId} />
+        {list}
+      </>
+    );
+  }
+  return (
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+      <div className="flex min-w-0 flex-col gap-4">
+        <UploadPanel projectId={projectId} />
+        {list}
+      </div>
+      <WireSheetDetail projectId={projectId} summary={detail.summary} parse={detail.wireSheet} />
+    </div>
   );
 }
 

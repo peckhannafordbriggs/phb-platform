@@ -9,7 +9,7 @@ import type { IdParams } from "../../../handle";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-/** A 25 MB upload over a slow connection. */
+/** A 25 MB upload over a slow connection, then reading it. */
 export const maxDuration = 60;
 
 const ROUTE = "/api/modules/wire-sheets/projects/[id]/documents";

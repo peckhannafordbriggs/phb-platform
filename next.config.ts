@@ -3,7 +3,11 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Prisma's engine files are not traceable by the default bundler analysis.
   // Leaving the client external keeps `next build` from inlining it.
-  serverExternalPackages: ["@prisma/client"],
+  //
+  // pdf.js (Tridium Niagara uploads) is external for the same reason: bundled,
+  // its in-process worker cannot be found at run time. lib/modules/wire-sheets/
+  // pdf.ts imports the worker by name so the standalone trace copies it.
+  serverExternalPackages: ["@prisma/client", "pdfjs-dist"],
   devIndicators: false,
 
   // Emits .next/standalone: server.js plus only the node_modules the traced

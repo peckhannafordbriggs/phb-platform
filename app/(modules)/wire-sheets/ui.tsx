@@ -322,7 +322,8 @@ export function UploadPanel({ projectId }: { projectId: string }) {
         form.set("kind", kind);
         if (revision.trim() !== "") form.set("revision", revision.trim());
         const r = await call<WsDocumentSummary>("POST", `/projects/${projectId}/documents`, form);
-        setResults((prev) => [...prev, { name: file.name, ok: r.ok, message: r.ok ? "uploaded" : r.message }]);
+        const message = !r.ok ? r.message : r.data.parseStatus === "failed" ? "stored, but could not be read" : "uploaded";
+        setResults((prev) => [...prev, { name: file.name, ok: r.ok, message }]);
       }
       if (input.current) input.current.value = "";
       router.refresh();
@@ -382,7 +383,7 @@ export function UploadPanel({ projectId }: { projectId: string }) {
           . PDF or PNG, up to 25 MB each.
         </span>
         <input ref={input} type="file" multiple accept="application/pdf,image/png,.pdf,.png" className="sr-only" onChange={(e) => send([...(e.target.files ?? [])])} />
-        {pending && <span>Uploading…</span>}
+        {pending && <span>Uploading and reading…</span>}
       </div>
 
       {results.length > 0 && (
@@ -398,40 +399,51 @@ export function UploadPanel({ projectId }: { projectId: string }) {
   );
 }
 
-/** "Remove", then "Confirm remove" in the same place. History keeps the file's name and hash. */
-export function RemoveDocument({ projectId, documentId }: { projectId: string; documentId: string }) {
+/**
+ * A document row's actions: "Read again" when a newer reader exists, and
+ * "Remove", which asks once more in place. History records both.
+ */
+export function DocumentActions({ projectId, documentId, canReadAgain }: { projectId: string; documentId: string; canReadAgain: boolean }) {
   const router = useRouter();
   const [armed, setArmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const cls = "px-2 text-[0.75rem] text-[var(--muted)] hover:text-[var(--foreground)]";
+  const cls = "px-2 text-[0.75rem] text-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-50";
+  const run = (method: "POST" | "DELETE") =>
+    startTransition(async () => {
+      setError(null);
+      const r = await call(method, `/projects/${projectId}/documents/${documentId}`);
+      if (!r.ok) return setError(r.message);
+      setArmed(false);
+      router.refresh();
+    });
 
-  if (!armed) {
-    return (
-      <button type="button" className={cls} onClick={() => setArmed(true)}>
-        Remove
-      </button>
-    );
-  }
   return (
     <span className="flex items-center">
-      <button type="button" className={cls} onClick={() => setArmed(false)}>
-        Keep
-      </button>
-      <button
-        type="button"
-        disabled={pending}
-        className={cls + " font-medium !text-[var(--phb-maroon)]"}
-        onClick={() =>
-          startTransition(async () => {
-            const r = await call("DELETE", `/projects/${projectId}/documents/${documentId}`);
-            if (!r.ok) return setError(r.message);
-            router.refresh();
-          })
-        }
-      >
-        Confirm remove
-      </button>
+      {armed ? (
+        <>
+          <button type="button" className={cls} onClick={() => setArmed(false)}>
+            Keep
+          </button>
+          <button type="button" disabled={pending} className={cls + " font-medium !text-[var(--phb-maroon)]"} onClick={() => run("DELETE")}>
+            Confirm remove
+          </button>
+        </>
+      ) : (
+        <>
+          {canReadAgain && (
+            <button type="button" disabled={pending} className={cls} onClick={() => run("POST")}>
+              {pending ? "Reading…" : "Read again"}
+            </button>
+          )}
+          <a href={`/api/modules/wire-sheets/projects/${projectId}/documents/${documentId}/file`} className={cls}>
+            Download
+          </a>
+          <button type="button" className={cls} onClick={() => setArmed(true)}>
+            Remove
+          </button>
+        </>
+      )}
       <Problem text={error} />
     </span>
   );

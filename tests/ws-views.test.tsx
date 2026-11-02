@@ -75,8 +75,11 @@ describe("document list", () => {
     mimeType: "application/pdf",
     sizeBytes: 9257,
     revision: "9.30.26",
-    parseStatus: "unparsed",
-    read: false,
+    parseStatus: "parsed",
+    parseError: null,
+    read: true,
+    canReadAgain: false,
+    digest: { kind: "wire_sheet", folderPath: "/Control Logic/EF-2", exportedOn: "30-Sep-2026", blocks: 12, wires: 13, links: 5, warnings: [] },
     uploadedBy: null,
     uploadedAt: "2026-11-02T16:00:00.000Z",
   };
@@ -87,14 +90,46 @@ describe("document list", () => {
     expect(html).not.toContain("Wire sheets (");
   });
 
-  it("groups by kind, says a file is not read yet, and links the download", () => {
-    const html = renderToStaticMarkup(
-      createElement(DocumentList, { projectId: "7", documents: [{ ...DOC, id: "2", kind: "soo", fileName: "M500.pdf", revision: null }, DOC] }),
-    );
+  it("groups by kind, says what was read, and links the detail and the download", () => {
+    const unread = { ...DOC, id: "2", kind: "soo" as const, fileName: "M500.pdf", revision: null, parseStatus: "unparsed" as const, read: false, digest: null };
+    const html = renderToStaticMarkup(createElement(DocumentList, { projectId: "7", documents: [unread, DOC] }));
     expect(html.indexOf("Sequences of operations (1)")).toBeLessThan(html.indexOf("Wire sheets (1)"));
     expect(html).toContain("Not read yet");
+    expect(html).toContain(">Read<");
+    expect(html).toContain("/Control Logic/EF-2 · 12 blocks · 13 wires · 5 links");
+    expect(html).toContain('href="/wire-sheets/7/documents?doc=3"');
+    // An unread file has nothing to open.
+    expect(html).not.toContain("documents?doc=2");
+    expect(html).not.toContain("Read again");
     expect(html).toContain("rev 9.30.26");
     expect(html).toContain("PDF · 9 KB · Former employee");
     expect(html).toContain('href="/api/modules/wire-sheets/projects/7/documents/3/file"');
+  });
+});
+
+describe("read again and failures", () => {
+  it("offers Read again only where a newer reader exists, and shows why a file failed", () => {
+    const base = {
+      id: "3",
+      kind: "wire_sheet" as const,
+      fileName: "x.pdf",
+      mimeType: "application/pdf" as const,
+      sizeBytes: 100,
+      revision: null,
+      uploadedBy: null,
+      uploadedAt: "2026-11-02T16:00:00.000Z",
+    };
+    const html = renderToStaticMarkup(
+      createElement(DocumentList, {
+        projectId: "7",
+        documents: [
+          { ...base, parseStatus: "unparsed", parseError: null, read: false, canReadAgain: true, digest: null },
+          { ...base, id: "4", parseStatus: "failed", parseError: "The file could not be read as a PDF: Invalid PDF structure.", read: true, canReadAgain: false, digest: null },
+        ],
+      }),
+    );
+    expect(html.match(/Read again/g)).toHaveLength(1);
+    expect(html).toContain("Could not be read");
+    expect(html).toContain("Invalid PDF structure");
   });
 });
