@@ -1,17 +1,16 @@
-import { notFound } from "next/navigation";
-import { ModulePlaceholder } from "@/components/module-placeholder";
-import { requireModuleAccess } from "@/lib/authz";
-import { WIRE_SHEETS_MODULE_KEY, WIRE_SHEETS_MODULE_NAME } from "@/lib/modules/wire-sheets/constants";
+import { listProjects } from "@/lib/modules/wire-sheets/projects";
+import { ProjectList, WsShell, requireAccess } from "./shell";
+import { NewProject } from "./ui";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Registered and grantable, with no screens yet (milestone 1 of
- * docs/niagara-plan.md). The projects list replaces this placeholder in milestone 3.
- */
-export default async function WireSheetsPage() {
-  const access = await requireModuleAccess(WIRE_SHEETS_MODULE_KEY);
-  if (!access.ok) notFound();
-
-  return <ModulePlaceholder moduleKey={WIRE_SHEETS_MODULE_KEY} title={WIRE_SHEETS_MODULE_NAME} />;
+/** Home: every project anyone has created, newest first. */
+export default async function WireSheetsHome() {
+  await requireAccess();
+  return (
+    <WsShell>
+      <NewProject />
+      <ProjectList projects={await listProjects()} />
+    </WsShell>
+  );
 }

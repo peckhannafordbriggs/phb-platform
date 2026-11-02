@@ -158,6 +158,12 @@ const FP_FIELD_WORDS: Record<string, string> = {
   documentedMethod: "the confirmation method",
 };
 
+/** 'the Tridium Niagara project "Seton"', or "a Tridium Niagara project" for an unnamed row. */
+function wsProject(meta: Record<string, unknown>): string {
+  const name = stringField(meta, "name");
+  return name === null ? "a Tridium Niagara project" : `the Tridium Niagara project "${name}"`;
+}
+
 /** The unit's name. Rows written before 2026-10-23 called it "tag". */
 function fpUnit(meta: Record<string, unknown>): string {
   return stringField(meta, "name") ?? stringField(meta, "tag") ?? "a unit";
@@ -573,6 +579,22 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
   "fp.result_updated": ({ actor, meta }) =>
     `${actor} recorded ${fpFields(meta)} for ${fpUnit(meta)} on ${fpJob(meta)}`,
 
+  // Tridium Niagara. Every sentence names the project, which is how people find it.
+  "ws.project_created": ({ actor, meta }) => `${actor} created ${wsProject(meta)}`,
+  "ws.project_updated": ({ actor, meta }) => {
+    const changes: string[] = [];
+    const previousName = stringField(meta, "previousName");
+    if (previousName !== null) changes.push(`renamed it from "${previousName}"`);
+    if ("previousJobNumber" in meta) {
+      const job = stringField(meta, "jobNumber");
+      changes.push(job === null ? "removed its job number" : `set its job number to ${job}`);
+    }
+    return changes.length === 0
+      ? `${actor} updated ${wsProject(meta)}`
+      : `${actor} ${changes.join(" and ")} on ${wsProject(meta)}`;
+  },
+  "ws.project_deleted": ({ actor, meta }) => `${actor} deleted ${wsProject(meta)} and its documents`,
+
   "grant.admin_removed": ({ actor, target, module }) =>
     `${actor} removed ${target ?? "an employee"}'s administrator access for ${module}`,
 
@@ -843,6 +865,9 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "fp.verification_signed": "Freeze Protection verification signed",
   "fp.verification_unsigned": "Freeze Protection signature removed",
   "fp.result_updated": "Freeze Protection result recorded",
+  "ws.project_created": "Tridium Niagara project created",
+  "ws.project_updated": "Tridium Niagara project changed",
+  "ws.project_deleted": "Tridium Niagara project deleted",
   "position.created": "Position added",
   "position.updated": "Position renamed or hidden",
   "department.created": "Department added",

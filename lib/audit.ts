@@ -196,6 +196,15 @@ export type AuditAction =
   | "fp.verification_signed"
   | "fp.verification_unsigned"
   | "fp.result_updated"
+  /**
+   * Tridium Niagara (`wire-sheets`). Every write in lib/modules/wire-sheets/
+   * writes one of these in the same transaction, and they are the project's
+   * History tab. Metadata always carries `projectId` and the project `name`;
+   * an update carries `previousName` and `previousJobNumber` for what changed.
+   */
+  | "ws.project_created"
+  | "ws.project_updated"
+  | "ws.project_deleted"
   | "position.created"
   | "position.updated"
   | "department.created"
