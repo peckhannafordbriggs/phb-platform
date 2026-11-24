@@ -98,6 +98,12 @@ describe("all seven Seton sheets", () => {
       expect(parse.blocks).toHaveLength(e.blocks);
       expect(parse.wires).toHaveLength(e.wires);
       expect(parse.links).toHaveLength(e.links);
+      // Each link-table row is two whole paths. pdf.js 5+ can join a long source
+      // and its target into one text run; the reader must cut them apart again.
+      for (const l of parse.links) {
+        expect(l.source, l.id).toMatch(/^\/.+\.[^/]+$/);
+        expect(l.target, l.id).toMatch(/^\/.+\.[^/]+$/);
+      }
       expect(parse.unresolvedWireEnds).toBe(0);
       expect(wireSheetStatus(parse)).toBe("parsed");
       // Names are how findings will cite blocks.
@@ -150,6 +156,14 @@ function page(segments: Segment[], extraTexts: PdfPage["texts"] = []): PdfPage {
 }
 const seg = (ax: number, ay: number, bx: number, by: number, group = 1): Segment => ({ a: { x: ax, y: ay }, b: { x: bx, y: by }, group });
 const Y = 126.1;
+
+it("RTULogic: a source printed up against its target is read as two paths", async () => {
+  const parse = parseWireSheet(await readPdf(wireSheetFixture("RTULogic.pdf")));
+  expect(parse.links.find((l) => l.id === "L37")).toMatchObject({
+    source: "/Drivers/BacnetNetwork/VAV-1-2/points/VAV_1_2/Unocc Heating Demand.Out",
+    target: "/Control Logic/RTU Logic/Add 1-1 - 1-4 HTG.In B",
+  });
+});
 
 describe("wire geometry", () => {
   it("joins segments whatever order and direction they were drawn in", () => {

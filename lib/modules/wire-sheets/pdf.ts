@@ -78,6 +78,69 @@ function apply(m: Matrix, x: number, y: number): Point {
 
 const round = (v: number) => Math.round(v * 100) / 100;
 
+/** pdf.js's codes inside a packed path (its DrawOPS). */
+const DRAW = { moveTo: 0, lineTo: 1, curveTo: 2, quadraticCurveTo: 3, closePath: 4 } as const;
+
+type Box = Omit<Rect, "filled">;
+
+/**
+ * One packed path in view space: its straight lines, and its rectangles.
+ * pdf.js 5+ writes a PDF `re` as moveTo, three lineTo and closePath, so a
+ * closed four-corner axis-aligned subpath is read back as a rectangle, which is
+ * how Workbench draws a block; every other subpath is lines.
+ */
+function readPath(data: ArrayLike<number>, m: Matrix): { lines: Array<[Point, Point]>; boxes: Box[] } {
+  const lines: Array<[Point, Point]> = [];
+  const boxes: Box[] = [];
+  let sub: Point[] = []; // user space, so the rectangle test is exact
+  let straight = true;
+  let current: Point | null = null;
+  const flush = (closed: boolean) => {
+    const [p0, p1, p2, p3] = sub;
+    if (closed && straight && sub.length === 4 && p0!.y === p1!.y && p1!.x === p2!.x && p2!.y === p3!.y && p3!.x === p0!.x) {
+      const a = apply(m, p0!.x, p0!.y);
+      const b = apply(m, p2!.x, p2!.y);
+      boxes.push({ x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) });
+    } else {
+      for (let k = 1; k < sub.length; k++) {
+        lines.push([apply(m, sub[k - 1]!.x, sub[k - 1]!.y), apply(m, sub[k]!.x, sub[k]!.y)]);
+      }
+      if (closed && sub.length > 1) lines.push([apply(m, sub[sub.length - 1]!.x, sub[sub.length - 1]!.y), apply(m, sub[0]!.x, sub[0]!.y)]);
+    }
+    sub = [];
+    straight = true;
+  };
+  for (let i = 0; i < data.length; ) {
+    const op = data[i++];
+    if (op === DRAW.moveTo) {
+      flush(false);
+      current = { x: data[i]!, y: data[i + 1]! };
+      sub = [current];
+      i += 2;
+    } else if (op === DRAW.lineTo) {
+      current = { x: data[i]!, y: data[i + 1]! };
+      sub.push(current);
+      i += 2;
+    } else if (op === DRAW.curveTo || op === DRAW.quadraticCurveTo) {
+      // Workbench draws no curves; keep the end point so a path stays connected.
+      const n = op === DRAW.curveTo ? 6 : 4;
+      flush(false);
+      current = { x: data[i + n - 2]!, y: data[i + n - 1]! };
+      sub = [current];
+      straight = false;
+      i += n;
+    } else if (op === DRAW.closePath) {
+      const first = sub[0];
+      flush(true);
+      if (first !== undefined) sub = [first];
+    } else {
+      break; // an unknown code: stop rather than read coordinates as operators
+    }
+  }
+  flush(false);
+  return { lines, boxes };
+}
+
 /** A page limit, so a 400-page drawing set cannot hold a request for minutes. */
 export const MAX_PAGES = 60;
 
@@ -93,15 +156,22 @@ export async function readPdf(bytes: Uint8Array): Promise<PdfPage[]> {
   const g = globalThis as { pdfjsWorker?: unknown };
   g.pdfjsWorker ??= await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   const { OPS } = pdfjs;
+  const FILLS = new Set<number>([OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke]);
   // pdf.js transfers the buffer to its worker; give it a copy so the caller's
   // bytes (which are about to be stored) are not detached.
-  const doc = await pdfjs.getDocument({
+  const task = pdfjs.getDocument({
     data: bytes.slice(),
     verbosity: 0,
-    isEvalSupported: false,
     disableFontFace: true,
     useSystemFonts: false,
-  }).promise;
+  });
+  let doc: Awaited<typeof task.promise>;
+  try {
+    doc = await task.promise;
+  } catch (error) {
+    await task.destroy();
+    throw error;
+  }
 
   try {
     const pages: PdfPage[] = [];
@@ -117,10 +187,6 @@ export async function readPdf(bytes: Uint8Array): Promise<PdfPage[]> {
       let ctm: Matrix = IDENTITY;
       const stack: Matrix[] = [];
       let group = 0;
-      // The path built since the last paint operator, already in view space.
-      let pendingLines: Array<[Point, Point]> = [];
-      let pendingRects: Array<Omit<Rect, "filled">> = [];
-
       for (let i = 0; i < ops.fnArray.length; i++) {
         const fn = ops.fnArray[i];
         const args = ops.argsArray[i] as unknown[] | null;
@@ -134,75 +200,26 @@ export async function readPdf(bytes: Uint8Array): Promise<PdfPage[]> {
           case OPS.transform:
             ctm = multiply(ctm, args as unknown as Matrix);
             break;
+          // pdf.js reports every stroke colour change as one of these two.
           case OPS.setStrokeRGBColor:
-          case OPS.setStrokeGray:
-          case OPS.setStrokeColor:
-          case OPS.setStrokeColorN:
+          case OPS.setStrokeTransparent:
             group++;
             break;
           case OPS.constructPath: {
-            const [pathOps, coords] = args as [number[], number[]];
-            const m = multiply(toView, ctm);
-            let c = 0;
-            let current: Point | null = null;
-            let start: Point | null = null;
-            for (const op of pathOps) {
-              if (op === OPS.moveTo) {
-                current = apply(m, coords[c]!, coords[c + 1]!);
-                start = current;
-                c += 2;
-              } else if (op === OPS.lineTo) {
-                const next = apply(m, coords[c]!, coords[c + 1]!);
-                if (current !== null) pendingLines.push([current, next]);
-                current = next;
-                c += 2;
-              } else if (op === OPS.rectangle) {
-                const p = apply(m, coords[c]!, coords[c + 1]!);
-                const q = apply(m, coords[c]! + coords[c + 2]!, coords[c + 1]! + coords[c + 3]!);
-                pendingRects.push({
-                  x0: Math.min(p.x, q.x),
-                  y0: Math.min(p.y, q.y),
-                  x1: Math.max(p.x, q.x),
-                  y1: Math.max(p.y, q.y),
-                });
-                c += 4;
-              } else if (op === OPS.curveTo) {
-                // Workbench draws no curves; keep the end point so a path stays connected.
-                current = apply(m, coords[c + 4]!, coords[c + 5]!);
-                c += 6;
-              } else if (op === OPS.curveTo2 || op === OPS.curveTo3) {
-                current = apply(m, coords[c + 2]!, coords[c + 3]!);
-                c += 4;
-              } else if (op === OPS.closePath) {
-                if (current !== null && start !== null) pendingLines.push([current, start]);
-                current = start;
+            // pdf.js 5+: one op per painted path, [paint operator, [packed path], bounds].
+            const [paint, [data]] = args as [number, [ArrayLike<number> | null]];
+            if (data === null || paint === OPS.endPath) break;
+            const { lines, boxes } = readPath(data, multiply(toView, ctm));
+            if (paint === OPS.stroke || paint === OPS.closeStroke) {
+              for (const [a, b] of lines) {
+                segments.push({ a: { x: round(a.x), y: round(a.y) }, b: { x: round(b.x), y: round(b.y) }, group });
               }
+              for (const r of boxes) rects.push({ ...r, filled: false });
+            } else if (FILLS.has(paint)) {
+              for (const r of boxes) rects.push({ ...r, filled: true });
             }
             break;
           }
-          case OPS.stroke:
-          case OPS.closeStroke:
-            for (const [a, b] of pendingLines) {
-              segments.push({ a: { x: round(a.x), y: round(a.y) }, b: { x: round(b.x), y: round(b.y) }, group });
-            }
-            for (const r of pendingRects) rects.push({ ...r, filled: false });
-            pendingLines = [];
-            pendingRects = [];
-            break;
-          case OPS.fill:
-          case OPS.eoFill:
-          case OPS.fillStroke:
-          case OPS.eoFillStroke:
-          case OPS.closeFillStroke:
-          case OPS.closeEOFillStroke:
-            for (const r of pendingRects) rects.push({ ...r, filled: true });
-            pendingLines = [];
-            pendingRects = [];
-            break;
-          case OPS.endPath:
-            pendingLines = [];
-            pendingRects = [];
-            break;
           default:
             break;
         }
@@ -228,6 +245,6 @@ export async function readPdf(bytes: Uint8Array): Promise<PdfPage[]> {
     }
     return pages;
   } finally {
-    await doc.destroy();
+    await task.destroy();
   }
 }

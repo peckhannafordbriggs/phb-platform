@@ -293,6 +293,31 @@ function resolveEnd(blocks: PlacedBlock[], p: Point, tol: Tolerance, reach = tol
   return best?.end ?? null;
 }
 
+/**
+ * A run that crosses the Target column's left edge, split back into its two
+ * cells. pdf.js 5+ joins neighbouring text runs when the gap between them is
+ * small, and Workbench sometimes prints a long source path right up to the
+ * target: "/A/B.Out/Control Logic/C.In B" as one run. The cut goes at the "/"
+ * that follows a component holding a slot ("B.Out"), nearest the column edge;
+ * a path component never holds a bare ".", Niagara escapes it as $2e.
+ */
+function splitAtColumn(run: TextRun, edge: number): TextRun[] {
+  if (run.x >= edge - 2 || run.x + run.width <= edge + 2 || run.str.length < 2) return [run];
+  const perChar = run.width / run.str.length;
+  let best: number | null = null;
+  for (let i = 1; i < run.str.length; i++) {
+    if (run.str[i] !== "/") continue;
+    const component = run.str.slice(run.str.lastIndexOf("/", i - 1) + 1, i);
+    if (!component.includes(".")) continue;
+    if (best === null || Math.abs(run.x + i * perChar - edge) < Math.abs(run.x + best * perChar - edge)) best = i;
+  }
+  if (best === null) return [run];
+  return [
+    { ...run, str: run.str.slice(0, best), width: best * perChar },
+    { ...run, str: run.str.slice(best), x: Math.max(edge, run.x + best * perChar), width: run.width - best * perChar },
+  ];
+}
+
 function parseLinkTable(pages: PdfPage[]): Array<Omit<WsLink, "at">> {
   const links: Array<Omit<WsLink, "at">> = [];
   for (const page of pages) {
@@ -301,7 +326,7 @@ function parseLinkTable(pages: PdfPage[]): Array<Omit<WsLink, "at">> {
     const target = header("Target");
     const link = header("Link");
     if (source === undefined || target === undefined || link === undefined) continue;
-    const body = page.texts.filter((t) => t.y > link.y + 1);
+    const body = page.texts.filter((t) => t.y > link.y + 1).flatMap((t) => splitAtColumn(t, target.x));
     const lines = new Map<number, TextRun[]>();
     for (const t of body.sort((a, b) => a.y - b.y)) {
       const key = [...lines.keys()].find((y) => Math.abs(y - t.y) <= 1) ?? t.y;

@@ -234,6 +234,17 @@ export const updateStationSchema = z
     tlsSha256,
     notes: optionalText(2000),
     isActive: z.boolean().optional(),
+    /**
+     * The history capacity assumed for this station's points whose own
+     * capacity is not entered (2026-11-20). Niagara's default is 500; the
+     * CHECK on the column holds the same bounds.
+     */
+    assumedCapacity: z
+      .number({ message: "Enter the assumed capacity as a whole number of records." })
+      .int("Enter the assumed capacity as a whole number of records.")
+      .min(1, "The assumed capacity must be at least 1 record.")
+      .max(1_000_000, "The assumed capacity can be at most 1,000,000 records.")
+      .optional(),
   });
 
 /**
@@ -341,6 +352,73 @@ export const bulkClassifySchema = z
   });
 
 /**
+ * Hide or show a selection of points (2026-11-20). One boolean, the same
+ * `visible` the single-point PATCH takes, on up to 500 points at once. Strict:
+ * no `isActive` - hiding never stops collection, and a bulk path that could
+ * reach `is_active` would be the fastest way a station stops being collected.
+ */
+export const bulkVisibilitySchema = z
+  .object({
+    pointIds: z
+      .array(bigintText)
+      .min(1, "Select at least one point.")
+      .max(500, "Bulk changes are limited to 500 points at a time.")
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "The same point is listed twice.",
+      }),
+    visible: z.boolean({ message: "Say whether to show or hide the points." }),
+  })
+  .strict();
+
+/**
+ * "Create N pieces of equipment from name prefixes", confirmed (2026-11-19).
+ *
+ * Rows by KEY - the equipmentKey the preview derived - with the name and
+ * type a person settled on. No point ids: the service derives each row's
+ * points again from the station's names, so a request cannot attach a point
+ * the preview did not show. `equipType` may be absent only for a row whose
+ * name matches existing equipment; the service decides that, and refuses a
+ * new row without one. Strict, like every settings payload.
+ */
+export const equipmentFromNamesSchema = z
+  .object({
+    rows: z
+      .array(
+        z
+          .object({
+            key: z.string().trim().min(1).max(120),
+            name: displayName,
+            equipType: z.string().trim().min(1).max(64).nullable().optional(),
+          })
+          .strict(),
+      )
+      .min(1, "Choose at least one row.")
+      .max(500, "At most 500 pieces of equipment at a time.")
+      .refine((rows) => new Set(rows.map((r) => r.key)).size === rows.length, {
+        message: "The same row is listed twice.",
+      }),
+  })
+  .strict();
+
+/**
+ * "Apply all high-confidence suggestions", confirmed (2026-11-19). The
+ * selection the preview showed and nothing else: the service recomputes each
+ * point's suggestion and refuses one that is no longer high-confidence. 2,000
+ * is above any station seen (CEI: 334) and keeps one transaction bounded.
+ */
+export const applySuggestionsSchema = z
+  .object({
+    pointIds: z
+      .array(bigintText)
+      .min(1, "Choose at least one suggestion.")
+      .max(2000, "At most 2,000 suggestions at a time.")
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "The same point is listed twice.",
+      }),
+  })
+  .strict();
+
+/**
  * Equipment (B8.5). A name unique within its building, a type from
  * bas_equipment_types, an optional parent on the same building, optional
  * notes - the office VAVs carry their room numbers there ("Serves 130-132").
@@ -380,6 +458,39 @@ export const updateEquipmentSchema = z
     { message: "Nothing to change." },
   );
 
+/**
+ * A building's occupied hours (Reports, Phase 2): one range per weekday,
+ * ISO numbered, as HH:MM in the building's zone; 24:00 is the end of the
+ * day. The whole week is sent at once and replaces what is stored, so a
+ * weekday absent from the list is unoccupied.
+ */
+const clockTime = z
+  .string()
+  .trim()
+  .regex(/^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/, "Enter the time as HH:MM.");
+
+export const siteOccupancySchema = z
+  .object({
+    days: z
+      .array(
+        z
+          .object({
+            weekday: z.number().int().min(1).max(7),
+            start: clockTime,
+            end: clockTime,
+          })
+          .strict()
+          .refine((d) => d.start < d.end, { message: "The end has to be after the start." }),
+      )
+      .max(7)
+      .refine((days) => new Set(days.map((d) => d.weekday)).size === days.length, {
+        message: "A weekday is listed twice.",
+      }),
+  })
+  .strict();
+
+export type SiteOccupancyInput = z.infer<typeof siteOccupancySchema>;
+
 export type CreateStationInput = z.infer<typeof createStationSchema>;
 export type UpdateStationInput = z.infer<typeof updateStationSchema>;
 export type UpdatePointInput = z.infer<typeof updatePointSchema>;
@@ -400,6 +511,9 @@ export interface UpdatePointEquipmentInput {
   equipmentId: string | null;
 }
 export type BulkClassifyInput = z.infer<typeof bulkClassifySchema>;
+export type BulkVisibilityInput = z.infer<typeof bulkVisibilitySchema>;
+export type EquipmentFromNamesInput = z.infer<typeof equipmentFromNamesSchema>;
+export type ApplySuggestionsInput = z.infer<typeof applySuggestionsSchema>;
 export type CreateEquipmentInput = z.infer<typeof createEquipmentSchema>;
 export type UpdateEquipmentInput = z.infer<typeof updateEquipmentSchema>;
 export type SetCredentialInput = z.infer<typeof setCredentialSchema>;

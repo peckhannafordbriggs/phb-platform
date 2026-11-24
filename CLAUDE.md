@@ -13,7 +13,9 @@ multiple internal systems as modules, admin-controlled access per employee.
 Microsoft 365 mailbox and automation pipeline that already works. We are building
 *around* that system, not rebuilding it. **BAS** (building automation) is module
 #2. **Cost Intelligence** is module #3, in progress, built by Karthik
-(`krachamolla@phb1899.com`) in this repository.
+(`krachamolla@phb1899.com`) in this repository. **Freeze Protection**
+(`freeze-protection`) is module #5, built by Karthik: each job's equipment
+schedule and its one freeze protection verification.
 
 Two people now work in this repo. `DEVELOPER-SETUP.md` is how a new developer
 gets running; `PLATFORM-CONTEXT.md` is the contract a new module satisfies.
@@ -82,17 +84,29 @@ it is mail for this purpose.
 seed, never by a migration. Migrations contain no email addresses. See
 `docs/05-database-and-sources.md` for what belongs in a migration versus a seed.
 
+**A new `bas_*` table needs a line in `setup-bas-analyze-role.sql` and a production re-run of it** — CI enforces the line (`tests/bas-analyze-grant-guard.test.ts`), nothing can enforce the re-run (`runbook.md` → *Re-run after a migration*).
+
+**So does a migration that recreates a table the collector writes, in `setup-bas-collector-role.sql`** — CI enforces the line (`tests/bas-collector-grant-guard.test.ts`), the re-run is a person's (`runbook.md` → *The collector stops on "permission denied" for a bas_\* table or sequence* → *Re-run after a migration*; no password needed).
+
 ---
 
 ## Hard prohibitions
 
 Violating any of these can break a production pipeline PH+B runs on daily.
 
-1. **Never auto-send email.** Every outbound message is created as an unsent draft and
-   sent by a human who has read it. `sendMail` appears zero times across all 11 Power
-   Automate flows — deliberately. Never add auto-send, bulk-send, send-all, multi-select
-   send, or scheduled send. One human, one draft, one deliberate action. This is the
-   entire safety model of the change-order system.
+1. **Never auto-send email from the Change Orders mailbox.** Every outbound message
+   from `changeorder@phb1899.com` is created as an unsent draft and sent by a human who
+   has read it. `sendMail` appears zero times across all 11 Power Automate flows —
+   deliberately. Never add auto-send, bulk-send, send-all, multi-select send, or
+   scheduled send to it, by any route. One human, one draft, one deliberate action.
+   This is the entire safety model of the change-order system, and nothing below
+   loosens it.
+   **Scope, stated so it is not read wider or narrower:** the one deliberate automatic
+   sender in the platform is BAS report email — a scheduled report, one message per
+   recipient, from `controlls@phb1899.com` through its own app registration whose
+   Exchange policy refuses every other mailbox, sent only by the Reports worker and only
+   while `BAS_REPORTS_ALLOW_SEND` is `true` (`WHY-ITS-BUILT-THIS-WAY.md` § 87). It is
+   not a precedent: any other automatic send, from any mailbox, is a stop-and-ask.
 2. **Never modify, disable, re-authorize, or export any Power Automate flow.**
 3. **Never write these filenames anywhere:** `scrub_result.json`, `vendor_drafts.json`,
    `transfer_ready.json`, `classification_result.json`. They are live flow triggers.
@@ -167,6 +181,18 @@ that mocked transports agreed with:
   out as two query parameters and Graph answered `400 BadRequest` - for a real project
   name - from the day search shipped until 2026-10-21. Every filter now goes through
   `filterParam` in the mail service; nothing else in the module builds a query string
+- `hasAttachments` is **false** on a message whose only attachments are inline images
+  (the mail filter's banner icons, a pasted screenshot). Anything that reads the
+  attachments only when Exchange says there are some never finds the pictures a body
+  references by `cid:`
+- `contentId` is on the `fileAttachment` subtype: `$select=contentId` on the attachments
+  collection fails the whole request with 400, and so does casting the collection. The
+  form Graph answers is `$select=…,microsoft.graph.fileAttachment/contentId`. Exchange
+  gives ordinary attachments a Content-ID too, so having one does not mean inline
+- The sandboxed reading pane sends **no session cookie** with the images it loads: its
+  origin is opaque, so a `SameSite=Lax` cookie stays home (`Sec-Fetch-Site: cross-site`,
+  measured in Chrome and Edge, 2026-11-12). A cookie-gated image route answers 401 to
+  every picture, silently, inside the frame
 
 Fixtures are right for hostile-HTML tests and error mapping. Anything about Graph's
 actual behaviour needs the real mailbox.
@@ -504,9 +530,43 @@ from the live script (item 1.12). `docs/phase-12-part-d-verification.md` is
 the record, D0 through D6; `runbook.md` → *Running a classifier pass, and
 reading its summary and log*; `WHY-ITS-BUILT-THIS-WAY.md` § 75.
 
-**Part C therefore has nothing left that gates Phase 14.** Open and not
-blocking: the `PnP.Powershell` certificate on the `phb-co-engine` app
-registration (`runbook.md` → *Open decision*). **Everything any document
+**Part E — built, waiting on one grant (2026-10-30).** The plan was approved
+on 2026-10-29 (`docs/phase-12-part-e-plan.md`, § 14 the owner's eight
+decisions, § 15 the dates) and every delivery item that does not need the
+reader's grant was built the same day and the next, in `phb-co-engine`
+(`co_shadow/`: the read-only reader - GET only by construction, its own
+app registration, the live folder named in one module; the capture renamed
+by role with attachment bytes never read; the batch, the pairing and strip
+rules, the feed, the collector with the Part E scorer lifted unchanged into
+the package, the report and `WINDOW.md`, the STOP file the feed refuses to
+run past; the intake replay as an instrument beside the differ, with the
+state-prefix rule) and in this repository (three jobs behind
+`enableCoShadow` in the template, two identities, one secret; `runbook.md`
+→ *The change-order shadow run*). **The one external dependency is Request
+6**, the reader app registration with Read on the live folder, sent
+2026-10-29. The window starts the business day after it lands; the floor
+is **ten laptop weekdays** after the first clean batch, by decision, and
+the exit is path coverage. `docs/phase-12-part-e-verification.md` is the
+record, to be filled week by week; `WHY-ITS-BUILT-THIS-WAY.md` § 76.
+
+**Two findings from cutover prep, 2026-11-02, both true today.** (1) The
+`phb-co-engine` image never carried `infra/`: the three shadow jobs in the
+Bicep run `sh /app/infra/<script>` and every one would have failed on its
+first line. Fixed in `phb-co-engine` (the Dockerfile copies `infra/*.sh`,
+the image's own check asserts them, the image test holds it); **the shadow
+image must be built from a checkout with that fix** — `runbook.md` → *The
+change-order shadow run*, step 3, and the symptom entry beside it. (2)
+`render_xlsx_to_pdf` has no caller, in the laptop's engine or the
+repository's, so the intake engine renders no PDF on either side and
+LibreOffice changes nothing it writes; cutover item 1.7's premise is
+corrected in `docs/PHASE-14.md`, `docs/12-ai-layer-inventory.md` § 3c and
+`docs/phase-12-part-c-verification.md`.
+
+**Part C therefore has nothing left that gates Phase 14.** The one item it
+left open, the `PnP.Powershell` certificate on the `phb-co-engine` app
+registration, was **decided on 2026-11-02: it stays**, an accepted exposure
+(`runbook.md` → *Decision — the `PnP.Powershell` certificate on
+`phb-co-engine` stays*; `docs/PHASE-14.md` 6.1). **Everything any document
 says must happen at, before or after cutover is gathered in one place,
 `docs/PHASE-14.md`, each item with its source** — the cutover diff, the
 prompts' change of authority, the schedule, rollback, and where the
@@ -622,7 +682,8 @@ checkbox on the Points list is editable: `PATCH /settings/points/{id}` with
 `{ visible }`, one field, no `isActive`, audited as
 `bas.point_visibility_changed` with `collected` recorded beside it. A hidden
 point leaves the Point Explorer picker and the Collection Health table and
-**nothing else** - it stays in every risk figure and completeness count, the
+**nothing else** (until 2026-11-20, when it also left reports, Analyze and the
+stuck-value check - see that entry) - it stays in every risk figure and completeness count, the
 totals never see `is_visible`, and `describeHiddenRisk` was extended rather
 than duplicated: *"No points at risk are listed in the table below, but 1
 hidden point is at risk."* Tested by hiding the only at-risk point in a
@@ -1178,6 +1239,51 @@ trees for a bare `new Anthropic(`. The Python engine must pass `api_key=`
 explicitly for the same reason. `WHY-ITS-BUILT-THIS-WAY.md` § 68;
 `runbook.md` → *The Change Orders Anthropic key, the same way*.
 
+**Freeze Protection has its own Anthropic key (2026-11-04).**
+`FP_ANTHROPIC_API_KEY`, a third key, read only by the equipment schedule import
+(`lib/modules/freeze-protection/import/`). Name in `lib/env.ts`
+(`FP_ANTHROPIC_API_KEY_VAR`), reader `readFreezeProtectionAnthropicEnv`, Key
+Vault `FP-ANTHROPIC-API-KEY` behind `fpAnthropicApiKeyInKeyVault`, on the web
+container app only. Same rule as Change Orders: every client passes `apiKey`,
+never a fallback; `tests/fp-anthropic-key.test.ts` holds it. The import reads PDFs with
+`pdfjs-dist` (Apache-2.0), listed in `serverExternalPackages`.
+`runbook.md` → *The equipment schedule import*.
+
+**Template drift found and reconciled (2026-11-11).** The first what-if since
+the 22 October template deployment showed the live app losing the FP key's
+secret and variable, gaining the three Needs Review variables blank, and its
+probes going from `tcpSocket` back to `httpGet /api/health`. The template was
+right on all three: the FP reference was put on the live app by hand on 4-5
+November (Karthik, then the owner renaming it) under the runbook's own steps,
+and the parameters-file step was missed; the Needs Review three stay blank by
+decision, because the registration (client id in `HANDOVER.md`) has no
+federated credential yet; the probes were retyped in the portal, and the
+route is on `main`, in the live image and answered 200 live. **A by-hand
+change to the container app is drift until the parameters file says the same
+thing.** Also found: the owner's parameters file carried a stale
+`cipWorkerImage` - `infra/README.md` → *Deploy* now reads every running image
+and passes it on the command line - and with `enableDbBackup` true before the
+backup exists, what-if fails on `roleAssignments/write` before it lists
+anything. `runbook.md` → *A template what-if shows the container app losing a
+secret, gaining blank variables, or changing its probes*; guards in
+`tests/deploy-guards.test.ts`.
+
+**Template drift, second instance: the app's scale (2026-11-12).** A
+read-only what-if the next day showed the live app at `minReplicas` 1 with an
+`http-scaler` rule (10 concurrent requests) the template did not declare; a
+deployment would have reverted both. The activity log puts the change in one
+of Karthik's two by-hand `PATCH`es on 2026-11-12 (15:03 or 18:52 UTC); the
+log carries no body and the revisions between are pruned, so which one is
+not recorded. The template now declares the app's scale in full -
+`appMinReplicas` (0), `appMaxReplicas` (3), `appHttpConcurrentRequests`
+(10) and the rule - in place of the old `minReplicas` / `maxReplicas`
+parameters, the example file carries the three, and the parameters file is
+where the live values (1 and 10) go. **What-if must show no Delete lines
+and no scale changes under the app; if it does, reconcile first**
+(`infra/README.md` → *Deploy*). Always-on costs about $10 a month at this
+container size (`runbook.md` → *Keeping one replica warm*); whether it is
+intended is the owner's to confirm with Jim.
+
 **Needs Review, Phase 1 - visibility, read-only (2026-10-21).** The Change
 Orders module has a tab bar on the BAS pattern (`app/(modules)/change-orders/tabs.ts`,
 `co-shell.tsx`): *Mailbox* at `/change-orders` and *Needs Review* at
@@ -1297,6 +1403,688 @@ with SQL; `mail.sent` is still the only record of who sent a vendor email, and
 `WHY-ITS-BUILT-THIS-WAY.md` § 73; `runbook.md` → *The audit log screen does
 not show a mail send, a BAS question or a profile change*.
 
+**Knowledge Base Phases 0 and 1 complete; Phase 2 (sync and indexing) in progress (2026-10-28).**
+Module 4 is a search index over the legacy project folders in SharePoint, built
+on Cost Intelligence's folder store, sync pattern and worker job. Two kinds of table: the INDEX (`kb_projects`, `kb_documents`, `kb_chunks`,
+`kb_sync_runs`), **derived and rebuildable**, never the files; and the HISTORY
+(`kb_conversations`, `kb_questions`, `kb_question_sources`, `kb_answer_reports`),
+the platform's own record, central and kept indefinitely, which keeps an answer
+snapshot and survives a rebuild. The index uses pgvector `vector(1536)` (Azure OpenAI `text-embedding-3-small`
+assumed), an HNSW cosine index, and a trigger-kept `tsvector`. **The migration
+needs pgvector everywhere it runs** - `azure.extensions` += `VECTOR` on the live
+server before merge (and on any server a backup is restored onto),
+`pgvector/pgvector:pg17` in CI, an install on each developer's PostgreSQL.
+**Prisma cannot express HNSW, so the next `migrate dev` will generate
+`DROP INDEX "kb_chunks_embedding_hnsw_idx"`; delete that line** -
+`tests/kb-schema.test.ts` fails on it. Decided: folders 2A, 5A, 8 and 1A, 1D stay
+excluded; Azure OpenAI embeddings; a report-a-wrong-answer button in the first
+release; `ARCHIVE_` files indexed and tagged, never latest; each person sees their own
+question history and KB module admins see everyone's (changed 2026-11-16); the source is the Knowledge Base site's Documents library,
+every project in it legacy. **The sync exists** (`lib/modules/knowledge-base/sync.ts`,
+`npm run kb:sync`), on the folder store now shared with Cost Intelligence
+(`lib/sharepoint/folder-store.ts`, the KB takes it read-only), and it indexes what
+it finds: PDF by page (pdfjs), Word by heading (mammoth), Excel by sheet and cell
+range (exceljs), Markdown and text, into `kb_chunks` with exact locations
+(`extract.ts`, `chunk.ts`, `indexer.ts`). Embeddings are not written yet (NULL until
+KB-2). The admin **Index now** button (`/knowledge-base/admin`) queues a sync for
+a Container Apps Job, `kbWorkerJob` (`scripts/kb-worker.ts`, `Dockerfile.kb-worker`),
+built and **not yet turned on** (`enableKbWorker`); `npm run kb:worker` is the
+worker locally. **Keyword search is built** (`search.ts`, the search box at
+`/knowledge-base`, `GET /api/modules/knowledge-base/search`): any-word matching
+ranked by coverage, variants for plurals and tags (AV-1/AV1), quoted phrases, job
+number scoping, current versions first, every result citing page, section or
+sheet and cells. `npm run kb:eval` measures it against `.kb-eval/questions.json`
+(git-ignored). **Embeddings are written (2026-11-10)**:
+the sync's last step embeds every passage without a vector through Azure OpenAI's
+v1 API (`embed.ts`, `embedder.ts`; `npm run kb:embed:check`), an API key locally
+and the managed identity in production; tests clear `KB_EMBEDDING_*` and never
+reach Azure. **Search is hybrid (2026-11-10)**: keyword and vector results merged by reciprocal rank, a 0.3 similarity floor, and a stated fallback to words when embeddings are unavailable; `npm run kb:eval` compares the two modes. **Answers and shared history are built (2026-11-11)**: Claude Haiku re-sorts the top 30, Claude Sonnet answers from what it kept with every statement cited, checked by `finishAnswer`, saved to the history; the KB's own key `KB_ANTHROPIC_API_KEY` (Key Vault `KB-ANTHROPIC-API-KEY`, `kbAnthropicApiKeyInKeyVault`), never a fallback to the other two. The answer rules are a first version. *Report a wrong answer* and the module admins' queue on `/knowledge-base/admin` are built (`reports.ts`, audited). Access requests KB-1 to KB-4 approved; the Azure OpenAI deployment (KB-2) exists on Foundry as of 2026-11-10, and the managed identity's role on it is not yet verified. `docs/KB-P0-P1.md`; `runbook.md` ->
+*Knowledge Base*.
+
+**Reports, Phase 1 - the tab, the library and the schedule; nothing runs
+(2026-11-10, PR #109).** A *Reports* tab in the BAS module between Analyze
+and Collection Health, four sub-tabs (Reports, Generated, Usage, Library),
+six `bas_*` tables (`add_bas_reports`), the spec's twenty questions
+(`docs/BAS Health Report Build Spec.md`, Jim, 27 October) seeded as the
+shared library with their sections, applies-to types and required roles,
+two locked presets as data (`health_weekly`, `health_daily`), definitions
+with questions, a schedule as a local time of day in the building's zone
+(`next_run_at` derived, never a day added to an instant, tested across the
+November change), recipients and a stored budget. **The owner is never a
+recipient row**: the sender adds the owner at send time and the API refuses
+the owner's address both ways. An address outside `phb1899.com` is refused
+until confirmed, and the audit row says `isExternal`. **Five of the six
+tables are platform configuration, not building data**: excluded from
+`bas_v_data_dictionary`, withheld from `bas_analyze` and `bas_collector`,
+not moved by the Azure migration script; `bas_site_occupancy` is building
+data and visible to all three. `WHY-ITS-BUILT-THIS-WAY.md` § 77;
+`runbook.md` → *Reports (Phase 1)*; `docs/bas-reports-tab-plan.md`.
+
+**Reports, Phase 2 - the engine core, proven on the office and the lab
+(2026-11-10).** `lib/modules/bas/reports/engine/` turns a definition and a
+period end into a stored run: scope (site → stations → equipment → points
+with roles), per-point coverage in SQL, the occupancy source per station
+(a trended `occupancy_status` point, else `occupancy_cmd`, else the
+building's occupied hours from the new Settings field, else none - and the
+report says which), Jim's Step 1 classification, Not Applicable (no unit
+of the type) against Not Monitored (the missing roles named, a shortfall
+labelled *(coverage N%)*), four analyses - Data Health (q20: offline,
+stale, flat by the plausibility thresholds, outside the physical range),
+zone comfort (q03/q04), overrides (q05, `occupancy_override`, the one
+override role the vocabulary has), run outside schedule (q19) - as pure
+functions over sample-and-hold series under the spec's persistence rule,
+fingerprints `sha256(question|subject|issue)` for New / Still open /
+Cleared and the carry-forward, a status roll-up that NA and NM never touch,
+one `claude-opus-5-5` call per rendered section writing ONLY the status
+sentence and each finding's likely cause and next check in the `docs/11`
+voice, estimated before each call and stopped at `budget_usd` (partial,
+with the reason), and a server-rendered React template that is both the
+Generated sub-tab's page and the standalone HTML stored on the run. **Code
+computes, the model narrates**: every number on the page is read from a
+finding and never from prose, and every point Data Health flags is
+withheld from every equipment question. Two tables, `bas_report_runs` and
+`bas_report_findings`, both platform-side and in every gated list;
+`bas_analyze` cannot read them. `npm run bas:report:run -- --definition
+<id> --period-end <iso>` is the only trigger: no scheduler, worker, PDF or
+email (Phases 3 and 4), and Q6-Q18 are decided but not analysed (Phase 5).
+**Measured on the office and the lab, not argued**: the office run stores
+one finding (VAV-8's zone temperature flat at 70.5 °F, under Data Health
+only), the hydronic sections Not Applicable, fourteen questions Not
+Monitored naming airflow, setpoint, compressor and fan-status roles, and a
+second run marks it still open; the lab run puts `points_RoomT` (-40 °F)
+under Data Health only. Each cost under a cent. Found on the way, now a
+rule: the office's damper and static points declare a 900 s interval and
+log on change (1,454 readings a week, one 47-hour silence), so **a point
+with more readings than its interval allows is change-of-value everywhere**
+(`COV_LIKE_FACTOR`) and its silences are held values, not holes.
+`docs/bas-reports-phase-2-verification.md` is the record;
+`WHY-ITS-BUILT-THIS-WAY.md` §§ 78-79; `runbook.md` → *Reports (Phase 2)*.
+
+**Reports, Phase 3 - the jobs (2026-11-12, built, not yet turned on).**
+Reports run unattended: a scheduler pass (`scripts/bas-reports-scheduler.ts`)
+queues ONE run for every active definition whose `next_run_at` has passed
+and advances it in the same locked transaction - missed ticks collapse into
+one run for the latest occurrence, never a backfill - and pauses reports
+whose owner is disabled as `paused_owner_disabled` with the reason on the
+row; a module admin's owner transfer (new: service, route, editor control)
+resumes them. A worker (`scripts/bas-reports-worker.ts`) claims runs with
+`FOR UPDATE SKIP LOCKED`, heartbeats every 30 s, executes the engine and
+drains the queue; a stalled run is reclaimed once (`attempts`) and failed
+with a clear error the second time. **The run row comes first**: the engine
+is `enqueueRun` + claim + `executeQueuedRun`, and the dev script is the
+three in one call, so there is one execution path. Two caps: `budget_usd`
+and the new `max_minutes` (1-25, default 20), a deadline read before every
+question and narrative call; past it the run finishes partial naming the
+cap and what was skipped. *Run now* on Scheduled, owner or admin, one in
+flight per report. Infrastructure behind `enableBasReports`: two Container
+Apps Jobs from `Dockerfile.bas-reports` (`bas-reports:<sha>`, built by
+`deploy.yml`), the scheduler on `*/15 * * * *` UTC, the worker on a
+PostgreSQL scaler, two executions at most, 30-minute timeout, **no new role
+assignment**; the worker runs under tsx, not a compiled build
+(`WHY-ITS-BUILT-THIS-WAY.md` § 80). `tests/bas-reports-jobs.test.ts` drives
+every rule above against the real test database, both scripts included as
+child processes. `runbook.md` → *Reports: turning the jobs on* has the
+parameter lines and the order of commands; *Reports: a run is stuck or
+failed*; *Reports: the safety ceiling* (*what the caps do* until 2026-11-12). **First production deployment
+2026-11-11: failed on the scheduler job's name** - `-bas-reports-scheduler`
+made it 34 characters against Azure's cap of 32 - after the worker job and
+the app revision had gone through. The scheduler is
+`${baseName}-bas-reports-sched` from that day, the worker keeps its name
+because it exists, nothing in Azure is deleted before the redeploy, and a
+deploy guard now computes every app and job name with the production
+values and holds each to the rule. `runbook.md` → *A template deployment
+fails with `ContainerAppInvalidName`*. **Then every worker execution failed
+at startup** on `ALLOWED_EMAIL_DOMAINS`: the script imported one function
+from `lib/env.ts`, which parses the web app's whole boot schema on import.
+The jobs now read their few variables through
+`lib/modules/bas/reports/job-env.ts`, the names come from the
+side-effect-free `lib/env-names.ts` (re-exported by `lib/env.ts`), and
+**nothing a job runs may import `lib/env.ts`** -
+`tests/bas-reports-jobs-env.test.ts` walks each script's import graph,
+holds the template's env lists to the readers, and boots each script from
+an empty directory with only the template's variables. No template change.
+`runbook.md` → *Reports: a job execution fails at startup naming a web-app
+variable*.
+
+**Pictures in a message body are shown, and a hidden preheader stays hidden
+(2026-11-12).** Reported as *"emails with pictures show blank gaps"* with
+Josh Bittner's `RFI 310` reply of 5 November as the example; the live
+mailbox showed two causes, and the example had only the second. (1) `cid:`
+images were counted and placeholdered, never fetched: 10 of the 35 messages
+since mid-October carry them - the mail filter's banner icons on every
+inbound message, pasted screenshots on internal replies. Now the message
+route resolves each Content-ID among the message's attachments (read
+whenever the body contains `cid:`, because `hasAttachments` is false for
+inline-only messages) and writes the platform's own **signed link** in place
+of the src: one message, one attachment, an hour, HMAC under a key derived
+from `AUTH_SECRET`. `GET …/messages/{id}/inline-images/{attachmentId}` is
+the one mail route not behind `withMailbox`, by measurement rather than
+choice - the sandboxed pane's opaque origin sends no session cookie - and
+it decides the type from the bytes (raster only, SVG refused), answers
+inline with `nosniff` and `no-store`, and consults no session. The pane's
+CSP names the platform's origin and the message routes' path, since
+`'self'` is nothing to an opaque origin. Neither `allow-same-origin` nor
+`data:` inlining, for the reasons in `WHY-ITS-BUILT-THIS-WAY.md` § 82. (2)
+Josh's reply has no images: the mail filter's hidden preheader `<div>`
+(`display:none; max-height:0; overflow:hidden; max-width:0; font-size:1px`)
+lost its hiding declarations to the style allowlist and kept `max-width:0`,
+so two hundred characters of 1px white text wrapped one per line and pushed
+the message a few hundred pixels down. `display` (flow values only),
+`visibility`, `overflow` and `max-height` are allowed now; `opacity` still
+is not. A relative `<img src>` from a vendor is removed, so the only
+same-origin request a body can cause is one the service wrote. `runbook.md`
+→ *Images in a message body*, *A message opens on a blank screen*.
+**Reports - the questions checklist, one safety ceiling, and a Usage page
+that reads the database (2026-11-12).** The editor's Questions section
+keeps its three tabs - *Standard weekly* / *Daily critical-site* / *Custom*
+- and each tab is a checklist over ONE selection: a preset's tab lists its
+questions with boxes and its own *Select all* and *Clear* (that tab's
+questions only), Daily's ticks are Standard's, switching tabs changes
+nothing, My questions have boxes on *Custom*, and a custom question is
+typed in with a *save for reuse* tick; the count and *Show selected* at the
+right of the tab row are the whole set. **Nothing is locked**: the
+selection is saved whole with the report, stored shared-then-mine-then-
+typed, and `preset_key` is a label kept only while the shared part still
+matches the preset (custom questions do not count against it). The
+per-report budget and time cap are **gone** - columns dropped, editor
+section removed, `400 limits_removed` to a client still sending them - in
+favour of **one module safety ceiling**, `bas_report_settings` ($10.00 and
+25 minutes per run by default), edited by module admins from the bottom of
+the Usage page and read by the engine for every run; a run that reaches
+either half finishes partial and says so. The Usage page was a Phase 1
+placeholder that said *There have been no runs* without asking; it now
+reads `bas_report_runs` on the shared usage components
+(`components/ui/Usage.tsx`, promoted from Cost Intelligence), and is also
+*Settings → Usage*: Settings now swaps the module bar for a bar of its own
+exactly as Reports does - *Back · General · Usage* - with both bars data
+on one shared sub-bar shape (`app/(modules)/bas/sub-bar.ts`). Same day: the tinted ground stopped 4rem short on
+any page shorter than the window (`min-height: 100%` under border-box on an
+element bleeding into `<main>`'s padding); it is content-box now and a
+guard refuses a viewport unit on any ground element.
+`WHY-ITS-BUILT-THIS-WAY.md` § 81; `runbook.md` → *Reports: the safety
+ceiling*, *The editor's Questions section is three tabs over one
+checklist*, *Settings shows a bar of its own*, *The page background stops
+short of the bottom*.
+
+**Reports - the rendered report, corrected from the first production run
+(2026-11-12).** The office's first production run read *Equipment types
+found: economizer* and *Required points found: 0 of 70*. Traced on the dev
+database: the lookup is right and the office's points lack the roles -
+no zone setpoint, no fan status, no compressor point is trended on the
+JACE at all, so Q3/Q4/Q9/Q19 need histories added on the station before
+anything is assigned in Settings (`docs/bas-reports-phase-2-verification.md`
+→ *The office inventory, traced*). The page now lists the equipment TYPES
+by count with a separate per-unit *Classification* line, labels the count
+as checks, shows the model's likely cause and recommended action under
+every Data Health row and Summary finding, says what a Not Monitored
+section needs in one line pointing at the inventory, and prints the spend
+and the run's duration with no limit. **Points on one station that stop
+within fifteen minutes of each other, three or more, are ONE
+`collection_stopped` finding** (subject `station:<id>@<minute>`, a CHECK
+widened by migration), rendered as a block above the Data Health table
+with the rows beneath; the narrative names the causes in order (device
+network trunk, histories stopped, collector). **Every Data Health finding
+stays Watch**: the spec is silent on a share or a duration, a test pins it,
+and the question is Jim's (`runbook.md` → *Data Health rolled up to Watch
+with half the building offline*). `WHY-ITS-BUILT-THIS-WAY.md` § 82.
+
+**Reports, Phase 4, the PDF half (2026-11-13; email waits on the sender
+app registration, Request 7).** After the engine stores a run's page the
+worker prints the SAME HTML to PDF with headless Chromium - Playwright's,
+in the job image only (`Dockerfile.bas-reports`, with a launch-and-print
+check as the `node` user) and never the web image, held by a walk of the
+web app's import graph - Letter, the report name and period in the header,
+page numbers in the footer, Figtree embedded - and stores it as bytea on
+the run (`bas_report_runs.pdf` and five columns beside it, each held to
+`pdf_status` by a CHECK). **A failed render never fails the run**: the
+failure is on the PDF columns, with *Retry PDF* on the run page and the
+list, which queues a render without re-running the analysis. **A worker
+claims a render by writing the failure first** - *a render started at …
+and has not finished* - and overwrites it with ready, so a worker that
+dies mid-render leaves an honest row and there is no stuck state. On the
+run page: *Print* and a red *Download*, Freeze Protection's pair, in the
+bar's actions slot; on the Reports list, a *PDF* column with Download per
+row, greyed with *PDF not available for this run — use Re-run* for runs
+from before. `GET /api/modules/bas/reports/runs/<id>/pdf` is guarded
+exactly as viewing the run. **Every `basReportRun` read in `lib/` and
+`app/` is a `select` that leaves the bytes out**, held by a test: the list
+polls 200 rows every ten seconds. **The spin guard:** on the night of
+2026-11-12 a worker crashing at startup was restarted by the scaler every
+45 seconds all night against one queued run; the scheduler's pass now fails
+a run queued for an hour and never claimed, a run lost twice, and a PDF
+queued for an hour, so the scaler's count returns to zero
+(`queue-guards.ts`, shared with the worker; the test runs the template's
+own scaler query). The worker's scaler query gained `OR pdf_status =
+'queued'`, a template change the owner deploys; the image rebuilds on
+merge. `WHY-ITS-BUILT-THIS-WAY.md` § 83; `runbook.md` → *Reports: the
+PDF*; `docs/design/bas-reports-pdf/`.
+
+**The Reports jobs image is production dependencies and the headless shell
+only (2026-11-13).** `Dockerfile.bas-reports` built to 6.56 GB; it is 2.9 GB
+from the same source. `chown -R node:node /app` stored `/app` twice, so
+`/app` is the user's from its first layer and every `COPY` says `--chown`;
+the install is `npm ci --omit=dev`, run as `node`; and Playwright installs
+with `--only-shell`, because a headless launch never runs the full browser
+(the sample report prints byte-identical in both images, dates and id
+aside). **A package a job loads at run time must be in `dependencies`**:
+`tsx` and `dotenv` moved there, and `tests/bas-reports-jobs-env.test.ts`
+walks both scripts' import graphs against the list. The `prisma` CLI stays
+a development dependency and survives `--omit=dev` as an optional peer of
+`@prisma/client`; the install asserts the generated client exists. No
+template or job env change. `runbook.md` → *Reports: a job execution fails
+with `Cannot find package` or `ERR_MODULE_NOT_FOUND`*.
+
+**Reports - every question on the page, in its own words (2026-11-13).**
+The rendered report lists each question a report carries as a sub-heading
+in the spec's words inside its section - *Q3. What percent of occupied
+hours…* - with its answer beneath: the findings, or one factual line from
+numbers the analysis now returns (zones judged and the lowest share in
+band; units judged and the most hours outside schedule; points judged), or
+the muted reason it did not run with the points it lacks, and the units it
+skipped. The Point Inventory keeps its building lines only - the question
+bullets and the *Required point checks met* count are off the page, since
+every question is in its section; the Summary's halves are headed by Q1
+and Q2 and
+name the findings behind each count; cleared findings are grouped under
+their question; a custom question is its text over its note. `needs` and
+`summary.questions` are stored on new documents; old ones render with the
+library's words. **The `Q` prefix keeps question numbers apart from
+section numbers** - *3. VAV* is a section, *Q3* a question.
+`WHY-ITS-BUILT-THIS-WAY.md` § 84; `runbook.md` → *Every question is a
+sub-heading on the report, and what the line under it means*.
+
+**Reports, Phase 5 - every one of the twenty questions has an analysis
+(2026-11-16).** Q6-Q18 are thirteen pure functions in
+`lib/modules/bas/reports/engine/analysis/` (`vav.ts`, `air-handlers.ts`,
+`hydronic.ts`, `dx.ts`, one shape in `common.ts`, dispatched from
+`EQUIPMENT_QUESTIONS`), each returning findings with actual / expected /
+duration, the units it skipped and why, and the headline its one-line
+answer prints. **Every number is in `analysis/thresholds.ts`, marked SPEC
+(the library text's, used exactly) or CHOSEN (with its reason)**, and
+`CHOSEN_THRESHOLDS` is held to the file by a test. Three rules a later
+change must not undo: Q12 judges only while the unit calls for cooling,
+so a unit with no cooling point is not judged (the one place a function
+asks more than its library row, which stays as Jim wrote it); the DX
+questions apply by Step 1 (points or a packaged DX type), so a hydronic
+`ahu` no longer reads the DX section Not Monitored; and Q9/Q10 skip the
+fan's first 15 minutes, Q15 a trend coarser than five minutes. No role was
+added. Proven by fixture tests per question (finding, no finding, a Data
+Health exclusion, NA/NM) and a full run on a synthetic building with
+every role - all twenty answered, `succeeded`, exactly the planted
+faults; the office re-run on `main` and on the branch is identical, Q6-Q18
+still Not Monitored. CI now builds `Dockerfile.bas-reports` and prints a
+report with the worker's renderer in it (job `reports-image`).
+`WHY-ITS-BUILT-THIS-WAY.md` § 85; `runbook.md` → *Reports: a VAV, air
+handler, plant or DX finding looks wrong, or a unit reads "Not judged"*,
+*CI: "Reports jobs image builds and prints" fails*.
+
+**Reports, Phase 6 - planner questions run (2026-11-16).** A report's
+typed, saved and shared planner-kind questions are answered by the
+Analyze planner in the run, through the tab's own steps 4-9, moved
+unchanged into `lib/modules/bas/analyze/core.ts` so the worker never
+imports the environment reader - with the report's building, stations
+and period as fixed context, checked after the query (an amber note for a
+point on another building or another period). They run **after** the
+narrative, each checked against both halves of the safety ceiling with an
+estimate averaged from the last 20 runs ($0.25 before any history);
+what is left past either is listed by name, *Skipped — spending cap* /
+*time cap*, and the run is partial. Answers are one *Planner questions*
+section, **shown, never tracked**: no fingerprint, no finding row, no
+status. On the page and in the PDF an answer is the question and the
+planner's prose only (its coverage paragraph split off by a conservative
+pattern rule), plus two amber lines - another building or period, and the
+coverage shortfall; the
+coverage paragraph, the reading, every point, the table, the SQL and the
+cost are behind *Show how this was answered* on the web run view only (a
+`ReportView` slot the stored HTML never fills, plus a print rule). Five counters on the run (`20261116120000_bas_report_runs_planner`)
+feed the Usage page and the estimate. A BAS module admin can promote
+their own saved question to the shared library as a planner question
+(section, applies-to, required roles; audited
+`bas.library_question_promoted`); a promoted question's requirements are
+judged before the planner is asked. Office dev run 18: $0.2313 and
+$0.0631 for the two custom questions, $0.3012 the run. **Found on the
+way:** the local `bas_analyze` role predated `bas_site_occupancy` and
+failed every Analyze question until the role script was re-run;
+production was not checked. `WHY-ITS-BUILT-THIS-WAY.md` § 86;
+`runbook.md` → *Reports: a planner question says …*.
+
+**Reports, Phase 4, the email half - built 2026-11-17, cannot send until
+Request 7 lands and the gate is opened.** When a run has finished
+(succeeded or partial) and its PDF is ready, the worker writes one
+`bas_report_deliveries` row per address - the owner first, from the
+employee record, never a recipient row; then the recipient rows - unique
+on (run, email), and sends **one message per row** from
+`controlls@phb1899.com` through a fifth app registration,
+`phb-platform-bas-mail` (Mail.Send, fenced by its own
+ApplicationAccessPolicy), with `sendMail`: three attempts on a 1- and
+5-minute backoff, then *Failed* with **Resend**. The PDF rides along under
+Graph's 3 MB simple-upload line, the link alone above it. **The worker is
+the only sender**: Resend (failed rows only) and *Send to me* write rows,
+audited, and the scaler counts due rows; `sendMail` appears in one file
+(`email/mailer.ts`) and nothing under `app/` imports it, held by a test.
+**`BAS_REPORTS_ALLOW_SEND`** mirrors `PHB_ALLOW_SEND` - exactly `true`
+opens it - is written on every deployment from `basReportsAllowSend`
+(default false), and shut means every due row is *Not sent — sending
+disabled* with no token fetched; outside production the sender also
+refuses any non-`@phb1899.com` address. **No Key Vault secret**: the
+managed identity and a federated credential, from the Change Orders
+credential and client, now shared as `lib/mail/` (Change Orders' tests
+unchanged and green); a client secret in production is refused. The
+template must be deployed before the gate can open - the worker's
+environment and the scaler's count come only from it. Prohibition 1 is
+the change-order system's and is untouched: a different mailbox and app,
+decided in the plan (§A *Sender*, §D5). `graph_request_id`, not a message
+id: `sendMail` answers 202 with no body. `WHY-ITS-BUILT-THIS-WAY.md` § 87;
+`runbook.md` → *Turning report email on*, *A report email did not arrive*,
+*What to ask IT for* → Request 7.
+
+**Admin → Employees on the shared kit (2026-11-13).** The page wears the
+module shells' chrome - the tinted ground, the header with the chrome purple
+by name (`ModuleHeader`'s new `accent`; Admin is not a module and has no key
+in `lib/module-accent.ts`), one tab row with *Copy invite email*, *Audit log*
+and *Positions & departments* as kit buttons at its right - and the kit's
+search box, dropdowns, table, pills and buttons below, every colour it had
+kept. Three behaviour changes, all decided by the owner: **the default Show
+is Everyone** (was *With a grant*); **the default sort is fewest grants
+first, then most recent sign-in** (`sort=access`, a fourth sort key), so the
+people who signed in and have nothing are the top rows; and **one Access
+column** - a count in words, *4 modules* or *No access* in grey, and nothing
+else - replaces the column per module. A chevron expands a row in place to
+every module, granted ones first, each with its diamond in its colour, its
+full name, a switch for the grant and one for settings rights, through the
+employee page's own routes and audit events, as a wrapping grid that holds
+fifteen modules without a sideways scroll; **the panel is the only place on
+the list that names a specific grant** (the owner's decision, same day, over
+a first pass that put a chip per module on the collapsed row). The filters
+narrow the page live as you type; Apply, the red primary, runs the server
+query into the URL; Reset clears both. Two kit additions, each defaulting to
+the old rendering: `Table` `columns` and `detail`, and `Switch`; the four
+other modules were re-captured byte-identical to prove it
+(`docs/design/admin-employees-kit/`).
+The audit log and the lists pages keep their own chrome. `runbook.md` →
+*Admin panel (Phase 10)*; `tests/admin-employees-ui.test.tsx`.
+
+**Settings -> Points derives equipment and roles from point names, for a
+whole station at once (2026-11-19).** For CEI's JACE (`CEI_JCI_N2`, 334
+points named `V4_22/SpaceTemp`, `AHU_7/DA_T`, `XTM_109/AHU_7_FinalFilter`).
+*Create N pieces of equipment from name prefixes* opens a preview - one row
+per unit, prefix -> name -> type -> points, name and type editable, I/O
+modules and unknown prefixes unticked - and *Confirm* creates and attaches in
+one transaction; *Apply all high-confidence* opens a checklist of the
+suggestions it would apply and does the same. Both routes recompute
+everything from the database and refuse a stale preview (409
+`preview_stale`); neither takes a role or a point id it did not derive
+itself; both write a half only where it is still NULL; each action is one
+summary audit row (`bas.equipment_from_names`, `bas.suggestions_applied`)
+beside the per-point rows, `source` on each. Suggestions now carry a level,
+`high` or `medium`, and only `high` is applied in bulk. Suffix tokens are
+read whole after the prefix, never after the last underscore, and the
+equipment decides discharge air (`discharge_air_temp` on a terminal,
+`supply_air_temp` on an air handler, silence on unknown). The tables -
+`PREFIX_TYPE_RULES` in `lib/modules/bas/name-prefix.ts`, `TAIL_PATTERNS` in
+`lib/modules/bas/suggestions.ts` - were chosen from six CEI names and await
+Nathan's correction against the full list. `WHY-ITS-BUILT-THIS-WAY.md`
+§ 88; `runbook.md` -> *Settings -> Points: "Apply all high-confidence",
+"equipment from name prefixes", and a suggestion that says Medium*.
+
+**Points are assigned automatically, and a person outranks it for good
+(2026-11-19).** The BAS Reports scheduler job (`*/15`, after the reports)
+ends with an assignment pass over every station, `lib/modules/bas/auto-assign.ts`:
+for each collected point no person has set and missing a half, it creates the
+equipment a high-confidence prefix implies (one per prefix per station, named
+as written; never attached to a unit another station's points are on) and
+applies every **high** suggestion; **medium stays a click**. *Run assignment
+now* on a station's row in Settings -> General runs the same function. New
+column `bas_points.assignment_source` (`'auto'` / `'manual'` / NULL, CHECK,
+backfilled `'manual'` for every point classified before): **every person's
+write through Settings stamps `'manual'` - #133's previews included - and the
+pass never writes a `'manual'` point, not even its empty half**; the rule is in
+the `UPDATE`, so a person's write between read and write wins. Audited per
+point (`bas.point_auto_assigned`, with the pattern and its reason; actor *The
+platform* or the person who pressed the button) and per station
+(`bas.auto_assignment_ran`). *Needs a decision* = collected and no role,
+whoever touched it - one predicate (`pointNeedsDecision`) behind the General
+count, the Points filter and the report's new Point Inventory line, which says
+role-less points' **values** were not judged (Data Health still checks they
+report). This reverses § 61's "never auto-apply" for `high` only. Tokens, second
+round, against CEI's full 334 (`docs/fixtures/cei-point-names.txt`): CEI now
+leaves exactly seven names for a person (three enthalpy points - no vocabulary
+role - and four XTM filters until the station reports their data type); the
+office pass writes exactly the 17 roles applied by hand in September and
+nothing else. Merging puts the pass in production on the next scheduler image.
+`WHY-ITS-BUILT-THIS-WAY.md` § 89; `runbook.md` -> *A point was given a role or
+equipment nobody chose (the automatic assignment)*.
+
+**The collector stopped for thirteen days on a grant this repository withheld
+(6-19 November 2026), and three things now stop it recurring silently.**
+Every pass died on `permission denied for sequence bas_data_gaps_gap_id_seq`:
+`setup-bas-collector-role.sql` withheld that grant on the false belief that
+the collector never inserts a gap, revoked it on every run and failed its
+proof if it existed; `record_gap` inserts on the first new loss. **No
+migration was involved** (`add_bas_data_gaps_unique` only adds an index). The
+script now grants every sequence its tables own, sets a default privilege on
+sequences (tables stay by name, § 31 amended), proves what the collector
+actually does, and re-runs without touching the password, which lives only in
+the office PC's `.env`; the guard test holds it to the migrations. In phb-bas
+the collector checks its grants before contacting a station, a refused write
+fails one point and never the pass, every run row is closed, and the task
+exits 3. Collection Health warns, above everything and whatever the filter,
+when no pass has completed in two poll intervals (`CollectorPass`,
+`describeCollectorSilence`), and an empty run list under a filter no longer
+reports a station-less run as the selection's most recent one - the source of
+*"no runs since 18 September"*. **Production needs the script re-run once,
+then the collector updated** (`runbook.md` → *The collector stops on
+"permission denied" for a bas_\* table or sequence*). `WHY-ITS-BUILT-THIS-WAY.md`
+§ 90.
+
+**Points are judged against how often they actually report, and an unknown
+history is its own line (2026-11-20).** For CEI_JCI_N2 (334 histories every 30
+minutes, nothing entered), which drew ~280 breaks a week per point and read
+*334 points at risk*. **Expected interval** (`lib/modules/bas/interval.ts`):
+entered `collection_interval_s`, else the median gap when the spacing is even
+(the collector's `spacing_kind` rule), over the range and stored by the
+scheduler's new last step as `bas_points.measured_interval_s`, else none
+(change-of-value); a **break** is a gap over twice it, or over four hours with
+none. Point Explorer: one *Data health* tile (interval and source, % missing,
+the station's history with *assumed*/*measured* beside it, stuck and
+physical-range warnings) in place of Readings/Null and Distinct values; the
+breaks as one line, the five longest and *Show all*; a *Trend summary* card
+(on demand, `claude-opus-5-5`, numbers from code, every number in the reply
+checked against them, cached by point + range + newest reading in
+`bas_trend_summaries`, metered on the Usage page, under the Reports safety
+ceiling); *Compare points* (same JACE, a right axis unless both share a
+recorded unit, `compare=` in the URL). **Assumed capacity**:
+`bas_stations.assumed_capacity`, 500 by default, edited in Settings; the view's
+horizon is the measured span, else capacity x interval configured, else
+*estimated*, with `capacity_source`/`interval_source`. **The at-risk list lost
+`roll_horizon_unknown`** (now the muted *N points: history size unknown*,
+linked to Settings -> Points filtered, admins only) **and gained
+`short_horizon`** (a horizon under four 900 s polls, red). The collector side
+is phb-bas's own PR (deploy the platform migration first).
+`WHY-ITS-BUILT-THIS-WAY.md` § 91; `runbook.md` -> *Point Explorer says
+"Reports about every 30 min (measured)"*, *A Projects card or Collection
+Health says "N points: history size unknown"*, *"Explain this trend" says ...*.
+
+**Via-parent stations are collected through their parent, and Hidden means
+"not building data" (2026-11-20).** The collector (phb-bas PR #12) reads a
+station set to *via parent* from its parent's history space,
+`/obix/histories/<its Niagara name>/`, on the direct ancestor's connection
+(address, login, pin; `parent_station_id` walked to the first `direct`
+station), with its own points, runs, checkpoints and gaps; a chain that never
+reaches an active direct station is MISCONFIGURED - named and a failed run
+against its own row every pass. For CEI_JCI_N2's CEI_AHU_7, CEI_AHU_8 and
+CEI_PLANT; **`discover` must be run once after the collector is pulled**. The
+platform: one tree (`lib/modules/bas/station-tree.ts`) orders every JACE list -
+Collection Health and Point Explorer pickers (indented, each station's OWN last
+pass beside it), a new *Stations* panel on Collection Health, the Reports
+station picker; the runs table names each run's station; a via-parent card in
+Settings says *Collected through <parent>* where the login block was, with no
+fingerprint, and its Edit form is names and parent only. **Hidden
+(`is_visible = false`) now also leaves reports, the Analyze catalogue and the
+stuck-value check** - B8.3's "nothing else" no longer holds for those three;
+a hidden point is still collected and still in every data-loss figure, the
+`bas_v_*` views are unchanged, and leaving is said (*N hidden in Settings* on
+the Not judged line, the report's Point Inventory, Analyze's evidence panel).
+*Hide N points…* / *Show N points…* on a selection, all or nothing, audited per
+point. Built for CEI_JCI_N2's `AHU_7/*` local copies, which log 0; the stuck
+card suggests hiding a copy and says hiding a real sensor drops it from
+reports. Migration `20261120140000_bas_hidden_points_leave_analysis` re-states
+the two column comments only. `WHY-ITS-BUILT-THIS-WAY.md` § 92; `runbook.md` ->
+*A point is missing from a report or from Analyze...*, *A via-parent station:
+"Collected through ..."...*.
+
+**Point Explorer picks by equipment and draws up to six lines (2026-11-20).**
+The Point dropdown (334 points in one column on CEI_JCI_N2) is an **Equipment**
+multi-select after the JACE - type and point count each, plus *Unclassified
+(no equipment)* - and a **Point list** grouped by equipment, role beside each
+name, searched by any part of a name or role; none chosen is every point. The
+multi-select is the kit's new `MultiSelect`. One chart draws **up to six
+lines** from any building the viewer may see, by *Add point* (the whole picker
+with its own cascade) or *Tick several* → *Plot selected*; the URL carries the
+set as slots (`point=` then `compare=44,,46`, an empty entry a removed line so
+the others keep their colours; old `point=`/`compare=<id>` links unchanged).
+**Two axes, never three**: a line shares the left axis only with the first
+line's quantity (same recorded unit, or same state words; a unitless number
+shares with nothing), a second quantity takes the right, a third is not drawn
+and named (`lib/modules/bas/chart-lines.ts`, run by the service and the
+picker). **The raw draw cap is the chart's, shared** - 10,000 / lines - because
+it was measured for one line. Lines 3-6 are dashed as well as coloured: no
+brand inks clear the colour-blind floor beside cyan and purple. Tiles, breaks
+and gaps are the first line's and say so; the trend summary is off with more
+than one line; *Download CSV* is a column per point on the exact timestamp
+(`X-PHB-Readings-Unit: timestamps`). `WHY-ITS-BUILT-THIS-WAY.md` § 93.
+**The time axis (same PR, 2026-11-23):** Point Explorer's and Collection
+Health's x-axes choose their ticks (`lib/modules/bas/time-axis.ts`) - a date
+once per day on its midnight, times between where the measured width allows,
+month starts past a year - so a date never prints twice ("Nov 17 Nov 17" on 7
+days before). `tests/bas-time-axis.test.tsx` holds it as rules and as rendered.
+`runbook.md` → *Finding a point on a big JACE*, *A chart's time axis: a date
+once per day, times between*, *A line asked for is not drawn
+on Point Explorer's chart*.
+
+**Report runs can be deleted, to a 15-day Recently deleted, and a report can
+keep its runs for a set time (2026-11-20).** On Reports → Reports a box on
+each finished row, a header box for every finished row shown, *Delete* per
+row, and one confirmation naming the count; the report's owner or a BAS
+module admin, the run's own visibility. A delete is a MARK -
+`bas_report_runs.deleted_at`, `deleted_by` (`person` / `retention`),
+`deleted_by_employee_id` - and the run's findings, page and PDF stay; it
+leaves the list, the Scheduled list's *Last run*, and every action on a run
+(open, PDF, Retry PDF, Resend, Send to me answer 404 until restored), and
+**is never the previous run of a comparison**. *Recently deleted*
+(`/bas/reports/deleted`) lists the viewer's deleted runs with the days left
+and Restore, single or on a selection; the notice after a delete offers
+Undo. The existing scheduler job (`bas-reports-sched`) gained a step after
+the report pass: **retention** - *Keep generated runs for* on the editor's
+Schedule section, never by default, 3, 6 or 12 months, shown on the
+Scheduled list's summary line when set - moves finished runs created before
+that to Recently deleted as `retention`, and the **purge** removes every run
+deleted 15 days ago or more, findings and deliveries by cascade, logged and
+not audited per run. **A restored run is never taken by retention again**
+(`restored_at`). Only a finished run is deleted (a CHECK), and the delete
+settles its queued PDF and waiting deliveries to failed in the same
+transaction so the worker's scaler never counts work for a deleted run; no
+delivery rows are written for one, and the sender re-reads the run before
+every Graph call. The delete and the restore are not audited; the retention
+setting is, in `bas.report_updated`. `bas_report_findings.first_seen_at` is
+new and backfilled, so *since* survives the purge of the run that first saw
+an item. Usage keeps counting a deleted run's spend until the purge.
+**Deleting a report touches none of its runs** (same change): the owner or
+a module admin deletes a report at any time except while one of its runs is
+queued or running (`409 run_in_flight`; `report_has_runs` is gone); it
+leaves every Scheduled list for everyone and never runs again, and its runs
+stay on the Reports list labelled *(schedule deleted)*, opening, downloading
+and emailing as before, going only by their own Delete - retention stops with
+the report. A report with runs is MARKED (`bas_report_definitions.deleted_at`)
+because each run reads it for its name, building and visibility; its question
+rows go, its recipients stay; one with no runs is removed outright. Its name
+is free again through a hand-written PARTIAL unique index,
+`bas_report_definitions_owner_name_live_key` - Prisma cannot express it and
+7.10's diff leaves it alone; a test fails if a migration drops it. The
+confirmation: *This stops future runs. The N generated reports stay.*
+**Both lists are paged (2026-11-23, same PR):** Reports → Reports and
+Scheduled are 25 rows a page, newest first (`created_at`, then the id - the
+tiebreak is load-bearing), *1–25 of N* with Previous / Next, counted and paged
+in SQL, a page past the end served as the last page; the runs list filters by
+Report, Building and Status, whose options are every report and building with
+a run on the list whatever is chosen. Page and filters are in the URL. The
+Scheduled list was by name before. `lib/modules/bas/reports/paging.ts`;
+`tests/bas-reports-paging.test.tsx`.
+`WHY-ITS-BUILT-THIS-WAY.md` § 94; `runbook.md` → *Reports: a run is missing
+from the list, or Recently deleted*, *Deleting a report, and what happens to
+its generated reports*, *Reports: the runs list and the Scheduled list are
+paged, 25 a page*.
+
+**Dead duplicate copies are hidden automatically (2026-11-23).** For
+CEI_JCI_N2's `AHU_7/*` histories, the JACE's dead copies of points collected
+live on the via-parent station CEI_AHU_7. The scheduler's point pass, after
+the assignment, runs per building with more than one station
+(`lib/modules/bas/auto-hide.ts`; the rules alone, with every number, in
+`lib/modules/bas/duplicate-copies.ts`): names pair as `<unit>/<name>` with
+`<name>` on a station whose name ends with `<unit>` (token boundary,
+separators and case ignored), or the same name on two stations **only when
+the name carries its unit** - narrower than asked, because CEI_AHU_7 and
+CEI_AHU_8 share bare names and an idle unit would have its real sensors
+hidden. Over seven days one half flat (one value or 99%, at least 10
+readings) and the other live (at least 10, more than 3 distinct, non-zero
+range): the flat half is hidden, `hidden_source 'auto'`, `hidden_reason
+'duplicate_copy'`, `duplicate_of` the live point, audited
+`bas.point_auto_hidden` with both names; a copy that varies again is shown,
+and if its partner is now flat the two swap (`bas.point_auto_shown`). One
+names query and ONE readings aggregate per building. **New
+`bas_points.hidden_source`: every person's show or hide stamps `'manual'`
+and clears the reason (a CHECK), and the step never writes a `'manual'`
+point**; the migration marked `'manual'` every point hidden before and every
+point the audit log says a person showed or hid. Booleans are never "live"
+by these numbers (since § 97 they have the on/off rule instead). *Run
+assignment now* runs it for its station's pairs. Settings -> General: *N
+hidden as duplicate copies*, opening the Points list on its new *Hidden:
+duplicate copies* filter with *copy of <station>/<point>* and *Unhide*; Point
+Explorer: a note with the constant and a link to the live point; the report's
+Point Inventory: one line, apart from the person-hidden one.
+`WHY-ITS-BUILT-THIS-WAY.md` § 95; `runbook.md` → *A point was hidden
+automatically as a duplicate copy*.
+
+**A station named for a unit or a plant is that equipment (2026-11-23).**
+CEI's controllers were read from production, read-only through the
+`bas_analyze` role, into `docs/fixtures/cei-controller-point-names.txt`
+(station, name, unit, data type; 242 points). The assignment pass's step 0
+(`lib/modules/bas/station-equipment.ts`): a station ending in `AHU_7`/`RTU_3`
+is that unit; `CHILLER`/`BOILER`/`CHW`/`HW`/`PLANT` is a plant, a bare
+`PLANT` typed by its points (all chilled water → plant_chw; both sides →
+split `PLANT_CHW`/`PLANT_HW`, a point naming neither left without
+equipment). Points naming no unit, or the same one (`AHU_07_` ≡ `AHU_7`), are
+attached, to the building's existing equipment of that name **even if
+another station's points are on it**; `CEI_JCI_N2` is never equipment. Third
+round of suffix tokens over every CEI token the vocabulary has a role for
+(`Da_Press`, `Sa_Fan_Sts/Cmd/Sig`, `Oa_Dmpr_Sig`, `Clg_Sig`, `Zn_Press`,
+`Chws_Temp`, `Chws_Temp_Spt`, …), `Clg_Plant_` stripped before a plant's
+measurement, and `Spt` a setpoint word. **Numbered array members
+(`Sa_Fan_1_Sts`, `Ch_1_*`, `Sec_Chwp_1_*`) are silent by design**: the report
+engine reads the best-covered point with a role. *Download names* on Settings
+→ Points' *Needs a decision* filter saves the list as a file. Found on the
+way: PR #140's name rules cannot pair CEI's real names (`AHU_7/MA_T` vs
+`AHU_7_Ma_Temp`) - the equipment/role rule below does. `WHY-ITS-BUILT-THIS-WAY.md` § 96; `runbook.md` → *A
+controller's points were attached to the unit its station is named for*.
+
+**Dead copies also pair by equipment and role, and two-state copies by
+the on/off rule (2026-11-23).** `lib/modules/bas/duplicate-copies.ts`: a third
+pairing rule - two points on different stations, same equipment, same role,
+units that do not disagree (the same, or one side unitless: wider than the
+request's "both unitless", because the JACE's points read from production
+carry none) - never for `alarm_status`, `fault_status`, `filter_status`,
+`filter_dp`, `unclassified`. **One partner per point**: a name match, else the
+equipment/role match with the most readings. A two-state pair (boolean or a
+status role) is never judged by variation: the copy changes state zero times
+in seven days over ≥10 readings while its partner changes ≥2 times. The change
+count rides in the same single aggregate (a `lag` window). On CEI's real names
+(`createCeiControllerFixture`) one pass hides `AHU_7/DA_SAP`, `DA_T`, `MA_T`,
+`OA_T`, `RA_HUM`, `RA_T`, `RF_S`, `SF_S` and `AHU_8/OA_H`, `RA_HUM`; `AHU_7/OA_H`
+has no AHU_7 partner and the enthalpies no role. An AHU_8 sensor sitting flat
+is never a copy of AHU_7's: equipment must match. Audit rows carry `rule` and
+`test`. `WHY-ITS-BUILT-THIS-WAY.md` § 97; `runbook.md` → *A point was hidden
+automatically as a duplicate copy*.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---
@@ -1327,8 +2115,12 @@ Name the branch for what the change is:
 
 Documentation is `chore/`. There is no `docs/` prefix.
 
-**An agent stops at the push.** Create the branch, commit, push, and report the
-branch name — the human opens the pull request.
+**An agent finishes at the pull request, never at the merge (rule of
+2026-11-02).** When the work on a branch is done: push it, open a pull request
+against `main` with `gh pr create`, and end the report with the PR link. If the
+branch is built on top of another branch that has not merged yet, open its PR
+against *that* branch and say so in the PR description. **Never merge** — the
+platform owner merges everything, in the order the report gives.
 
 **`main` is protected by a repository ruleset** — pull request required, no
 force-push, no deletion — and the ruleset is authoritative. Where this file and
@@ -1401,6 +2193,7 @@ either anywhere else — point at them.
 | `docs/09-bas-what-is-built.md` | BAS: what exists, and which of the two repos owns each piece |
 | `docs/10-adding-a-module.md` | **Read before adding a module.** The five pieces, Cost Intelligence as the worked example, and the rule that a module row reaches production only by migration |
 | `docs/11-analyze-voice.md` | **The canonical spec for every sentence Analyze shows a person** — answers, clarifying questions, no-data and error text. The team's voice guideline, verbatim, adopted 2026-10-13; the summariser and planner rules in `lib/modules/bas/analyze/planner.ts` implement it |
+| `docs/KB-P0-P1.md` | **Knowledge Base: decisions, scope, the index schema, the phase plan** and the access still to request |
 | `docs/12-ai-layer-inventory.md` | **Phase 12: what the change-order engine reads, writes and decides.** The input to every later part |
 | `docs/13-needs-review.md` | **The `_needs_review` folder, in plain language:** what a note is, why items land there, the routine for working one, and the 2026-10-21 flow fix. The reference the Needs Review tab is built against |
 | `docs/DESIGN-BRIEF.md` | The redesign brief as issued, plus what the build actually chose where the two differ |
@@ -1414,4 +2207,9 @@ either anywhere else — point at them.
 | `docs/phase-12-part-c-verification.md` | **Part C's record, 2026-10-28:** the bar, the five comparison runs including the four that failed and why, what eight-of-eight proves and does not, what was kept and deleted, and how to re-run |
 | `docs/phase-12-part-d-plan.md` | **Part D, the plan, approved 2026-10-28:** the classifier is the only judgment, most of its task is deterministic rule and becomes code, four model judgments in consequence order behind switches, schema and candidate-list validation, the key's type question and why `coAnthropicApiKeyInKeyVault` stays false; § 14 holds the owner's six decisions |
 | `docs/phase-12-part-d-verification.md` | **Part D's record, step by step:** D0's capture (20 laptop answers, three excluded with evidence); D1's harness and the first replay — every reproducible deterministic item equivalent, no FAIL, no STOP, no model call made; D2's bid leader — the scorer against the live master names, the first real call and the two things it found (the schema keywords the API refuses; a refusal on a toy prompt), the cache read back; D3's classification — the first replay on the real emails, 13 of 15 labels exact three of three, the injection fixture answered as a plain quote, and the internal-sender rule the owner decided the same day — a named divergence from the laptop, decided by code before the model, after which both unstable internal items come out the same way every run; D4's Q&A log — code keeps the record in the laptop's own shape, the model adds the writer's words, one prompt change after a consistent miss, the owner's two Q&A decisions built the same day; D5's match by body inference — 15 of 17 equivalent, every item the laptop declined declined by the container too, no STOP, no instability across three runs, the two gaps both closed COs the container was never offered; D6's plumbing — the archive sweep through the store held to the shipped script by a differential, the tracker-unreadable rule, the image with the scripts, the job spec |
+| `docs/phase-12-part-e-plan.md` | **Part E, the plan, approved 2026-10-29:** a read-only reader identity with Read on the live tree, the state snapshot before each laptop run, both halves (the classifier as a scheduled shadow, the intake engine as a post-hoc replay with the Part C instrument), Phase 13's schedule without its alerts, the STOP file, the daily report, exit by path coverage with a ten-laptop-weekday floor, the cost, what `PHASE-13.md` now gets wrong, the owner's eight decisions (§ 14) and the dates counting the IT grant (§ 15) |
 | `docs/phase-12-part-e-equivalence.md` | **Part E: what counts as equivalent**, written 2026-09-22 before any comparison ran so the bar cannot be set to fit a disagreement; recovered and re-checked 2026-10-28 |
+| `docs/phase-12-part-e-verification.md` | **Part E's record:** what E1–E6 built and where it is held, the one finding from the real engine on the way, then day one, the weeks, every disagreement, the path coverage table at close, what the window proves and does not |
+| `docs/BAS Health Report Build Spec.md` | **Jim's spec for the BAS health report** (27 October 2026): the twenty questions with their sections, applies-to and points required, the persistence rules, the Not Applicable / Not Monitored rule and the template every report follows |
+| `docs/bas-reports-tab-plan.md` | **The Reports tab plan:** the decisions from the clarifying round, the data model, the engine's twelve steps, the seven phases and what each is done when |
+| `docs/bas-reports-phase-2-verification.md` | **Reports Phase 2's record:** the office and the lab runs verbatim, the bar item by item, the change-of-value coverage finding, what the tests prove with synthetic series, what the phase does not prove, and the deviations from the plan with their reasons |

@@ -167,3 +167,7 @@ bas-migration-data/
 
 ## Wire sheet related
 tests/fixtures/wire-sheets/
+
+# Knowledge Base search evaluation questions (scripts/kb-eval.ts). They name real
+# project files and facts, so they stay on the machine that runs them.
+.kb-eval/

@@ -21,7 +21,7 @@ import {
 } from "@/lib/modules/bas/service";
 import type { CollectionHealth } from "@/lib/modules/bas/types";
 import { describeHiddenRisk } from "@/lib/modules/bas/types";
-import { atRiskTone, splitHiddenPoints } from "@/app/(modules)/bas/health-client";
+import { atRiskTone, describeCollectorSilence, splitHiddenPoints } from "@/app/(modules)/bas/health-client";
 import { testDb } from "./db";
 import { GET as collectionHealthRoute } from "@/app/api/modules/bas/collection-health/route";
 import {
@@ -129,20 +129,23 @@ describe("the five tiles", () => {
     expect(result.totals.unclassifiedPoints).toBe(1);
   });
 
-  it("counts every risk state except ok as at risk", async () => {
+  it("counts a real roll risk as at risk, and an unknown history size beside it", async () => {
     const result = await health();
 
-    // Grafana counts data_lost, at_risk, roll_horizon_unknown and
-    // never_collected in one tile. One point of the fixture is in each.
+    // One point of the fixture in each state. Grafana counted
+    // roll_horizon_unknown in the at-risk tile; since 2026-11-20 it is the
+    // muted "history size unknown" count beside the figure, never in it.
     expect(result.totals.riskCounts).toEqual({
       ok: 1,
       at_risk: 1,
       data_lost: 1,
+      short_horizon: 0,
       buffer_not_full: 0,
       roll_horizon_unknown: 1,
       never_collected: 1,
     });
-    expect(result.totals.pointsAtRisk).toBe(4);
+    expect(result.totals.pointsAtRisk).toBe(3);
+    expect(result.totals.pointsHistoryUnknown).toBe(1);
   });
 
   it("does not let an unknown roll horizon count as ok", async () => {
@@ -235,11 +238,16 @@ describe("the per-point table", () => {
       currentHours: null,
       stationCount: 500,
       capacity: 500,
+      capacitySource: "entered",
+      intervalS: 900,
+      intervalSource: "entered",
     });
     expect(byName(result, "Unknown")?.rollHorizonHours).toBeNull();
     expect(byName(result, "Unknown")?.horizonSource).toBeNull();
     expect(byName(result, "Unknown")?.horizon.state).toBe("unknown");
-    expect(byName(result, "Unknown")?.horizon.capacity).toBeNull();
+    // No capacity entered: the station's assumed one stands in, and says so.
+    expect(byName(result, "Unknown")?.horizon.capacity).toBe(500);
+    expect(byName(result, "Unknown")?.horizon.capacitySource).toBe("assumed");
   });
 
   /**
@@ -269,11 +277,15 @@ describe("the per-point table", () => {
         currentHours: null,
         stationCount: 320,
         capacity: 500,
+        capacitySource: "entered",
+        intervalS: null,
+        intervalSource: null,
       });
       expect(result.totals.riskCounts.buffer_not_full).toBe(1);
       expect(result.totals.riskCounts.roll_horizon_unknown).toBe(0);
-      // Was 4 with this point counted as unknown.
+      // Not at risk either way; and no longer an unknown history size.
       expect(result.totals.pointsAtRisk).toBe(3);
+      expect(result.totals.pointsHistoryUnknown).toBe(0);
     });
 
     it("lets a building whose only non-ok point is not full read as none at risk", async () => {
@@ -679,7 +691,12 @@ describe("the building filter", () => {
       all.totals.pointsAtRisk,
       a.totals.pointsAtRisk,
       b.totals.pointsAtRisk,
-    ]).toEqual([5, 4, 1]);
+    ]).toEqual([3, 3, 0]);
+    expect([
+      all.totals.pointsHistoryUnknown,
+      a.totals.pointsHistoryUnknown,
+      b.totals.pointsHistoryUnknown,
+    ]).toEqual([2, 1, 1]);
 
     // A tile that silently ignored the filter is worse than no filter, so the
     // point is the inequality: every one of these must differ per building.
@@ -695,6 +712,7 @@ describe("the building filter", () => {
       ok: 1,
       at_risk: 0,
       data_lost: 0,
+      short_horizon: 0,
       buffer_not_full: 0,
       roll_horizon_unknown: 1,
       never_collected: 0,
@@ -891,12 +909,25 @@ describe("the per-point table has a stable order", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * Site B holds exactly two active points, one of them at risk
- * (roll_horizon_unknown). That is why it is the scope here: "hide the ONLY
- * at-risk point" has to be literal, and in site A there are four.
+ * Site B holds exactly two active points, one of them at risk. That is why it
+ * is the scope here: "hide the ONLY at-risk point" has to be literal, and in
+ * site A there are three. B_Unknown used to be that point as
+ * roll_horizon_unknown; since 2026-11-20 an unknown history size is not in
+ * the at-risk figure, so this block gives it a configured horizon and a
+ * collector 100 hours behind it - at_risk - first.
  */
 describe("hiding a point leaves the table and never a total (B8.3)", () => {
   const siteB = () => getCollectionHealth(viewer, { siteId: fixture.siteBId });
+  beforeEach(async () => {
+    await testDb.basPoint.update({
+      where: { pointId: fixture.bUnknown },
+      data: { capacity: 500, collectionIntervalS: 900 },
+    });
+    await testDb.basSyncCheckpoint.update({
+      where: { pointId: fixture.bUnknown },
+      data: { lastRecordTs: new Date(Date.now() - 100 * 3_600_000) },
+    });
+  });
   const hide = (pointId: bigint) =>
     testDb.basPoint.update({ where: { pointId }, data: { isVisible: false } });
 
@@ -923,7 +954,7 @@ describe("hiding a point leaves the table and never a total (B8.3)", () => {
     // Not one total moved.
     expect(result.totals.pointsAtRisk).toBe(1);
     expect(result.totals.activePoints).toBe(2);
-    expect(result.totals.riskCounts.roll_horizon_unknown).toBe(1);
+    expect(result.totals.riskCounts.at_risk).toBe(1);
     expect(result.totals.unclassifiedPoints).toBe(1);
     expect(result.totals.completenessCounts.unknown).toBe(2);
     // And the hero keeps its warning tone.
@@ -957,9 +988,9 @@ describe("hiding a point leaves the table and never a total (B8.3)", () => {
   });
 
   it("phrases a partial hide as more, like the filter sentence", async () => {
-    await hide(fixture.fanCmd); // data_lost, one of four at risk in site A
+    await hide(fixture.fanCmd); // data_lost, one of three at risk in site A
     const result = await health();
-    expect(result.totals.pointsAtRisk).toBe(4);
+    expect(result.totals.pointsAtRisk).toBe(3);
     expect(result.totals.hiddenPointsAtRisk).toBe(1);
     // Composed with the filter sentence, because health() is scoped to site A.
     expect(describeHiddenRisk(result)).toContain(
@@ -970,7 +1001,7 @@ describe("hiding a point leaves the table and never a total (B8.3)", () => {
   it("does not change the unfiltered comparison either", async () => {
     await hide(fixture.bUnknown);
     const scoped = await health(); // site A, so the comparison is computed
-    expect(scoped.unfiltered?.pointsAtRisk).toBe(5);
+    expect(scoped.unfiltered?.pointsAtRisk).toBe(4);
     expect(scoped.unfiltered?.activePoints).toBe(7);
   });
 
@@ -1023,8 +1054,8 @@ describe("a point the station stopped reporting is surfaced, never dropped", () 
     const result = await health();
 
     // Deliberately NOT in the at-risk figure - it is not lagging a horizon,
-    // it is gone - so that figure drops from 4 to 3...
-    expect(result.totals.pointsAtRisk).toBe(3);
+    // it is gone - so that figure drops from 3 to 2...
+    expect(result.totals.pointsAtRisk).toBe(2);
     expect(result.totals.riskCounts.data_lost).toBe(0);
     // ...and the drop is accounted for here, by name.
     expect(result.totals.pointsNoLongerReported).toBe(1);
@@ -1047,7 +1078,7 @@ describe("a point the station stopped reporting is surfaced, never dropped", () 
       expect(result.totals.pointsNoLongerReported).toBe(0);
       expect(result.vanished).toEqual([]);
       // Still out of the at-risk figure: we chose this, it cannot surprise us.
-      expect(result.totals.pointsAtRisk).toBe(3);
+      expect(result.totals.pointsAtRisk).toBe(2);
     },
   );
 
@@ -1075,6 +1106,130 @@ describe("a point the station stopped reporting is surfaced, never dropped", () 
       fixture.fanStatus.toString(),
     ]);
     expect(result.vanished[2]!.lastReadingAt).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Is the collector completing passes? (2026-11-19)
+// ---------------------------------------------------------------------------
+
+describe("whether the collector is completing passes - never narrowed by the filter", () => {
+  // From 6 to 19 November 2026 every collector pass died partway through on a
+  // refused write. The points ahead of the failing one kept writing, so the
+  // tiles stayed calm; the passes' run rows sat at `running`. These assert the
+  // facts the banner is built from, against real rows.
+  const MIN = 60_000;
+  const ago = (ms: number) => new Date(Date.now() - ms);
+  const makeDirect = () =>
+    testDb.basStation.updateMany({
+      where: { stationId: { in: [fixture.stationId, fixture.stationBId] } },
+      data: { connectionMode: "direct" },
+    });
+  const extraRuns: bigint[] = [];
+  const run = async (stationId: bigint | null, status: string, finishedAgoMs: number | null) => {
+    const row = await testDb.basIngestRun.create({
+      data: {
+        stationId,
+        startedAt: ago((finishedAgoMs ?? 0) + 30_000),
+        finishedAt: finishedAgoMs === null ? null : ago(finishedAgoMs),
+        status,
+        collectorHost: "ZZTEST-HOST",
+      },
+    });
+    extraRuns.push(row.runId);
+  };
+  afterEach(async () => {
+    await testDb.basIngestRun.deleteMany({ where: { runId: { in: extraRuns.splice(0) } } });
+  });
+
+  it("counts only active stations the collector connects to directly", async () => {
+    // The fixture's stations take the column default, via_parent: reached
+    // through a parent, never connected to, so nothing for the collector to do.
+    expect((await allSites()).collectorPass.collectableStations).toBe(0);
+    await makeDirect();
+    expect((await allSites()).collectorPass.collectableStations).toBe(2);
+  });
+
+  it("is the newest completed run anywhere, and the SAME under a filter that excludes it", async () => {
+    await makeDirect();
+    const all = await allSites();
+    // Station B's run started 2 h ago and finished 20 s later: the newest
+    // completed run in the fixture.
+    expect(all.collectorPass.minutesSinceCompleted).toBeCloseTo(120 - 20 / 60, 0);
+    // Building A's own newest run is 19.75 h old; filtering to it must not
+    // make the collector look as stale as building A, or as fresh, or vanish.
+    const siteA = await health();
+    expect(siteA.collectorPass.lastCompletedAt).toBe(all.collectorPass.lastCompletedAt);
+    expect(siteA.collectorPass.collectableStations).toBe(2);
+    const stationA = await getCollectionHealth(viewer, { siteId: fixture.siteId, stationId: fixture.stationId });
+    expect(stationA.collectorPass.lastCompletedAt).toBe(all.collectorPass.lastCompletedAt);
+  });
+
+  it("does not count a `running` row - the pass that never finished - or a `failed` one", async () => {
+    await makeDirect();
+    const before = (await allSites()).collectorPass.lastCompletedAt;
+    await run(fixture.stationId, "running", null);
+    await run(fixture.stationId, "failed", 1 * MIN);
+    await run(null, "failed", 1 * MIN);
+    expect((await allSites()).collectorPass.lastCompletedAt).toBe(before);
+
+    await run(fixture.stationId, "partial", 1 * MIN);
+    const after = (await allSites()).collectorPass;
+    expect(after.lastCompletedAt).not.toBe(before);
+    expect(after.minutesSinceCompleted).toBeCloseTo(1, 0);
+  });
+
+  it("drives the banner: loud at two hours under any filter, quiet a minute after a pass", async () => {
+    await makeDirect();
+    for (const view of [await allSites(), await health(), await getCollectionHealth(viewer, { siteId: fixture.siteBId })]) {
+      expect(describeCollectorSilence(view.collectorPass)).toContain(
+        "The collector has not reported a completed pass since",
+      );
+    }
+    await run(fixture.stationBId, "ok", 1 * MIN);
+    expect(describeCollectorSilence((await allSites()).collectorPass)).toBeNull();
+    expect(describeCollectorSilence((await health()).collectorPass)).toBeNull();
+  });
+
+  it("says never when there are stations to collect and no completed pass at all", async () => {
+    await makeDirect();
+    await testDb.basIngestRun.updateMany({
+      where: { runId: { in: fixture.runIds } },
+      data: { status: "running", finishedAt: null },
+    });
+    const pass = (await allSites()).collectorPass;
+    expect(pass.lastCompletedAt).toBeNull();
+    expect(describeCollectorSilence(pass)).toContain("never reported a completed pass");
+  });
+});
+
+describe("the empty run list's 'most recent run' belongs to the selection (2026-11-19)", () => {
+  it("is null for a building whose station has never been collected - not a run that has no station", async () => {
+    const site = await testDb.basSite.create({
+      data: {
+        orgId: fixture.orgId,
+        projectId: fixture.projectId,
+        name: "ZZTEST Never Collected",
+        timezone: "America/New_York",
+      },
+    });
+    const station = await testDb.basStation.create({
+      data: { siteId: site.siteId, niagaraStationName: "ZZTestNeverCollected", connectionMode: "direct" },
+    });
+    try {
+      // Unfiltered, the station-less refusal is still part of the estate's
+      // record, and the newest run overall is station B's.
+      expect((await allSites()).newestRunAt).not.toBeNull();
+      // Filtered to the new building: its own newest run, which does not
+      // exist. The old query returned the fixture's station-less run here -
+      // the shape of production's "most recent one was 18 September".
+      const filtered = await getCollectionHealth(viewer, { siteId: site.siteId, windowDays: 90 });
+      expect(filtered.runs.map((r) => r.runId)).toContain(String(fixture.unattributedRunId));
+      expect(filtered.newestRunAt).toBeNull();
+    } finally {
+      await testDb.basStation.delete({ where: { stationId: station.stationId } });
+      await testDb.basSite.delete({ where: { siteId: site.siteId } });
+    }
   });
 });
 
