@@ -609,6 +609,13 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
       ? `${actor} analysed ${equipment} on ${wsProject(meta)}; the run did not finish`
       : `${actor} analysed ${equipment} on ${wsProject(meta)}: ${typeof meta.requirements === "number" ? `${meta.requirements} requirement${meta.requirements === 1 ? "" : "s"}` : "requirements"} found`;
   },
+  "ws.analysis_compared": ({ actor, meta }) => {
+    const equipment = stringField(meta, "equipment") ?? "equipment";
+    const overall = stringField(meta, "overallResult");
+    return overall === null
+      ? `${actor} compared ${equipment} with its wire sheets on ${wsProject(meta)}; the comparison did not finish`
+      : `${actor} compared ${equipment} with its wire sheets on ${wsProject(meta)}: ${overall === "pass" ? "Pass" : overall === "fail" ? "Fail" : "Incomplete"}`;
+  },
   "ws.document_read": ({ actor, meta }) =>
     `${actor} read ${wsDocument(meta)} again on ${wsProject(meta)} (${stringField(meta, "parseStatus") ?? "status unknown"})`,
 
@@ -889,6 +896,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "ws.document_deleted": "Tridium Niagara document removed",
   "ws.document_read": "Tridium Niagara document read again",
   "ws.analysis_run": "Tridium Niagara analysis run",
+  "ws.analysis_compared": "Tridium Niagara analysis compared",
   "position.created": "Position added",
   "position.updated": "Position renamed or hidden",
   "department.created": "Department added",

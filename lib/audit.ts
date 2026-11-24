@@ -217,6 +217,12 @@ export type AuditAction =
    * and the count of `requirements` kept. Never the SOO text or the answer.
    */
   | "ws.analysis_run"
+  /**
+   * The comparison step of a run, written when it ends. Carries `analysisId`,
+   * `equipment`, `model`, the outcome `status`, the code-computed
+   * `overallResult` and `counts` per finding result.
+   */
+  | "ws.analysis_compared"
   | "position.created"
   | "position.updated"
   | "department.created"

@@ -26,7 +26,7 @@ every user who can open the module (flat grant, same as Freeze Protection).
 | M5.00 is one 3024 x 2160 pt sheet. Text extracts in a mostly readable order, with diagram labels mixed in | SOO text is extracted by code; the model picks out requirements and must quote them. Code checks every quote is present in the extracted text |
 | Freeze Protection already has projects, a flat grant, and uses `audit_events` as its history | Copy that shape. No separate decisions or history table |
 | The platform has no background job system | Analyze runs as a few short, persisted steps the page drives (extract, then compare in batches). No worker, no new infrastructure |
-| Each module has its own Anthropic key (`tests/anthropic-key-per-module.test.ts`) | `NIAGARA_ANTHROPIC_API_KEY`, read lazily in `lib/env.ts`. OPEN, see decisions |
+| Each module has its own Anthropic key (`tests/anthropic-key-per-module.test.ts`) | Shares BAS Analyze's `ANTHROPIC_API_KEY` (decided 2026-11-04), read lazily through `readAnthropicApiKey` and passed explicitly |
 
 ## Pipeline
 
@@ -98,5 +98,7 @@ station snapshot connector, logic generation, applying changes in Niagara.
    rule), or every signed-in employee with no grant.
 3. Accent colour: all five logo colours are taken; a sixth module wears chrome
    purple until a design decision is made.
-4. Anthropic key: a new `NIAGARA_ANTHROPIC_API_KEY` (per-module convention) or
-   share BAS's.
+4. Anthropic key: DECIDED 2026-11-04, share BAS's `ANTHROPIC_API_KEY`. One
+   bill and one rate limit for both modules, and production needs no new
+   Key Vault secret. The separate `NIAGARA_ANTHROPIC_API_KEY` built in step 6
+   was removed.

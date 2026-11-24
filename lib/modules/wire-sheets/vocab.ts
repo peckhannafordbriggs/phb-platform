@@ -23,10 +23,12 @@ export type ParseStatus = (typeof PARSE_STATUSES)[number];
 
 /**
  * extracting: the model is reading the SOO.
- * extracted:  requirements are stored (milestone 7 ends here).
- * failed:     the run stopped; `error` says why.
+ * extracted:  requirements are stored, not yet compared.
+ * comparing:  the model is checking them against the wire sheets.
+ * done:       every requirement has a result and the run has an overall result.
+ * failed:     the run stopped; `error` says why. Requirements already stored stay.
  */
-export const ANALYSIS_STATUSES = ["extracting", "extracted", "failed"] as const;
+export const ANALYSIS_STATUSES = ["extracting", "extracted", "comparing", "done", "failed"] as const;
 export type AnalysisStatus = (typeof ANALYSIS_STATUSES)[number];
 
 /** What kind of behaviour a requirement describes. The model picks one; the screen groups by it. */
@@ -43,3 +45,21 @@ export const REQUIREMENT_CATEGORIES = [
   "other",
 ] as const;
 export type RequirementCategory = (typeof REQUIREMENT_CATEGORIES)[number];
+
+/**
+ * One requirement against the wire sheet evidence (docs/niagara-plan.md):
+ * supported:             the sheet shows it, and the finding cites where.
+ * potential_mismatch:    the sheet shows something that departs from it, cited. Absence alone is never this.
+ * insufficient_evidence: the sheet cannot settle it (a value not printed, an alarm extension, another folder).
+ * conflicting:           the SOO disagrees with itself.
+ * not_applicable:        not controller logic: hardware, installation, equipment selection.
+ */
+export const FINDING_RESULTS = ["supported", "potential_mismatch", "insufficient_evidence", "conflicting", "not_applicable"] as const;
+export type FindingResult = (typeof FINDING_RESULTS)[number];
+
+export const SEVERITIES = ["high", "medium", "low"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
+/** Computed by code from the findings, never by the model. */
+export const OVERALL_RESULTS = ["pass", "fail", "incomplete"] as const;
+export type OverallResult = (typeof OVERALL_RESULTS)[number];

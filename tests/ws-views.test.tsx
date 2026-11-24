@@ -185,25 +185,41 @@ describe("analyze", () => {
     soo: { id: "5", fileName: "M500.pdf", revision: "9.2.25" },
     wireSheets: [{ id: "3", fileName: "EF2Logic.pdf" }, { id: "4", fileName: null }],
     status: "extracted",
+    overallResult: null,
     model: "claude-opus-5-5",
     error: null,
     createdBy: "Dana Whitfield",
     createdAt: "2026-11-02T17:00:00.000Z",
     finishedAt: "2026-11-02T17:00:40.000Z",
-    requirements: [{ ordinal: 1, category: "failure_position", text: "The damper fails open.", paragraphId: "P49", quote: "THE DAMPER POSITION OF FAILURE SHALL BE OPEN" }],
+    requirements: [
+      {
+        ordinal: 1,
+        category: "failure_position",
+        text: "The damper fails open.",
+        paragraphId: "P49",
+        quote: "THE DAMPER POSITION OF FAILURE SHALL BE OPEN",
+        result: null,
+        severity: null,
+        reasoning: null,
+        citations: [],
+        evidenceNeeded: null,
+        checkerNote: null,
+      },
+    ],
     rejected: [{ text: "Alarm on high temperature.", paragraphId: "P48", quote: "HIGH TEMP ALARM", reason: "The quote is not in P48." }],
   };
 
   it("shows each requirement with the SOO words it came from, the refused answers, the scope and earlier runs", () => {
     const html = renderToStaticMarkup(createElement(AnalysisView, { projectId: "7", analysis: RUN, earlier: [{ ...RUN, id: "8", equipment: "EF-1" }] }));
-    expect(html).toContain("Requirements found");
+    expect(html).toContain("Requirements found, not compared");
+    expect(html).toContain("Compare with wire sheets");
     expect(html).toContain("1 requirement");
     expect(html).toContain("failure position");
     expect(html).toContain("The damper fails open.");
     expect(html).toContain("P49");
     expect(html).toContain("THE DAMPER POSITION OF FAILURE SHALL BE OPEN");
     expect(html).toContain("1 answer left out: the quote could not be found in the SOO");
-    expect(html).toContain("M500.pdf rev 9.2.25 · EF2Logic.pdf, a removed sheet");
+    expect(html).toContain("M500.pdf rev 9.2.25 · S1 EF2Logic.pdf, S2 a removed sheet");
     expect(html).toContain('href="/wire-sheets/7?analysis=8"');
   });
 
@@ -216,6 +232,47 @@ describe("analyze", () => {
     expect(failed).not.toContain("<table");
     const stalled = renderToStaticMarkup(createElement(AnalysisView, { projectId: "7", analysis: { ...RUN, status: "stalled", requirements: [], rejected: [] }, earlier: [] }));
     expect(stalled).toContain("Run it again.");
+  });
+
+  it("once compared: the overall result, problems first, each with its evidence", () => {
+    const base = RUN.requirements[0]!;
+    const html = renderToStaticMarkup(
+      createElement(AnalysisView, {
+        projectId: "7",
+        earlier: [],
+        analysis: {
+          ...RUN,
+          status: "done",
+          overallResult: "fail",
+          rejected: [],
+          requirements: [
+            { ...base, ordinal: 1, text: "Run when hot.", result: "supported", reasoning: "Tstat drives EF-2 SS.", citations: [{ sheet: "S1", ref: "W1", label: "W1: Tstat.Out to EF-2 SS.In10" }] },
+            {
+              ...base,
+              ordinal: 2,
+              text: "Damper closes when off.",
+              result: "potential_mismatch",
+              severity: "high",
+              reasoning: "The damper output follows the status, not the command.",
+              citations: [{ sheet: "S1", ref: "W9", label: "W9: EF-2 Status.Out to Damper.In10" }],
+              checkerNote: "Dropped a citation not on the sheet: S1:W77.",
+            },
+            { ...base, ordinal: 3, text: "High temp alarm.", result: "insufficient_evidence", severity: "medium", reasoning: "No alarm logic on the sheet.", evidenceNeeded: "An alarm extension on EF-2 Temp." },
+          ],
+        },
+      }),
+    );
+    expect(html).toContain(">Fail<");
+    expect(html).toContain("At least one requirement departs from what the wire sheets show.");
+    expect(html).toContain("not a test of the running system");
+    expect(html).toContain("1 potential mismatch · 1 insufficient evidence · 1 supported");
+    // Problems first.
+    expect(html.indexOf("Damper closes when off.")).toBeLessThan(html.indexOf("High temp alarm."));
+    expect(html.indexOf("High temp alarm.")).toBeLessThan(html.indexOf("Run when hot."));
+    expect(html).toContain("W1: Tstat.Out to EF-2 SS.In10");
+    expect(html).toContain("Needed: An alarm extension on EF-2 Temp.");
+    expect(html).toContain("Dropped a citation not on the sheet: S1:W77.");
+    expect(html).toContain("Compare again");
   });
 
   it("the form offers each sheet's folder as an equipment name and lists every sheet", () => {

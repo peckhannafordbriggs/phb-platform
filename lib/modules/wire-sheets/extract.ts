@@ -1,9 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import { NIAGARA_ANTHROPIC_API_KEY_VAR, readWireSheetsAnthropicApiKey } from "@/lib/env";
+import { ANTHROPIC_API_KEY_VAR, readAnthropicApiKey } from "@/lib/env";
 import { type SooParagraph, normalizeForMatch } from "./soo-text";
-import type { WsRejectedRequirement, WsRequirement } from "./types";
+import type { WsExtractedRequirement, WsRejectedRequirement } from "./types";
 import { REQUIREMENT_CATEGORIES } from "./vocab";
 
 /**
@@ -75,9 +75,9 @@ export function userMessage(equipment: string, paragraphs: SooParagraph[]): stri
 export function checkQuotes(
   output: ExtractOutput,
   paragraphs: SooParagraph[],
-): { accepted: WsRequirement[]; rejected: WsRejectedRequirement[] } {
+): { accepted: WsExtractedRequirement[]; rejected: WsRejectedRequirement[] } {
   const index = new Map(paragraphs.map((p, i) => [p.id, i]));
-  const accepted: WsRequirement[] = [];
+  const accepted: WsExtractedRequirement[] = [];
   const rejected: WsRejectedRequirement[] = [];
   for (const r of output.requirements) {
     const base = { text: r.requirement.trim(), paragraphId: r.paragraph_id.trim(), quote: r.quote.trim() };
@@ -123,8 +123,8 @@ export function describeApiError(error: unknown): string {
         : "Check this machine can reach api.anthropic.com.")
     );
   }
-  if (error instanceof Anthropic.AuthenticationError) return `The Anthropic API refused the key. Check ${NIAGARA_ANTHROPIC_API_KEY_VAR}.`;
-  if (error instanceof Anthropic.PermissionDeniedError) return `The key in ${NIAGARA_ANTHROPIC_API_KEY_VAR} is not allowed to use ${EXTRACT_MODEL}.`;
+  if (error instanceof Anthropic.AuthenticationError) return `The Anthropic API refused the key. Check ${ANTHROPIC_API_KEY_VAR}.`;
+  if (error instanceof Anthropic.PermissionDeniedError) return `The key in ${ANTHROPIC_API_KEY_VAR} is not allowed to use ${EXTRACT_MODEL}.`;
   if (error instanceof Anthropic.NotFoundError) return `The model ${EXTRACT_MODEL} was not found for this key.`;
   if (error instanceof Anthropic.RateLimitError) return "The key is over its rate limit. Wait a minute and try again.";
   if (error instanceof Anthropic.APIError) return `The Anthropic API answered ${error.status ?? "with an error"}: ${error.message}`.slice(0, 500);
@@ -136,11 +136,22 @@ export interface Extractor {
   extract(equipment: string, paragraphs: SooParagraph[]): Promise<{ output: ExtractOutput; usage: { input: number; output: number } }>;
 }
 
-/** The real extractor, or null with the variable to set. The key is passed explicitly: never the SDK default. */
+/**
+ * The module's one client, or the variable to set. The key is BAS Analyze's,
+ * shared by decision (2026-11-04), and still passed explicitly rather than
+ * left to the SDK's own lookup.
+ */
+export function modelClient(): { client: Anthropic } | { missing: string } {
+  const apiKey = readAnthropicApiKey();
+  if (apiKey === null) return { missing: ANTHROPIC_API_KEY_VAR };
+  return { client: new Anthropic({ apiKey, timeout: CALL_TIMEOUT_MS, maxRetries: 1 }) };
+}
+
+/** The real extractor, or the variable to set. */
 export function createExtractor(): { extractor: Extractor } | { missing: string } {
-  const apiKey = readWireSheetsAnthropicApiKey();
-  if (apiKey === null) return { missing: NIAGARA_ANTHROPIC_API_KEY_VAR };
-  const client = new Anthropic({ apiKey, timeout: CALL_TIMEOUT_MS, maxRetries: 1 });
+  const made = modelClient();
+  if ("missing" in made) return made;
+  const { client } = made;
 
   return {
     extractor: {

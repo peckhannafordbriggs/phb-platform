@@ -150,13 +150,14 @@ describe("nothing under either module reads the other module's key", () => {
     }
   });
 
-  it("Tridium Niagara code names only its own key, and only through its own reader", async () => {
+  it("Tridium Niagara shares the BAS key, read only through readAnthropicApiKey, and never the Change Orders key", async () => {
     const files = await readTrees(WIRE_SHEETS_TREES);
     expect(files.length).toBeGreaterThan(10);
+    const readers = files.filter(({ code }) => /\breadAnthropicApiKey\(/.test(code)).map(({ file }) => file);
+    expect(readers).toEqual(["lib/modules/wire-sheets/extract.ts"]);
     for (const { file, code } of files) {
-      expect(code, file).not.toMatch(/(?<!(CO_|NIAGARA_))ANTHROPIC_API_KEY/);
       expect(code, file).not.toMatch(/CO_ANTHROPIC_API_KEY/);
-      expect(code, file).not.toMatch(/\breadAnthropicApiKey\b|\breadChangeOrderAnthropic|\breadAnalyzeEnv\b/);
+      expect(code, file).not.toMatch(/\breadChangeOrderAnthropic|\breadAnalyzeEnv\b/);
       expect(code, file).not.toMatch(/process\.env/);
     }
   });

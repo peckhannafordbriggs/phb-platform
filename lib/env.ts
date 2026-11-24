@@ -230,19 +230,16 @@ const anthropicApiKeySchema = blankAsAbsent(z.string().trim().min(1).optional())
 export const ANTHROPIC_API_KEY_VAR = "ANTHROPIC_API_KEY";
 /** Change Orders' own key (2026-10-16). Never the SDK default name - see above. */
 export const CO_ANTHROPIC_API_KEY_VAR = "CO_ANTHROPIC_API_KEY";
-/**
- * Tridium Niagara's own key (2026-11-02), the third, for the same reasons as
- * the second: billed, rate-limited and revoked on its own, never the SDK
- * default name, no fallback. Read by lib/modules/wire-sheets/extract.ts.
- * Local only so far: it is not yet in infra/main.bicep or Key Vault.
- */
-export const NIAGARA_ANTHROPIC_API_KEY_VAR = "NIAGARA_ANTHROPIC_API_KEY";
 export const BAS_CREDENTIAL_KEY_VAR = "BAS_CREDENTIAL_KEY";
 export const BAS_CREDENTIAL_KEY_VERSION_VAR = "BAS_CREDENTIAL_KEY_VERSION";
 /** The bas_analyze role's URL (2026-10-13): the third secret by reference, same shape. */
 export const BAS_ASK_DATABASE_URL_VAR = "BAS_ASK_DATABASE_URL";
 
-/** BAS Analyze's key. The tab itself reads it through `readAnalyzeEnv`. */
+/**
+ * BAS Analyze's key, shared with Tridium Niagara by decision (2026-11-04):
+ * one bill and one rate limit for both. BAS's tab reads it through
+ * `readAnalyzeEnv`; Niagara through this, in lib/modules/wire-sheets/extract.ts.
+ */
 export function readAnthropicApiKey(): string | null {
   const result = anthropicApiKeySchema.safeParse(process.env[ANTHROPIC_API_KEY_VAR]);
   return result.success && result.data ? result.data : null;
@@ -256,12 +253,6 @@ export function readAnthropicApiKey(): string | null {
  */
 export function readChangeOrderAnthropicApiKey(): string | null {
   const result = anthropicApiKeySchema.safeParse(process.env[CO_ANTHROPIC_API_KEY_VAR]);
-  return result.success && result.data ? result.data : null;
-}
-
-/** Tridium Niagara's key. `NIAGARA_ANTHROPIC_API_KEY` and nothing else; no fallback to either other key. */
-export function readWireSheetsAnthropicApiKey(): string | null {
-  const result = anthropicApiKeySchema.safeParse(process.env[NIAGARA_ANTHROPIC_API_KEY_VAR]);
   return result.success && result.data ? result.data : null;
 }
 

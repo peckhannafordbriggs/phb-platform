@@ -10,7 +10,7 @@ import * as analysesRoute from "@/app/api/modules/wire-sheets/projects/[id]/anal
 import * as projects from "@/app/api/modules/wire-sheets/projects/route";
 import * as documents from "@/app/api/modules/wire-sheets/projects/[id]/documents/route";
 import * as document from "@/app/api/modules/wire-sheets/projects/[id]/documents/[docId]/route";
-import { NIAGARA_ANTHROPIC_API_KEY_VAR } from "@/lib/env";
+import { ANTHROPIC_API_KEY_VAR } from "@/lib/env";
 import { listAnalyses, runAnalysis } from "@/lib/modules/wire-sheets/analyses";
 import { WIRE_SHEETS_MODULE_KEY } from "@/lib/modules/wire-sheets/constants";
 import Anthropic from "@anthropic-ai/sdk";
@@ -260,15 +260,15 @@ describe("the route", () => {
   it("refuses an unknown field, and says which variable is missing when the key is not set", async () => {
     const { project, input } = await setup();
     expect((await analysesRoute.POST(jsonReq("POST", { ...input, model: "x" }), ctx(project.id))).status).toBe(422);
-    const before = process.env[NIAGARA_ANTHROPIC_API_KEY_VAR];
-    delete process.env[NIAGARA_ANTHROPIC_API_KEY_VAR];
+    const before = process.env[ANTHROPIC_API_KEY_VAR];
+    delete process.env[ANTHROPIC_API_KEY_VAR];
     try {
       const res = await analysesRoute.POST(jsonReq("POST", input), ctx(project.id));
       expect(res.status).toBe(503);
-      expect(((await res.json()) as { error: { message: string } }).error.message).toBe("Analysis is not set up: NIAGARA_ANTHROPIC_API_KEY is not set.");
+      expect(((await res.json()) as { error: { message: string } }).error.message).toBe("Analysis is not set up: ANTHROPIC_API_KEY is not set.");
       expect(await testDb.wsAnalysis.count()).toBe(0);
     } finally {
-      if (before !== undefined) process.env[NIAGARA_ANTHROPIC_API_KEY_VAR] = before;
+      if (before !== undefined) process.env[ANTHROPIC_API_KEY_VAR] = before;
     }
   });
 

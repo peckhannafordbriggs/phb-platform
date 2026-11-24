@@ -878,7 +878,7 @@ model WsDocument {
   @@map("ws_documents")
 }
 
-/// One analysis run: which equipment, which documents, which model, and how it went. Milestone 7 extracts requirements; 8 compares them
+/// One analysis run: which equipment, which documents, which model, and how it went. It extracts requirements from the SOO, then compares them with the wire sheets
 model WsAnalysis {
   id             BigInt      @id @default(autoincrement())
   projectId      BigInt      @map("project_id")
@@ -890,12 +890,17 @@ model WsAnalysis {
   sooDocument    WsDocument? @relation(fields: [sooDocumentId], references: [id], onDelete: SetNull)
   /// The wire sheet document ids in scope, as strings. Kept as data, not keys: a removed sheet must not erase the record
   wireSheetIds   Json        @map("wire_sheet_ids")
-  /// extracting | extracted | failed
+  /// extracting | extracted | comparing | done | failed
   status         String
   model          String
   promptVersion  Int         @map("prompt_version")
-  /// Tokens in and out, as the API reported them
+  /// Tokens in and out for the extraction, as the API reported them
   usage          Json?
+  /// pass | fail | incomplete, computed by code from the requirement results. Set exactly when status is done
+  overallResult  String?     @map("overall_result")
+  compareVersion Int?        @map("compare_prompt_version")
+  /// Tokens in and out for the comparison
+  compareUsage   Json?       @map("compare_usage")
   /// What went wrong, in a sentence a person can act on
   error          String?
   /// Requirements the model gave whose quote is not in the SOO: refused, kept here so the refusal is visible
@@ -913,17 +918,28 @@ model WsAnalysis {
 
 /// One requirement the SOO states for the equipment, with the words it was read from
 model WsRequirement {
-  id          BigInt     @id @default(autoincrement())
-  analysisId  BigInt     @map("analysis_id")
-  analysis    WsAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
-  ordinal     Int
+  id             BigInt     @id @default(autoincrement())
+  analysisId     BigInt     @map("analysis_id")
+  analysis       WsAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  ordinal        Int
   /// One of REQUIREMENT_CATEGORIES in lib/modules/wire-sheets/vocab.ts
-  category    String
-  text        String
+  category       String
+  text           String
   /// The SOO paragraph the quote is from, e.g. "P46"
-  paragraphId String     @map("paragraph_id")
+  paragraphId    String     @map("paragraph_id")
   /// Verbatim from the SOO. Code checked it is there before this row was written
-  quote       String
+  quote          String
+  /// supported | potential_mismatch | insufficient_evidence | conflicting | not_applicable. Null until compared
+  result         String?
+  /// high | medium | low, for a mismatch or missing evidence only
+  severity       String?
+  reasoning      String?
+  /// [{ sheet, ref, label }]: wire sheet evidence, every entry checked to exist on the parsed sheet
+  citations      Json?
+  /// For insufficient evidence: what would settle it, e.g. the alarm extension on EF-2 Temp
+  evidenceNeeded String?    @map("evidence_needed")
+  /// Set when code changed or trimmed the model's answer, saying what and why
+  checkerNote    String?    @map("checker_note")
 
   @@unique([analysisId, ordinal])
   @@map("ws_requirements")

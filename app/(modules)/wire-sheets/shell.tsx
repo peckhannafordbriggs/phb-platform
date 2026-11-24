@@ -11,9 +11,9 @@ import {
 } from "@/lib/modules/wire-sheets/constants";
 import type { WsAnalysis, WsDocumentSummary, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
 import type { SooText } from "@/lib/modules/wire-sheets/soo-text";
-import type { ParseStatus } from "@/lib/modules/wire-sheets/vocab";
+import type { FindingResult, OverallResult, ParseStatus } from "@/lib/modules/wire-sheets/vocab";
 import type { WireSheetParse } from "@/lib/modules/wire-sheets/wire-sheet";
-import { Card, DocumentActions, Empty, Label, Pill, ProjectActions, type Tone, Tabs } from "./ui";
+import { Card, CompareButton, DocumentActions, Empty, Label, Pill, ProjectActions, type Tone, Tabs } from "./ui";
 
 /**
  * Every server piece of the Tridium Niagara screens: the grant check, the
@@ -358,58 +358,122 @@ function WireSheetSections({
 }
 
 const RUN: Record<WsAnalysis["status"], { tone: Tone; word: string }> = {
-  extracting: { tone: "neutral", word: "Running" },
-  extracted: { tone: "ok", word: "Requirements found" },
+  extracting: { tone: "neutral", word: "Reading the SOO" },
+  extracted: { tone: "neutral", word: "Requirements found, not compared" },
+  comparing: { tone: "neutral", word: "Comparing" },
+  done: { tone: "neutral", word: "Compared" },
   failed: { tone: "bad", word: "Did not finish" },
   stalled: { tone: "bad", word: "Stopped responding" },
 };
 
+const OVERALL: Record<OverallResult, { tone: Tone; word: string; means: string }> = {
+  pass: { tone: "ok", word: "Pass", means: "Every applicable requirement is supported by the wire sheets." },
+  fail: { tone: "bad", word: "Fail", means: "At least one requirement departs from what the wire sheets show." },
+  incomplete: { tone: "warn", word: "Incomplete", means: "No mismatch found, but the wire sheets cannot settle every requirement." },
+};
+
+const FINDING: Record<FindingResult, { tone: Tone; word: string; order: number }> = {
+  potential_mismatch: { tone: "bad", word: "Potential mismatch", order: 0 },
+  conflicting: { tone: "warn", word: "Conflicting", order: 1 },
+  insufficient_evidence: { tone: "warn", word: "Insufficient evidence", order: 2 },
+  supported: { tone: "ok", word: "Supported", order: 3 },
+  not_applicable: { tone: "neutral", word: "Not applicable", order: 4 },
+};
+const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
+
 /**
- * One run: its scope, what the SOO requires of the equipment, each with the
- * words it came from, and any answer code refused. Earlier runs are links.
+ * One run: its scope and, once compared, the overall result and a finding per
+ * requirement, problems first, each with the sheet evidence it rests on and
+ * the SOO words it came from. Earlier runs are links.
  */
 export function AnalysisView({ projectId, analysis, earlier }: { projectId: string; analysis: WsAnalysis; earlier: WsAnalysis[] }) {
   const run = RUN[analysis.status];
+  const overall = analysis.overallResult === null ? null : OVERALL[analysis.overallResult];
   const th = "px-2 py-1.5 font-normal text-[var(--muted)]";
   const td = "px-2 py-1.5 align-top border-t border-[var(--divider-soft)]";
   const soo = analysis.soo === null ? "a removed SOO" : `${analysis.soo.fileName}${analysis.soo.revision === null ? "" : ` rev ${analysis.soo.revision}`}`;
-  const sheets = analysis.wireSheets.map((w) => w.fileName ?? "a removed sheet");
+  const sheets = analysis.wireSheets.map((w, i) => `S${i + 1} ${w.fileName ?? "a removed sheet"}`);
+  const compared = analysis.requirements.some((r) => r.result !== null);
+  const rows = compared
+    ? [...analysis.requirements].sort(
+        (a, b) =>
+          FINDING[a.result ?? "insufficient_evidence"].order - FINDING[b.result ?? "insufficient_evidence"].order ||
+          SEVERITY_ORDER[a.severity ?? "low"] - SEVERITY_ORDER[b.severity ?? "low"] ||
+          a.ordinal - b.ordinal,
+      )
+    : analysis.requirements;
+  const counts = (Object.keys(FINDING) as FindingResult[])
+    .map((k) => [k, analysis.requirements.filter((r) => r.result === k).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${n} ${FINDING[k].word.toLowerCase()}`);
+  const canCompare = analysis.requirements.length > 0 && analysis.status !== "extracting" && analysis.status !== "comparing";
 
   return (
     <Card padding="p-0" className="overflow-hidden">
       <div className="px-5 pt-5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-[0.9375rem] font-medium">{analysis.equipment}</span>
-          <Pill tone={run.tone}>{run.word}</Pill>
-          {analysis.status === "extracted" && <span className="text-[0.8125rem]">{plural(analysis.requirements.length, "requirement")}</span>}
+          {overall !== null ? <Pill tone={overall.tone}>{overall.word}</Pill> : <Pill tone={run.tone}>{run.word}</Pill>}
+          <span className="text-[0.8125rem]">{compared ? counts.join(" · ") : plural(analysis.requirements.length, "requirement")}</span>
+          {canCompare && (
+            <span className="ml-auto">
+              <CompareButton projectId={projectId} analysisId={analysis.id} again={analysis.status === "done"} />
+            </span>
+          )}
         </div>
         <p className="mt-1 text-[0.75rem] text-[var(--muted)]">
           {soo} · {sheets.length === 0 ? "no wire sheets" : sheets.join(", ")} · {analysis.createdBy ?? "Former employee"} · {formatAt(analysis.createdAt)} · {analysis.model}
         </p>
+        {overall !== null && <p className="mt-2 text-[0.8125rem]">{overall.means} This reviews documents only: it is not a test of the running system.</p>}
         {analysis.error !== null && <p className="mt-2 text-[0.8125rem] text-[var(--phb-maroon)]">{analysis.error}</p>}
         {analysis.status === "stalled" && <p className="mt-2 text-[0.8125rem] text-[var(--phb-maroon)]">The run never reported back. Run it again.</p>}
-        {analysis.status === "extracted" && (
-          <p className="mt-2 text-[0.75rem] text-[var(--muted)]">Each requirement quotes the SOO, and the platform checked every quote is there. Comparing them with the wire sheets is the next milestone.</p>
-        )}
       </div>
 
-      {analysis.requirements.length > 0 && (
+      {rows.length > 0 && (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-[0.8125rem]">
             <thead>
               <tr>
                 <th className={th + " pl-5"}>#</th>
-                <th className={th}>Kind</th>
                 <th className={th}>Requirement</th>
+                {compared && <th className={th}>Finding</th>}
                 <th className={th + " pr-5"}>From the SOO</th>
               </tr>
             </thead>
             <tbody>
-              {analysis.requirements.map((r) => (
+              {rows.map((r) => (
                 <tr key={r.ordinal}>
                   <td className={td + " pl-5 font-mono text-[var(--muted)]"}>{r.ordinal}</td>
-                  <td className={td + " whitespace-nowrap text-[var(--muted)]"}>{r.category.replace("_", " ")}</td>
-                  <td className={td}>{r.text}</td>
+                  <td className={td + " min-w-[14rem]"}>
+                    {r.text}
+                    <span className="block text-[0.6875rem] text-[var(--muted)]">{r.category.replace("_", " ")}</span>
+                  </td>
+                  {compared && (
+                    <td className={td + " min-w-[20rem]"}>
+                      {r.result === null ? (
+                        <span className="text-[var(--muted)]">Not compared</span>
+                      ) : (
+                        <>
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <Pill tone={FINDING[r.result].tone}>{FINDING[r.result].word}</Pill>
+                            {r.severity !== null && <span className="text-[0.6875rem] text-[var(--muted)]">{r.severity}</span>}
+                          </span>
+                          <span className="mt-1 block">{r.reasoning}</span>
+                          {r.evidenceNeeded !== null && <span className="mt-1 block text-[0.75rem]">Needed: {r.evidenceNeeded}</span>}
+                          {r.citations.length > 0 && (
+                            <ul className="mt-1 text-[0.6875rem] text-[var(--muted)]">
+                              {r.citations.map((c) => (
+                                <li key={`${c.sheet}:${c.ref}`} className="break-all">
+                                  <span className="font-mono">{c.sheet}</span> {c.label}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {r.checkerNote !== null && <span className="mt-1 block text-[0.6875rem] text-[var(--phb-orange-ink)]">{r.checkerNote}</span>}
+                        </>
+                      )}
+                    </td>
+                  )}
                   <td className={td + " pr-5 text-[0.75rem] text-[var(--muted)]"}>
                     <span className="font-mono">{r.paragraphId}</span> &ldquo;{r.quote}&rdquo;
                   </td>
@@ -443,6 +507,7 @@ export function AnalysisView({ projectId, analysis, earlier }: { projectId: stri
               {i > 0 && <span className="text-[var(--muted)]"> · </span>}
               <Link href={`${BASE}/${projectId}?analysis=${a.id}`} scroll={false} className="hover:underline">
                 {a.equipment}, {formatAt(a.createdAt)}
+                {a.overallResult !== null && `, ${OVERALL[a.overallResult].word}`}
               </Link>
             </span>
           ))}

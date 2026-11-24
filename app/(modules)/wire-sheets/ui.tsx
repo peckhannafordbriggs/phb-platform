@@ -469,6 +469,7 @@ export function AnalyzeForm({ projectId, soos, sheets }: { projectId: string; so
   const [soo, setSoo] = useState(soos[0]?.id ?? "");
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<"reading" | "comparing" | null>(null);
   const [pending, startTransition] = useTransition();
 
   const matching = new Set(sheets.filter((s) => equipment.trim() !== "" && folderName(s.folder)?.toLowerCase() === equipment.trim().toLowerCase()).map((s) => s.id));
@@ -490,7 +491,15 @@ export function AnalyzeForm({ projectId, soos, sheets }: { projectId: string; so
           e.preventDefault();
           setError(null);
           startTransition(async () => {
+            // Two requests, one model call each, so neither runs into a request time limit.
+            setPhase("reading");
             const r = await call<WsAnalysis>("POST", `/projects/${projectId}/analyses`, { equipment, sooDocumentId: soo, wireSheetDocumentIds: [...chosen] });
+            if (r.ok && r.data.status === "extracted" && chosen.size > 0) {
+              setPhase("comparing");
+              const c = await call<WsAnalysis>("POST", `/projects/${projectId}/analyses/${r.data.id}`);
+              if (!c.ok) setError(c.message);
+            }
+            setPhase(null);
             if (!r.ok) return setError(r.message);
             router.push(`${BASE}/${projectId}?analysis=${r.data.id}`, { scroll: false });
             router.refresh();
@@ -530,9 +539,39 @@ export function AnalyzeForm({ projectId, soos, sheets }: { projectId: string; so
             </label>
           ))}
         </fieldset>
-        {pending && <p className="text-[0.75rem] text-[var(--muted)]">Reading the SOO for {equipment.trim() || "the equipment"}. This takes up to a minute.</p>}
+        {phase !== null && (
+          <p className="text-[0.75rem] text-[var(--muted)]">
+            {phase === "reading" ? `Step 1 of 2: reading the SOO for ${equipment.trim() || "the equipment"}.` : "Step 2 of 2: comparing each requirement with the wire sheets."} Each step takes up to a minute.
+          </p>
+        )}
         <Problem text={error} />
       </form>
     </Card>
+  );
+}
+
+/** Compare a run's requirements with its wire sheets: for a run that stopped after reading the SOO, or again. */
+export function CompareButton({ projectId, analysisId, again }: { projectId: string; analysisId: string; again: boolean }) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Button
+        variant={again ? "secondary" : "primary"}
+        disabled={pending}
+        onClick={() =>
+          startTransition(async () => {
+            setError(null);
+            const r = await call("POST", `/projects/${projectId}/analyses/${analysisId}`);
+            if (!r.ok) return setError(r.message);
+            router.refresh();
+          })
+        }
+      >
+        {pending ? "Comparing… up to a minute" : again ? "Compare again" : "Compare with wire sheets"}
+      </Button>
+      <Problem text={error} />
+    </span>
   );
 }

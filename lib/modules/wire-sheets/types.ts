@@ -1,4 +1,4 @@
-import type { AnalysisStatus, DocumentKind, MimeType, ParseStatus, RequirementCategory } from "./vocab";
+import type { AnalysisStatus, DocumentKind, FindingResult, MimeType, OverallResult, ParseStatus, RequirementCategory, Severity } from "./vocab";
 
 /**
  * The shapes the Tridium Niagara screens and routes use. Closed vocabularies
@@ -53,12 +53,33 @@ export interface WsDocumentSummary {
   uploadedAt: string;
 }
 
-export interface WsRequirement {
+/** One piece of wire sheet evidence a finding rests on. `label` says what the sheet shows there, ref included. */
+export interface WsCitation {
+  /** "S1", "S2": the run's wire sheets in scope order. */
+  sheet: string;
+  /** "W3", "L5", a block name, or Block.Slot. */
+  ref: string;
+  label: string;
+}
+
+/** A requirement as extracted from the SOO, before any comparison. */
+export interface WsExtractedRequirement {
   ordinal: number;
   category: RequirementCategory;
   text: string;
   paragraphId: string;
   quote: string;
+}
+
+export interface WsRequirement extends WsExtractedRequirement {
+  /** Null until the run compares. */
+  result: FindingResult | null;
+  severity: Severity | null;
+  reasoning: string | null;
+  citations: WsCitation[];
+  evidenceNeeded: string | null;
+  /** Set when code changed or trimmed the model's answer. */
+  checkerNote: string | null;
 }
 
 /** A requirement the model gave that code refused, and why. Shown, never used. */
@@ -75,8 +96,10 @@ export interface WsAnalysis {
   /** Null when the SOO was removed after the run. */
   soo: { id: string; fileName: string; revision: string | null } | null;
   wireSheets: Array<{ id: string; fileName: string | null }>;
-  /** "stalled" is a run left `extracting` for over five minutes: the request died. */
+  /** "stalled" is a run left extracting or comparing for over five minutes: the request died. */
   status: AnalysisStatus | "stalled";
+  /** Computed by code once every requirement has a result. */
+  overallResult: OverallResult | null;
   model: string;
   error: string | null;
   createdBy: string | null;
