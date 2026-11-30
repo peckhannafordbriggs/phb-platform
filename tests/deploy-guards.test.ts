@@ -1762,9 +1762,11 @@ describe("the Knowledge Base worker job", () => {
     }
   });
 
-  it("is started by queued syncs and runs one with --once", async () => {
+  it("is started by queued syncs, queued library checks and the due daily check, and runs one with --once", async () => {
     const job = await jobBlock();
-    expect(job).toMatch(/query: 'SELECT count\(\*\) FROM kb_sync_runs WHERE status = \\'queued\\''/);
+    expect(job).toContain(
+      "query: 'SELECT (SELECT count(*) FROM kb_sync_runs WHERE status = \\'queued\\') + (SELECT count(*) FROM kb_source_checks WHERE status = \\'queued\\') + kb_source_check_due()'",
+    );
     expect(job).toMatch(/'scripts\/kb-worker\.ts'\s+'--once'/);
     expect(job).toMatch(/maxExecutions: 1\b/);
   });

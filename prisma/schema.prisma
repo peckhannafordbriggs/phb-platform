@@ -1513,6 +1513,36 @@ model KbSyncRun {
   @@map("kb_sync_runs")
 }
 
+/// The daily SharePoint change check (2026-11-30): files added, changed or removed in the indexed project folders since the index last saw them, and project folders new in the library. Lists only; reads no file. The latest finished one lights the marker beside "Admin" until a sync starts after it. One queued or running at a time (kb_source_checks_one_active_key); whether one is due is the SQL function kb_source_check_due().
+model KbSourceCheck {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// CHECK: 'manual' (Check now) or 'scheduled' (the daily one).
+  trigger String
+  /// CHECK: 'queued', 'running', 'ok', 'partial' (some project folders unreadable), 'failed'.
+  status  String
+
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt  DateTime? @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  filesSeen    Int @default(0) @map("files_seen")
+  filesAdded   Int @default(0) @map("files_added")
+  filesChanged Int @default(0) @map("files_changed")
+  filesRemoved Int @default(0) @map("files_removed")
+  /// Project folders new at the top of the library and not indexed: counted, never walked.
+  newProjects  Int @default(0) @map("new_projects")
+  /// Every project with a change and its totals: [{ project, added, changed, removed, newFolder }].
+  projects Json @default("[]")
+  /// The first KB_CHECK_LISTED changed files: [{ kind, project, path }].
+  changes Json @default("[]")
+
+  error String?
+
+  @@index([createdAt(sort: Desc)])
+  @@map("kb_source_checks")
+}
+
 /// A thread of questions and follow-ups by one employee. History is compact:
 /// questions and final answers, never a transcript.
 model KbConversation {

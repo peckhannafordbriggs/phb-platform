@@ -8,11 +8,13 @@ import {
   KNOWLEDGE_BASE_MODULE_KEY,
   KNOWLEDGE_BASE_MODULE_NAME,
 } from "@/lib/modules/knowledge-base/constants";
+import { pendingKbSourceChanges } from "@/lib/modules/knowledge-base/changes";
 import { countOpenReports } from "@/lib/modules/knowledge-base/reports";
 import { listSearchableProjects } from "@/lib/modules/knowledge-base/search";
 import { moduleAccentStyle } from "@/lib/module-accent";
 import { AskPanel } from "./ask-panel";
 import { KbTabs } from "./kb-tabs";
+import { LibraryChangesMarker } from "./library-changes-marker";
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +37,9 @@ export default async function KnowledgeBasePage({ searchParams }: { searchParams
   const conversation = conversationId
     ? await getConversation(conversationId, access.viewer.id, { everyone: isAdmin })
     : null;
-  const openReports = isAdmin ? await countOpenReports() : 0;
+  const [openReports, libraryChanges] = isAdmin
+    ? await Promise.all([countOpenReports(), pendingKbSourceChanges()])
+    : [0, 0];
 
   return (
     <div className="mx-auto max-w-5xl" style={moduleAccentStyle(KNOWLEDGE_BASE_MODULE_KEY)}>
@@ -45,9 +49,12 @@ export default async function KnowledgeBasePage({ searchParams }: { searchParams
         blurb="Ask about past projects. Every answer cites the documents it came from."
       >
         {isAdmin && (
-          <Link href="/knowledge-base/admin" className="text-sm font-medium underline underline-offset-2">
-            {openReports > 0 ? `Admin · ${openReports} reported answer${openReports === 1 ? "" : "s"}` : "Admin"}
-          </Link>
+          <span className="inline-flex items-center gap-2">
+            <Link href="/knowledge-base/admin" className="text-sm font-medium underline underline-offset-2">
+              {openReports > 0 ? `Admin · ${openReports} reported answer${openReports === 1 ? "" : "s"}` : "Admin"}
+            </Link>
+            <LibraryChangesMarker count={libraryChanges} />
+          </span>
         )}
       </ModuleHeader>
       <KbTabs current="/knowledge-base" />

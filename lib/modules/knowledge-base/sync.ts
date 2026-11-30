@@ -55,7 +55,7 @@ export const KB_SYNC_ABANDONED_AFTER_MS = 10 * 60 * 1000;
 const IGNORED = /^(?:~\$.*|\.~lock\..*#|\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
 
 
-type ListedFile = {
+export type ListedFile = {
   /** Relative to the library root: `<project>/<folders>/<file>`. */
   rel: string;
   /** Relative to the project folder. Stored as kb_documents.path. */
@@ -63,7 +63,7 @@ type ListedFile = {
   entry: StoreEntry;
 };
 
-type ListedProject = { entry: StoreEntry; files: ListedFile[] };
+export type ListedProject = { entry: StoreEntry; files: ListedFile[] };
 
 export type KbProjectError = { folderName: string; reason: string };
 
@@ -602,7 +602,8 @@ async function saveProject(kind: "sharepoint" | "local", project: ListedProject,
 // Reading the library
 // ---------------------------------------------------------------------------
 
-async function listLibrary(store: FolderReader) {
+/** Every project folder and every file in it, without reading a file. Also the daily change check's (changes.ts). */
+export async function listLibrary(store: FolderReader) {
   const projects: ListedProject[] = [];
   const errors: (KbProjectError & { id: string })[] = [];
   // Files directly at the library root belong to no project and are not listed.

@@ -332,8 +332,10 @@ param cipRunModel string = ''
 // Knowledge Base sync worker
 //
 // The same shape as the CIP worker: a Container Apps Job that runs only while
-// there is work. The admin's Index button writes a `queued` kb_sync_runs row;
-// every 15 seconds the scaler counts them and starts an execution, which runs
+// there is work. The admin's Index button writes a `queued` kb_sync_runs row
+// (Check now a `queued` kb_source_checks row, and the daily library check is
+// due once a day from 06:00 New York); every 15 seconds the scaler counts them
+// and starts an execution, which runs
 // `kb-worker.ts --once` - claims the sync with FOR UPDATE SKIP LOCKED, lists
 // the library, reads every new or changed file, and exits. One at a time: the
 // database allows one queued-or-running sync (kb_sync_runs_one_active_key).
@@ -372,10 +374,16 @@ resource kbWorkerJob 'Microsoft.App/jobs@2024-03-01' = if (enableKbWorker) {
           pollingInterval: 15
           rules: [
             {
-              name: 'kb-syncs-queued'
+              // Queued syncs, queued library checks (Check now), and 1 while
+              // today's library check is due (kb_source_check_due(), the
+              // 20261130120000_kb_source_checks migration): the daily SharePoint
+              // change check needs no schedule of its own. The worker writes a
+              // check's row before listing, so a due check stops being due the
+              // moment it starts, even if it then fails.
+              name: 'kb-work'
               type: 'postgresql'
               metadata: {
-                query: 'SELECT count(*) FROM kb_sync_runs WHERE status = \'queued\''
+                query: 'SELECT (SELECT count(*) FROM kb_sync_runs WHERE status = \'queued\') + (SELECT count(*) FROM kb_source_checks WHERE status = \'queued\') + kb_source_check_due()'
                 targetQueryValue: '1'
               }
               auth: [

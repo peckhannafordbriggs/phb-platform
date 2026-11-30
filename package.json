@@ -31,6 +31,7 @@
     "db:backup:verify": "tsx scripts/db-backup-verify.ts",
     "cip:worker": "tsx scripts/cip-worker.ts",
     "kb:sync": "tsx scripts/kb-sync.ts",
+    "kb:check": "tsx scripts/kb-check.ts",
     "kb:worker": "tsx scripts/kb-worker.ts",
     "kb:eval": "tsx scripts/kb-eval.ts",
     "kb:embed:check": "tsx scripts/kb-embed-check.ts",

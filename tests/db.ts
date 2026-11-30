@@ -27,6 +27,7 @@ const TABLES = [
   "kb_chunks",
   "kb_documents",
   "kb_projects",
+  "kb_source_checks",
   "kb_sync_runs",
   // Reports (Phase 1). All of them reference employees, so TRUNCATE employees
   // CASCADE would empty them anyway - including the shared library, whose

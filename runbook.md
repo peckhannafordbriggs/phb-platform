@@ -15816,6 +15816,59 @@ The note is required, and the database refuses a closed report without a note
 and a time. Two admins closing the same report: the second is told someone
 already closed it (409). Once closed, the reporter can report that answer again.
 
+## "N to index" beside "Admin" in the Knowledge Base, and the daily SharePoint check
+
+**What it is.** Once a day, from 06:00 New York, the Knowledge Base worker
+lists the library exactly as a sync does - the folder
+`KB_SHAREPOINT_LIBRARY_URL` names (`kbSharePointLibraryUrl` in production;
+`KB_LOCAL_SOURCE_DIR` locally), through the same code, names, ids and version
+tags only, no file is read - and compares it with the index. If the check
+shows folders you did not expect, that variable points at the wrong folder,
+and the index reads the same wrong folder (`lib/modules/knowledge-base/changes.ts`, one
+`kb_source_checks` row per check). The red number beside **Admin** in the
+module header, shown to Knowledge Base module admins only, is how many files
+were **added, changed (a new version, or moved) or removed** since the last
+index. It links to *SharePoint changes* on `/knowledge-base/admin`: one fold
+per project with its counts, inside it one fold per folder, inside that the
+files with New, Changed or Removed beside each (the first 1,000 files across
+all projects; the counts are always complete), and **Check now**.
+
+**To clear it:** press **Index now**. The notice goes away as soon as a sync
+*starts* after the check; the next day's check confirms nothing is left.
+
+**What counts.** The same rules the sync applies: a file the index skips by
+rule (drawings, 2A/5A/8, `DRAFT_`, root files) is not a change while it stays
+skipped; a skipped file that becomes readable (a `DRAFT_` prefix removed) or
+an indexed one that falls under a rule (moved into 1A) is. A scanned PDF with
+no text layer that did not change is **not** a change, though the sync re-reads
+it every time. A project folder that could not be listed removes nothing, and
+the check says *partial* naming it.
+
+**How it is scheduled - no schedule of its own.** The SQL function
+`kb_source_check_due()` returns 1 until a check has been created since
+`kb_source_check_day_start()` (the latest 06:00 New York). The KB worker job's
+scaler adds it to the queued syncs and queued checks, so the job starts on its
+own; the worker runs a queued sync first, then a queued check, then the due
+one. The check's row is written **before** listing, so a check that fails is
+still today's: there is no restart loop. Locally, `npm run kb:worker` does the
+same, and `npm run kb:check` runs one check in the terminal and prints the
+changes.
+
+| You see | Why, and what to do |
+|---|---|
+| No notice, but you know a file changed | Today's check ran before the change. **Check now**, or wait for tomorrow's |
+| *Nothing is indexed from this library yet* | The check compares against the index and walks only indexed project folders: run Index now first |
+| *The last check failed: Set KB_SHAREPOINT_LIBRARY_URL ...* | The worker job has no source: same fix as *Index now says "Set KB_SHAREPOINT_LIBRARY_URL..."* above |
+| *Could not read the library ... 401/403* | The KB app's federated credential or folder grant, as for a sync |
+| *Check waiting for the worker* for more than a minute | The job is not starting: its scaler query predates this change (deploy the template, below) or `enableKbWorker` is off. A queued check is closed after an hour |
+| The notice never clears after Index now | The sync failed before starting its listing, or the check is newer than every sync. Look at the Index panel's last sync |
+
+**Turning it on in production** needs a template deployment after the merge:
+the worker job's scale rule became `kb-work`, counting
+`kb_source_check_due()`. Until then the image has the code but nothing starts
+the job for a check; **Check now** waits and expires. What-if shows only the
+scale rule's name and query changing under `phbplat-prod-kb-worker`.
+
 ## Knowledge Base: what to ask IT for
 
 Three requests, in order of need. Vitis Technologies owns Azure and Entra.
