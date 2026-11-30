@@ -2901,7 +2901,12 @@ clear is not a stop: a person reads the reason, records the finding, and
 deletes the file.
 
 **Two smaller decisions that ride with it.** The live tracker workbooks are
-read through the Graph workbook API, as prohibition 4 reads, and their names
+downloaded and their tables read in memory, as prohibition 4 reads since
+2026-11-30 - the design was the Graph workbook API until it refused the
+reader's folder-scoped, app-only read on the first call (*Could not obtain
+a WAC access token*), and a download writes nothing and opens no workbook
+session, so it cannot reach the table binding the prohibition protects;
+undo it and every snapshot fails - and their names
 are configuration on the job — the packages spell neither, and the Bid
 Tracker guard would refuse them if they did. And the state-prefix rule in
 the differ is off by default: the Part B and Part C differentials compare a

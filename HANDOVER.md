@@ -491,7 +491,9 @@ no error. Never write these names.
 
 **`Bid Tracker.xlsx` must never be written by a script.** Power Automate binds to the Excel
 table; a library rewrite regenerates internal IDs and the flow silently stops resolving it.
-Read it through the Graph workbook API only.
+Read it only by downloading its bytes and reading its tables in memory - never saved back.
+(Until 2026-11-30 the rule said "through the Graph workbook API only"; the workbook API
+refused the shadow reader's folder-scoped read, and a download writes nothing.)
 
 **`PHB_ALLOW_SEND` gates every send.** It must be `false` outside production. It exists
 because development runs against the live mailbox — there is no test mailbox. In

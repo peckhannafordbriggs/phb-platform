@@ -2638,7 +2638,8 @@ dependency of Part E; the window's start date is the day after this lands.
 Explorer as the app, `GET /drives/{drive id}/root:/CO Managment Process:/children`
 answers 200 and a `PUT` of any name under it answers 403 — the grant is Read
 and the refusal is the fence. Then the first hand-run read of the live Bid
-Tracker through the workbook API with its `eTag`, `cTag` and
+Tracker - downloaded and read in memory since 2026-11-30, when the
+workbook API refused this app - with its `eTag`, `cTag` and
 `lastModifiedDateTime` recorded before and after (plan § 2c step 2), and
 Phase 11's table-binding check repeated the same day.
 
@@ -14627,7 +14628,7 @@ pattern of the nightly backup job:
 
 | Job | Trigger (UTC) | Does | Identity it reads live with | Identity it writes the copy with | Secret |
 |---|---|---|---|---|---|
-| `<baseName>-co-shadow-feed` | `45 11-22 * * 1-5` | captures new items and intake COs from the live tree; at 12:45 and 17:45 takes the state snapshot (trackers through the workbook API, index, logs, intake state, the spec's hash); builds a batch; runs the classifier's pass on it; rechecks every live item it touched | `phb-co-engine-reader` (Read only, GET only) | `phb-co-engine` (Write on the scratch root; the live folder refused by name) | `CO-ANTHROPIC-API-KEY` by reference |
+| `<baseName>-co-shadow-feed` | `45 11-22 * * 1-5` | captures new items and intake COs from the live tree; at 12:45 and 17:45 takes the state snapshot (trackers downloaded and read in memory, index, logs, intake state, the spec's hash); builds a batch; runs the classifier's pass on it; rechecks every live item it touched | `phb-co-engine-reader` (Read only, GET only) | `phb-co-engine` (Write on the scratch root; the live folder refused by name) | `CO-ANTHROPIC-API-KEY` by reference |
 | `<baseName>-co-shadow-collect` | `0 16,21,23 * * 1-5` | collects the laptop's answers wherever Response 2 moved the folders; replays every captured intake attempt and diffs it; scores every item with both sides; writes the report and `reports/WINDOW.md`; writes `STOP` on the one row that stops the window | the same | the same | none |
 | `<baseName>-co-classify` | manual | the Part D job, for one batch by hand during an investigation | - | the engine app | the key, by reference |
 
@@ -14663,12 +14664,18 @@ of order as Log Analytics returns them; the file in the copy is the record.
 1. Request 6 has landed (*What to ask IT for*). Check as the app in Graph
    Explorer: a `GET` of the live folder's children answers 200, a `PUT` of
    any name under it answers 403.
-2. The first read of the live Bid Tracker through the workbook API, by hand,
-   with `eTag`, `cTag` and `lastModifiedDateTime` recorded before and after,
-   and Phase 11's table-binding check repeated the same day (plan § 2c). If
-   that read changed anything, stop here: the owner's decision 2 (plan
-   § 14) is to switch the tracker read to download-and-parse, and that is a
-   code change first.
+2. The first read of the live trackers, by hand, as the reader app from
+   inside Azure - each downloaded and its tables read in memory, through
+   the feed's own `LiveReader.tables` - with `eTag`, `cTag`,
+   `lastModifiedDateTime` and `size` recorded before, straight after and
+   eight minutes after, and Phase 11's table-binding check repeated the
+   same day (plan § 2c). If that read changed anything, stop here and find
+   what wrote the file: a download cannot. **It is not the workbook API**:
+   on 2026-11-30 Graph refused that to the reader on its first call
+   (`403 AccessDenied`, *Could not obtain a WAC access token*), and the
+   owner switched the read to a download the same day (plan § 2c step 3).
+   An image built before that change still asks the workbook API - see
+   the symptom below.
 3. Build the image into the registry from the `phb-co-engine` checkout:
    `az acr build --registry <registry> --image phb-co-engine:<tag> --build-arg INCLUDE_LIBREOFFICE=false .`
    The tag goes into `coEngineImage` in the gitignored parameters file as
@@ -14712,6 +14719,28 @@ fold the week into the verification record.
 redeploy with the flag off). After cutover the same flag will govern the
 live schedule, and pausing it then stops the pipeline (`docs/PHASE-14.md`
 3.2).
+
+### Symptom: the feed fails at the snapshot with `403 AccessDenied` - *Could not obtain a WAC access token*
+
+The log shows `CAPTURED` and then a traceback ending in `list tables of
+'.../Bid Tracker.xlsx': HTTP 403 AccessDenied 'Could not obtain a WAC access
+token.'`; no `SNAPSHOT` line, no batch, the execution Failed. Every hourly
+run fails the same way, because with no snapshot yet every run tries to
+take one.
+
+**Cause.** The image predates the change of 2026-11-30 and reads the
+trackers through the Graph workbook API. The reader's grant is Read on one
+folder, and Excel for the web will not act on a folder-scoped app-only
+grant - the first deliberate read was refused exactly this way on both
+trackers (plan § 2c step 3). Nothing was read and nothing changed.
+
+**Fix.** Build the image from `phb-co-engine` `main` at or after the
+change (the reader's `tables` downloads the workbook and calls
+`tables_from_xlsx`; `tests/test_tracker_tables.py` exists), put the new
+tag in `coEngineImage`, and deploy with the routine command. Do not ask
+IT for a site-wide grant to make the workbook API work: that widens the
+reader from one folder to the whole site, and the download needs
+nothing more than the grant it has.
 
 ### Symptom: a job execution fails at once with `sh: /app/infra/<script>: not found`
 
