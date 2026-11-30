@@ -14783,19 +14783,33 @@ count restarts for that judgment.
 
 ### Symptom: a report says `live items changed during the read`, and STOP was written
 
-The reader recorded every live item's `eTag`, `cTag` and
-`lastModifiedDateTime` when it first saw it and read them all again at the
-end of the run; one differed. The reader cannot write - its grant is Read
-and its session has no verb but GET - so something else changed the item
-during the run, and the manifest (`captures/<run>.json`) names it with both
-fingerprints. A `classify_request.json` or a queue folder changing is the
-laptop or a flow at work in the same minute: compare the times, record it,
-remove `STOP`. **The live Bid Tracker's fingerprint changing on a snapshot
-run, with nothing else writing it, is the case plan § 2c predicted would
-not happen**: stop the schedule (the flag off), repeat the hand-run read
-with the fields recorded, and take the owner's decision 2 - the switch to
-downloading the bytes and reading the tables in memory - as a code change
-before the next run.
+The reader recorded every live item's `eTag`, `cTag`,
+`lastModifiedDateTime` and size when it first saw it and read them all
+again at the end of the run; one differed. The reader cannot write - its
+grant is Read and its session has no verb but GET - so something other than
+the reader changed the item during the run, and the manifest
+(`captures/<run>.json`) names it with both fingerprints. A
+`classify_request.json` or a queue folder changing is the laptop or a flow
+at work in the same minute: compare the times, record it, remove `STOP`.
+
+**`eTag` and `cTag` moved by exactly one, with `lastModifiedDateTime` and
+size unchanged** is most likely SharePoint itself: the first time an
+Office file's content is served, SharePoint processes it and moves both
+tags without a save. Seen once, on 2026-11-30, on the master tracker's
+first download (`docs/phase-12-part-e-verification.md` → *Day one*); a
+second download moved nothing. Read the item's version history (`GET
+/drives/<drive>/items/<id>/versions`, metadata only): no new version and
+no new modified time means nobody saved it. Record it, remove `STOP`, and
+let the next run read the item again. If the same item moves a second
+time, it is not this.
+
+**A tracker's fingerprint changing any other way on a snapshot run, with
+nothing else writing it** - a new version, a new modified time, or the
+tags moving on every read - is what a download cannot cause: stop the
+schedule (the flag off), repeat the hand-run read with the fields
+recorded, and find the writer before the next run. The read has been a
+download since 2026-11-30 (plan § 2c step 3); there is no other read
+path to switch to.
 
 ### Symptom: the feed's log reads `READER APP PRESENT:` with nothing after it, or every read answers 403
 
