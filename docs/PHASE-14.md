@@ -25,7 +25,7 @@ schedule that cutover repoints.
 |---|---|---|
 | 0.1 | **Done 2026-10-29.** Phase 12 Part D: the Cowork judgment steps replaced one at a time, lowest consequence first, every model response schema-validated, no model output naming a file, choosing a recipient or triggering a send. What Part E inherits from it is in `docs/phase-12-part-d-verification.md` → *D6* | `docs/PHASE-12.md` → *Part D* |
 | 0.2 | Phase 13 is done: the container runs against the **copy** on the laptop's schedule, with failure and silence alerts, and the runbook entries written in that phase | `docs/PHASE-13.md` → *Where this sits in the sequence*, *Part C — Operations* |
-| 0.3 | Phase 12 Part E is done: **weeks** of shadow running against the copy, every disagreement investigated, the laptop right until proven otherwise, equivalence for the judgment steps defined in writing before the window started (it is: `docs/phase-12-part-e-equivalence.md`). "Phase 12 is complete when the container has produced equivalent output for a sustained period, and the disagreements are understood. Not when it runs." | `docs/PHASE-12.md` → *Part E*; `docs/06-roadmap.md` → *Phase 12* |
+| 0.3 | Phase 12 Part E is done: shadow running against the copy until every exit condition in `docs/phase-12-part-e-plan.md` § 8 holds (0.4 is one of them), and for no less than the floor — **five laptop weekdays** after the first clean batch, **amended 2026-11-30** from ten by the owner's decision (plan § 14a); the sources' "weeks" is read as *Where the documents disagree* item 6 says. Every disagreement investigated, the laptop right until proven otherwise, equivalence for the judgment steps defined in writing before the window started (it is: `docs/phase-12-part-e-equivalence.md`). "Phase 12 is complete when the container has produced equivalent output for a sustained period, and the disagreements are understood. Not when it runs." | `docs/PHASE-12.md` → *Part E*; `docs/06-roadmap.md` → *Phase 12*; `docs/phase-12-part-e-plan.md` → § 8, § 14a |
 | 0.4 | The shadow run never wrote any of the four sentinel files into the live tree, and the one stop-the-window condition in the equivalence doc (the container deciding where the laptop refused) never fired | `docs/phase-12-part-e-equivalence.md` → *Part 2* (the stop-the-window row under `needs_human`), *Part 3 · Structural invariants* |
 | 0.5 | The open question under the timezone shift is answered: does anything downstream **read** `scrub_timestamp` or `drafted_timestamp`, or do the flows only trigger on the filename? Belongs to Part D/E; must be known before the value moves (item 1.4) | `docs/phase-12-part-c-plan.md` → *The timezone discrepancy: measured, and it is three fields*; `docs/phase-12-part-e-equivalence.md` → *The timezone shift is expected and must not be normalized away* |
 | 0.6 | **Decided 2026-10-29: both Anthropic keys stay as they are — personal keys linked to Jim; accepted risk.** Checked in the Claude Console on 2026-10-28: neither `ANTHROPIC-API-KEY` nor `CO-ANTHROPIC-API-KEY` expires, both are personal keys linked to Jim, and the owner decided not to replace them with service-account keys. **The risk, plainly:** the day Jim leaves the organization, Anthropic archives his personal keys, and both the BAS Analyze tab and the change-order classifier stop working at the next call, as `401 authentication_error`. Nothing warns beforehand. The recovery is a key swap, not a design change: `runbook.md` → *Both Anthropic keys fail at once as `401 authentication_error`*. Federation (`docs/phase-12-part-d-plan.md` § 11c) remains the hardening option after Part E, not a condition of cutover | `docs/phase-12-part-d-plan.md` → § 11a; `runbook.md` → *What expires, and when*, *Both Anthropic keys fail at once*; Anthropic → *Authentication* → *Key types* |
@@ -155,3 +155,17 @@ owners.
    (`f8645b7`), which is what the laptop runs; the repository's line numbers
    have moved. Not a disagreement, but a trap for anyone diffing on the day:
    diff by function name, not by line.
+6. **"Weeks" versus a floor of five laptop weekdays (2026-11-30).** The
+   owner cut the shadow window's floor to five laptop weekdays — one
+   calendar week — on 2026-11-30 (`docs/phase-12-part-e-plan.md` § 14a).
+   Several documents still describe Part E in weeks: `docs/06-roadmap.md`
+   → *Phase 12* (*"for weeks before cutover"*), `docs/PHASE-12.md` (*"why
+   Part E is measured in weeks"*), `docs/PHASE-13.md`'s sequence (*"weeks
+   of shadow running"*), `HANDOVER.md` (*"shadow-run against a copy for
+   weeks"*) and `docs/phase-12-part-e-equivalence.md` Part 6 (*"Weeks, not
+   days"*). They agree if "weeks" is read as how long path coverage is
+   expected to take at this volume, not as a minimum: the floor is the
+   minimum, and the window ends only when every plan § 8 condition holds.
+   Read it that way. The equivalence doc was written before any comparison
+   ran so that its bar could not be moved to fit a result, and it is left
+   as written; so are the others. Item 0.3 was amended the same day.

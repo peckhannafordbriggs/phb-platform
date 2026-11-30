@@ -39,6 +39,16 @@ laptop's engine on the day, which is what the live replays compare.
 **The one external dependency.** Request 6, the reader app registration
 (`runbook.md` → *What to ask IT for*), sent 2026-10-29. Status: *(fill in)*.
 
+**The floor. [decision]** Five laptop weekdays after the first clean batch,
+by the owner's decision of 2026-11-30 - ten until then (plan § 14 item 6) -
+because the external folder grant has consumed the calendar and the Part C
+fixture comparison already proved equivalence eight for eight (plan § 14a).
+Every other exit condition in plan § 8 is unchanged: no STOP, every FAIL
+explained, every path observed or exercised synthetically, the cloud path
+unattended throughout. The floor is a minimum, never a ship date: any
+failure extends the window rather than shipping, and the week sections
+below grow with it.
+
 ---
 
 ## Day one
@@ -70,7 +80,8 @@ days, cost from the budget's actuals.)*
 
 ### Week 1
 
-### Week 2
+*(Week 2 and on: one section for each week the window stays open past the
+floor - a path not yet covered, a FAIL not yet explained, a count reset.)*
 
 ---
 
@@ -110,5 +121,7 @@ shadow cannot see; any behaviour of the container on live timing.)*
 
 ## Closing
 
-*(The date the floor was met, the owner's decision that the window is done,
-and the deletion of the copy thirty days after cutover.)*
+*(The date the floor was met - five laptop weekdays, plan § 14a - and the
+date the last of the other exit conditions was met, if later; the owner's
+decision that the window is done; and the deletion of the copy thirty days
+after cutover.)*
