@@ -57,7 +57,7 @@ describe("classifyPath", () => {
     [`${ROOT}/1 - DWGS AND SPECS/1D - REVIT EXPORTS/model.pdf`, "drawings"],
     [`${OLD_CHEM}/1 - DWGS AND SPECS/1E - ADDENDA AND BULLETINS/224070_BUL_12_Drawings_20240605.pdf`, "drawings"],
     [`${OLD_CHEM}/224070_GAP_LOG.md`, "project_root_file"],
-    [`${ROOT}/2 - ESTIMATE/2B - VENDOR AND SUB QUOTES/221457_QUOTE_BLACGLU_PUMPS_20210716.doc`, "unsupported_type"],
+    [`${ROOT}/2 - ESTIMATE/2B - VENDOR AND SUB QUOTES/221457_QUOTE_BLACGLU_PUMPS_20210716.xls`, "unsupported_type"],
     [`${ROOT}/2 - ESTIMATE/2A - ESTIMATE FILE/221457_EST_Master_v01.xlsx`, "restricted_folder"],
     [`${ROOT}/5 - PROJECT METRICS AND BENCHMARKS/5A - PHB COST SUMMARY/x.xlsx`, "restricted_folder"],
     [`${ROOT}/8 - FINANCIAL PERFORMANCE/8B - MARGIN OUTCOME SUMMARY/x.pdf`, "restricted_folder"],
