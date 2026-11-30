@@ -3,7 +3,8 @@
 # Separate from the web image: the web image is Next's standalone output and
 # carries no tsx and no scripts. Separate from the CIP worker image too, which
 # carries Python, poppler and the skills' Node libraries that the KB never
-# uses: text is read with pdfjs, mammoth and exceljs, all from npm.
+# uses: text is read with pdfjs, mammoth and exceljs, all from npm, emails
+# with mailparser and @kenjiuno/msgreader, and .doc through LibreOffice.
 #
 # In Azure the Container Apps Job (infra/main.bicep, kbWorkerJob) runs it with
 # --once when the admin's Index button queues a sync. Locally there is no need
@@ -11,8 +12,12 @@
 
 FROM node:24-bookworm-slim
 
+# LibreOffice Writer, headless, for legacy Word .doc files (2026-11-30):
+# extract-office.ts converts each to .docx with soffice, then reads it like
+# any .docx. Writer only and no GUI - about 300 MB - and nothing else in the
+# image uses it.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates libreoffice-writer-nogui \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

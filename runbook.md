@@ -15744,9 +15744,30 @@ tries it again. What the `error` usually means:
 | *Reading the file took longer than 5 minutes* | An unusually heavy file. Check it opens; if it is a drawing set, it belongs in 1A or 1E |
 | *unexpected close tag*, or another XML error on `.xlsx` / `.xlsm` | A workbook part exceljs cannot parse. Legacy VML drawings (comments, form buttons) are already removed before parsing; anything else, open and re-save the workbook in Excel |
 | A `403` or `404` from SharePoint | The file moved or the KB app lost its grant between the listing and the read. Run the sync again |
+| *Cannot read properties of undefined (reading 'comments')* on `.xlsx` | A workbook with cell notes, from before 2026-11-30: the notes' drawings were removed but the sheet still pointed at them. Fixed in `extract.ts` (`withoutVmlDrawings`); the next Index now re-reads every such file |
+| *.doc files need LibreOffice to be read, and it is not installed here* | Locally: install LibreOffice, or set `KB_SOFFICE_PATH` to `soffice` (`soffice.exe` on Windows), then Index now. The worker image carries it (`Dockerfile.kb-worker`) |
+| *LibreOffice could not convert the file* | A damaged or password-protected `.doc`. Open it in Word and save it as `.docx` in its place |
+| *Not a readable Outlook message* | The `.msg` is damaged or not really Outlook's. Open it in Outlook; if it opens, save it again |
 
 A scanned PDF with no text layer is not a failure: it is `skipped` with
 `empty_text`. OCR is not built.
+
+**Which file types are read (since 2026-11-30):** pdf, docx, doc, xlsx, xlsm,
+csv, pptx, msg, eml, md, txt (`KB_SUPPORTED_EXTENSIONS` in `scope.ts`).
+Everything else - `.xls`, `.zip`, `.dwg`, images - is `skipped` as
+`unsupported_type`. Files skipped that way before a type was added are read by
+the next Index now, and until then the daily check lists them as *Changed*.
+
+- **An email** (`.msg`, `.eml`) is one document: subject, from, to, cc, date and
+  body under *Email*, then every attachment of a readable type under
+  *Attachment: <name>*, cited by its own page or sheet. Inline images, hidden
+  attachments and an email attached to an email are named and not read; an
+  attachment that fails is named on the email as *Not read* and never fails the
+  email. Over 50 MB, or past the 25th, an attachment is named and not read.
+- **A slide deck** (`.pptx`) is a section per slide, *Slide 3: <title>*, its text
+  then its speaker notes.
+- **A `.csv`** is read like a sheet named *CSV*, its first all-text row naming the
+  columns.
 
 ## Rebuilding the Knowledge Base index from scratch
 

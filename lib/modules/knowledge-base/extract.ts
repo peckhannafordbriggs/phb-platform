@@ -12,6 +12,8 @@ import {
   type KbSection,
   type KbSheetRow,
 } from "./chunk";
+import { attachmentChunks, emailHeaderSection, readEml, readMsg } from "./extract-email";
+import { readCsvRows, readDocSections, readPptxSections } from "./extract-office";
 
 /**
  * Reads a document on disk into passages with locations. One reader per file
@@ -23,6 +25,11 @@ import {
  *   docx       per heading, with mammoth (Word's own Heading styles)
  *   md, txt    per Markdown heading; a .txt file is one section
  *   xlsx, xlsm per sheet and row, with exceljs, citing cell ranges
+ *   csv        per row, like a sheet named CSV (extract-office.ts)
+ *   pptx       per slide, its text then its speaker notes (extract-office.ts)
+ *   doc        converted to .docx by LibreOffice, then as docx (extract-office.ts)
+ *   msg, eml   the email's headers and body as one section, then each
+ *              readable attachment by its own reader (extract-email.ts)
  *
  * `empty: true` means the file read cleanly and held no text worth indexing,
  * e.g. a scanned PDF with no text layer. The indexer records it as skipped
@@ -54,9 +61,25 @@ export async function extractDocument(filePath: string, fileType: string): Promi
     case "xlsx":
     case "xlsm":
       return finish(chunkSheetRows(await readWorkbookRows(filePath)));
+    case "csv":
+      return finish(chunkSheetRows(await readCsvRows(filePath)));
+    case "pptx":
+      return finish(chunkSections(await readPptxSections(filePath)));
+    case "doc":
+      return finish(chunkSections(await readDocSections(filePath, readDocxSections)));
+    case "msg":
+    case "eml":
+      return finish(await readEmail(filePath, fileType));
     default:
       throw new KbUnsupportedTypeError(fileType);
   }
+}
+
+/** An email: its own section first, then its attachments' passages, each under `Attachment: <name>`. */
+async function readEmail(filePath: string, fileType: "msg" | "eml"): Promise<KbChunkDraft[]> {
+  const email = fileType === "msg" ? await readMsg(filePath) : await readEml(filePath);
+  const attached = await attachmentChunks(email, extractDocument);
+  return [...chunkSections([emailHeaderSection(email, attached.unread)]), ...attached.chunks];
 }
 
 function finish(chunks: KbChunkDraft[]): KbExtraction {
@@ -317,10 +340,16 @@ function rowOf(sheet: string, row: number, cells: { col: number }[], text: strin
 }
 
 /**
- * Legacy VML drawings (cell comments, form-control buttons on macro
+ * Legacy VML drawings (the boxes of cell notes, form-control buttons on macro
  * workbooks) are HTML-flavoured and not always well-formed XML; Excel
  * tolerates them and exceljs does not ("unexpected close tag"). They hold no
- * cell values, so they are removed before the workbook is parsed.
+ * cell values, so they are removed before the workbook is parsed - and so is
+ * every pointer to them: each sheet's `vmlDrawing` relationship and its
+ * `<legacyDrawing>` element. A sheet with notes still pointing at a removed
+ * drawing is what failed 75 change-order workbooks on 2026-11-16 ("Cannot
+ * read properties of undefined (reading 'comments')": exceljs pairs each note
+ * with its VML shape). The notes themselves (commentsN.xml) stay; they are
+ * not indexed either way.
  */
 async function withoutVmlDrawings(bytes: Buffer): Promise<Buffer> {
   const JSZip = (await import("jszip")).default;
@@ -328,6 +357,16 @@ async function withoutVmlDrawings(bytes: Buffer): Promise<Buffer> {
   const vml = Object.keys(zip.files).filter((name) => /\.vml$/i.test(name));
   if (vml.length === 0) return bytes;
   for (const name of vml) zip.remove(name);
+  for (const name of Object.keys(zip.files)) {
+    const rels = /\.rels$/i.test(name);
+    const sheet = /^xl\/(?:worksheets|chartsheets|dialogsheets)\/[^/]+\.xml$/i.test(name);
+    if (!rels && !sheet) continue;
+    const xml = await zip.file(name)!.async("string");
+    const cleaned = rels
+      ? xml.replace(/<Relationship\b[^>]*\bType="[^"]*\/vmlDrawing"[^>]*\/>/g, "")
+      : xml.replace(/<legacyDrawing(?:HF)?\b[^>]*\/>/g, "");
+    if (cleaned !== xml) zip.file(name, cleaned);
+  }
   return zip.generateAsync({ type: "nodebuffer" });
 }
 

@@ -28,7 +28,7 @@ export const KB_SKIP_REASONS = [
    * curation artefacts such as `224070_GAP_LOG.md`, not project documents.
    */
   "project_root_file",
-  /** An extension the pipeline has no reader for (e.g. `.msg`, legacy `.doc`). */
+  /** An extension the pipeline has no reader for (e.g. `.dwg`, `.zip`, legacy `.xls`). */
   "unsupported_type",
   /** Larger than KB_MAX_FILE_BYTES. */
   "too_large",
@@ -49,12 +49,20 @@ export const RESTRICTED_FOLDER_CODES: ReadonlySet<string> = new Set(["2A", "5A",
 /** Drawing folders: mechanical sets and Revit exports. */
 export const DRAWINGS_FOLDER_CODES: ReadonlySet<string> = new Set(["1A", "1D"]);
 
-/** Lower-case, without the dot. Excel includes macro workbooks. */
+/**
+ * Lower-case, without the dot. Excel includes macro workbooks. csv, pptx, doc
+ * (through LibreOffice), msg and eml (with their attachments) since 2026-11-30.
+ */
 export const KB_SUPPORTED_EXTENSIONS: ReadonlySet<string> = new Set([
   "pdf",
   "docx",
+  "doc",
   "xlsx",
   "xlsm",
+  "csv",
+  "pptx",
+  "msg",
+  "eml",
   "md",
   "txt",
 ]);
