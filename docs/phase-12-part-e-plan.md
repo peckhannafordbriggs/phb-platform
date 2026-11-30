@@ -6,6 +6,10 @@ answers to § 13 are in § 14, and § 15 has the dates.** Parts A–D are comple
 inherits*). Phase 13 is not started. Delivery began the day of approval with
 every item that does not need the reader's grant (§ 12).
 
+**Amended 2026-11-30: the floor is five laptop weekdays, not ten.** The
+owner's decision, with its reason, is § 14a; § 8 states the rule as it
+now stands. Every other exit condition in § 8 is unchanged.
+
 Read first: `docs/PHASE-12.md` → *Part E*, `docs/phase-12-part-e-equivalence.md`
 (the bar, written before any comparison ran, including the two named
 divergences), `docs/PHASE-13.md`, `docs/PHASE-14.md`, and the Part C and
@@ -462,19 +466,24 @@ work changes no platform code.
 **Coverage, not elapsed days, with a floor.** The window is done when all
 of the following are true, and not before:
 
-- **at least ten laptop weekdays** have passed since the first clean
+- **at least five laptop weekdays** have passed since the first clean
   batch (a batch whose items were all captured before the laptop's run,
-  with a snapshot that preceded it) — two calendar weeks, counting only
-  weekdays on which the collector saw the laptop run at least once. **Ten,
-  not twenty, by the owner's decision of 2026-10-29, for a stated reason:**
-  the Part C and Part D replays already hold the historical equivalence —
-  eight of eight intake COs through both stores, twenty classifier answers
-  three times each with no STOP — so what the window mainly proves is the
-  live plumbing: the reader, the schedule, the Graph store on a timetable,
-  the job, the key reference, the report. The month-long laptop rollback
-  after cutover (`docs/PHASE-14.md` 4.1) is the safety net for what two
-  weeks of traffic will not have shown. The path-coverage condition below
-  is unchanged and is what actually ends the window at this volume;
+  with a snapshot that preceded it) — one calendar week, counting only
+  weekdays on which the collector saw the laptop run at least once.
+  **Five, not ten, by the owner's decision of 2026-11-30** (§ 14a): the
+  external folder grant has consumed the calendar, and the Part C fixture
+  comparison already proved equivalence eight for eight. That amends the
+  owner's decision of 2026-10-29 — **ten, not twenty** — whose reason
+  stands: the Part C and Part D replays already hold the historical
+  equivalence (eight of eight intake COs through both stores, twenty
+  classifier answers three times each with no STOP), so what the window
+  mainly proves is the live plumbing: the reader, the schedule, the Graph
+  store on a timetable, the job, the key reference, the report; and the
+  month-long laptop rollback after cutover (`docs/PHASE-14.md` 4.1) is the
+  safety net for what the window's traffic will not have shown. **The
+  floor is a minimum, never a ship date.** The conditions below are
+  unchanged, the path-coverage condition is what actually ends the window
+  at this volume, and any failure extends the window rather than shipping;
 - **no STOP row ever** (cutover item 0.4);
 - **every FAIL explained** in the record: unstable, scorer, bar, named
   divergence added by decision, or a container defect fixed with its
@@ -513,9 +522,9 @@ all; when that happens the agent asks the owner for that one case, and the
 owner decides it, because it acts on the live process and creates drafts
 nobody sends.
 
-**What resets the count.** A prompt-version change resets the ten days
-for the judgment it touches; a scorer or reader fix does not; a STOP that
-is investigated and found to be the laptop's own defect is recorded as
+**What resets the count.** A prompt-version change resets the floor's
+five days (ten until 2026-11-30, § 14a) for the judgment it touches; a
+scorer or reader fix does not; a STOP that is investigated and found to be the laptop's own defect is recorded as
 such and does not reset, by the owner's written decision in the record.
 
 **What the window does not and cannot prove**, written now: PDFs (no
@@ -697,7 +706,7 @@ started the same day.
    — the Part C and D replays already cover the historical equivalence, the
    window mainly proves the live plumbing, and the month-long laptop
    rollback after cutover is the safety net (§ 8, the reason beside the
-   number).
+   number). **Amended 2026-11-30 to five laptop weekdays — § 14a.**
 7. **Report:** the copy folder and the job log, read daily by the owner
    (§ 7).
 8. **Copy deletion:** thirty days after cutover, in the copy's README on
@@ -709,7 +718,63 @@ grant starts at once; and the work that can run *during* the window —
 Phase 13's alerts and the cutover preparation — is listed in § 15 so
 nothing waits on the window ending.
 
+## 14a · Decision — the floor amended by the owner on 2026-11-30
+
+**[decision] The floor is five laptop weekdays after the first clean
+batch, not ten.** This amends § 14 item 6 and nothing else. A laptop
+weekday is counted exactly as before: a weekday on which the collector saw
+the laptop run at least once.
+
+**The reason, as the owner gave it:** the external folder grant has
+consumed the calendar, and the Part C fixture comparison already proved
+equivalence eight for eight.
+
+- *The grant.* The window cannot start until Request 6 — the reader's Read
+  on `CO Managment Process`, sent 2026-10-29 — lands. § 15 planned for it
+  between 2026-11-02 and 2026-11-12 and put the window at about 11-09 to
+  11-20. As of this decision the verification record holds no first clean
+  batch. **[observed]**
+- *The evidence already held.* `GraphFileStore` and `LocalFileStore`
+  EQUIVALENT on all eight fixture COs, the fifth run, `20261028-155543`
+  (`docs/phase-12-part-c-verification.md`). **[observed]**
+
+**What does not change — § 8 as written:**
+
+- **no STOP row ever** (cutover item 0.4);
+- **every FAIL explained** in the record, none open;
+- **every path in the § 8 table observed live or exercised
+  synthetically**, the record saying which;
+- **the cloud path ran unattended for the whole window**;
+- *What resets the count* (§ 8), which now resets five days rather than ten.
+
+**Any failure extends the window rather than shipping.** Reaching the floor
+ends nothing by itself: while any condition above is unmet the window stays
+open, however long that takes.
+
+**What it gives up, plainly. [inferred]** Each of the laptop's two tasks
+runs twice a weekday (§ 3 for the classifier;
+`docs/12-ai-layer-inventory.md` § 1 for both), so the floor now spans
+about ten runs of each on the live timetable rather than twenty. A fault
+that shows only now and then on that timetable — like the intake scrub's
+drifting morning runs and the weekdays with no morning report that the
+inventory saw (§ 5) — has fewer chances to appear before cutover. The
+month-long laptop rollback (`docs/PHASE-14.md` 4.1) remains the net for
+it. At October's volume (§ 1: about two
+classifier items and one intake CO a week) five weekdays bring roughly two
+classifier items and one CO, so the path table, not the floor, is expected
+to set the window's length.
+
+Carried, the same day, to `docs/PHASE-12.md` → *Part E*, `docs/PHASE-14.md`
+0.3 and *Where the documents disagree* item 6,
+`docs/phase-12-part-e-verification.md`, `HANDOVER.md`, `CLAUDE.md`, and the
+`WINDOW.md` line `phb-co-engine`'s collector prints (`co_shadow/collect.py`).
+
 ## 15 · Dates, counting the IT grant
+
+**Note, 2026-11-30.** This section is the forecast of 2026-10-29 and is
+left as written. Its row *Ten laptop weekdays reached* and the *ten-day
+floor* in the first bullet below are the floor before § 14a; the floor is
+now five. None of these dates has been re-forecast.
 
 Written 2026-10-29, a Thursday. Every date below is a weekday. The one
 external dependency is the reader's grant (Request 6, sent 2026-10-29).
