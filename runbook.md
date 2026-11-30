@@ -1932,14 +1932,17 @@ label carries no count, and every review route answers
 **Cause.** One or more of the four variables is blank:
 `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID`,
 `CO_REVIEW_SHAREPOINT_FOLDER`, and outside production
-`PHB_PLATFORM_CO_REVIEW_APP_SECRET`. This is the expected state until Request
-5 is fulfilled, and it is a state rather than a fault: the folder is still
-readable in SharePoint and nothing about the automation changes. In
-production this is the state on 2026-11-11, by decision: the three template
-parameters are blank because the registration has no federated identity
-credential yet (*What to ask IT for* → *Request 5 status*), and a template
-deployment that carries them blank changes nothing - the reader treats blank
-as absent, held by `tests/deploy-guards.test.ts`.
+`PHB_PLATFORM_CO_REVIEW_APP_SECRET`. It is a state rather than a fault: the
+folder is still readable in SharePoint and nothing about the automation
+changes, and a template deployment that carries the three blank changes
+nothing - the reader treats blank as absent, held by
+`tests/deploy-guards.test.ts`. In production this was the state by decision
+from 2026-10-21 until the credential and the folder grant were both
+confirmed; both were on 2026-11-30 and the three values went into the
+owner's parameters file that day (*What to ask IT for* → *Request 5 status*,
+`docs/needs-review-verification.md`). If production still says *not
+connected* after a template deployment, the deployment ran from a
+parameters file without them.
 
 **Fix.** Set them. The two IDs come with the app registration. The folder value
 is the folder's browser URL (open `_needs_review` in SharePoint, copy the
@@ -2502,6 +2505,22 @@ the file carries, `coReviewAppClientId` =
 `b9e81eed-5153-4d73-a72a-1f729e37ad21`, and `coReviewSharePointFolder` = the
 folder's browser URL from `docs/13-needs-review.md` (`parseFolderSpec` takes
 the URL or `ids:<driveId>/<itemId>`).
+
+**Request 5 status, verified live on 2026-11-30: complete.** The federated
+credential exists - added 2026-11-19 by the owner's account, named
+`phb-platform-co-review`, audience `api://AzureADTokenExchange`, subject
+`282bcb43-60e4-4d90-aa62-cea74fd719ae`, which is `phbplat-prod-identity` and
+the same subject the mail and SSO apps' credentials carry. The folder grant
+landed the same day (Jeremy, 201) and was proven as the app, app-only:
+**read 200** (the folder's children, and the browser URL through `/shares`
+exactly as the service resolves it), **write 403** (an upload session with
+`conflictBehavior: fail` refused, nothing created), **parent 404** (the app
+cannot see `Change Order Step 2`). Before the grant the same read was 403.
+The three values above are in the owner's parameters file as of 2026-11-30
+and reach production at the next template deployment; its what-if shows the
+web app's three variables going from blank to these values, which is
+expected. The record, with request ids and what it does not prove:
+`docs/needs-review-verification.md`.
 
 **Request 4 status, read live from Entra on 2026-10-14.** `phb-co-engine`
 exists (client id `85ca496d-3af9-4c3a-aa11-a6b7fd51105d`), `Sites.Selected`
@@ -3781,7 +3800,7 @@ and none that mattered on the Cost Intelligence worker job:
 | What-if showed | What it was | Settled by |
 |---|---|---|
 | Secret `fp-anthropic-api-key` → `FP-ANTHROPIC-API-KEY` and env `FP_ANTHROPIC_API_KEY` (secretRef) as *Delete* | The Freeze Protection key, wired on the live app by hand under *The import says "Schedule import is not set up"* steps 1-3: by Karthik on 2026-11-04 at 17:32 and 17:36 UTC (as `anthropic-api-key-cip` / `CIP_ANTHROPIC_API_KEY`, the names PR #108 used that day), renamed to the FP names by the owner on 2026-11-05 at 16:37 and 16:40 UTC, the same hour as commit `d8e28e7`. The activity log shows these as the only writes to the app by a person since 22 October; everything else is the deploy workflow's identity. Step 4 - `fpAnthropicApiKeyInKeyVault: true` in the parameters file - was not done, so the flag held its default and the template, which has carried a reference for this key since 2026-11-04 (under the FP names since the 5th), left it out | `"fpAnthropicApiKeyInKeyVault": { "value": true }` in `infra/main.parameters.json`. Run again with the flag on: the secret list is the same six on both sides and no env entry is deleted |
-| `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `CO_REVIEW_SHAREPOINT_FOLDER` as *Create*, value `''` | Needs Review's three plain parameters, in the template since 2026-10-21, not in the file, never on the live app | Left blank, deliberately: the registration has no federated identity credential yet (*Request 5 status* under *What to ask IT for*), so a value would turn the tab's "not connected" into `review_auth_failed`. Blank is the expected production state, and the reader's blank-is-absent rule is held by a test |
+| `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `CO_REVIEW_SHAREPOINT_FOLDER` as *Create*, value `''` | Needs Review's three plain parameters, in the template since 2026-10-21, not in the file, never on the live app | Left blank, deliberately: the registration has no federated identity credential yet (*Request 5 status* under *What to ask IT for*), so a value would turn the tab's "not connected" into `review_auth_failed`. Blank is the expected production state, and the reader's blank-is-absent rule is held by a test. **Superseded 2026-11-30:** credential and grant both confirmed, the three values are in the parameters file, and a what-if from then shows them as values, expected (*Request 5 status*) |
 | Both probes `tcpSocket: 3000` → `httpGet /api/health` | A by-hand edit. Every revision Azure still holds up to `0000019` (22 September) probes `/api/health`; the template has never said anything else; the only writes by a person since the 22 October template deployment are the four above, and the portal's *Edit and deploy* dialog is where a probe gets retyped | Nothing to change. `/api/health` is on `main` since commit `20d5efa`, in the live image (`phb-platform:9e4adb5…`, the current `main`), and answered 200 at `https://platform.phb1899.com/api/health` on 2026-11-11 - 24 s on a cold start from zero replicas, 0.15 s warm |
 | (worker job) nothing real | `phbplat-prod-cip-worker` matched the template on every secret, env entry, trigger, timeout and resource | The image on the command line was the running one |
 
