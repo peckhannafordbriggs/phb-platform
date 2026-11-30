@@ -110,8 +110,10 @@ Violating any of these can break a production pipeline PH+B runs on daily.
 2. **Never modify, disable, re-authorize, or export any Power Automate flow.**
 3. **Never write these filenames anywhere:** `scrub_result.json`, `vendor_drafts.json`,
    `transfer_ready.json`, `classification_result.json`. They are live flow triggers.
-4. **Never write `Bid Tracker.xlsx`** with a script or library. Read-only, and only
-   through the Graph workbook API.
+4. **Never write `Bid Tracker.xlsx`** with a script or library. Read-only: code reads it
+   by downloading its bytes and reading its tables in memory, never saved back. (Until
+   2026-11-30: "only through the Graph workbook API". The workbook API refused a
+   folder-scoped app-only read, and a download writes nothing.)
 5. **Never "fix" the SharePoint path spelling.** It is `CO Managment Process` — one A.
    Every flow depends on the literal string.
 6. **Never bind anything to an individual person's account** — repo, subscription, app

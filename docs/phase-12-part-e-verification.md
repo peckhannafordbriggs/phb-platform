@@ -58,6 +58,26 @@ that preceded it. Date, the copy's root, the image tag, the first report's
 housekeeping lines: live items changed during the read, the first hand-run
 read of the live Bid Tracker with its three fields before and after.)*
 
+**2026-11-30 - the first read was refused, and the read became a
+download.** Run once as the reader app from inside Azure, with the feed's
+own `LiveReader` (a manual job, deleted after), the workbook-API read of
+both trackers was refused on its first call: `403 AccessDenied`, *Could not
+obtain a WAC access token* (Graph request ids `9b7944bc-6b57-4096-bba0-4d11ffbb5e46`
+for `Bid Tracker.xlsx`, `e7e78e44-4447-4450-866c-e73f836258de` for the
+master). The token was the reader's (`Files.SelectedOperations.Selected`,
+`Sites.Selected`). Nothing inside either workbook was read, and the four
+fields were identical at 15:59 UTC, before (16:19), straight after and
+eight minutes after (16:27):
+
+| | `eTag` | `cTag` | `lastModifiedDateTime` | size |
+|---|---|---|---|---|
+| `Bid Tracker.xlsx` | `{ABD78003-158E-41C6-BBA5-75E7727F7D2A},117` | `c:{ABD78003-158E-41C6-BBA5-75E7727F7D2A},103` | 2026-11-19T13:35:49Z (`changeorder`) | 19,931 |
+| master tracker | `{CAC59DE5-53BD-497F-91BD-709498774A70},3` | `c:{CAC59DE5-53BD-497F-91BD-709498774A70},3` | 2026-07-10T14:03:16Z | 31,470 |
+
+The owner's decision the same day: the reader downloads each tracker and
+reads its tables in memory (plan § 2c step 3; prohibition 4 and
+`docs/02` reworded). The read in the table below is that one.
+
 | | |
 |---|---|
 | Grant landed | |
