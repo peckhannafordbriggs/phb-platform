@@ -345,8 +345,9 @@ version control (`phb-co-engine`), inventoried, containerised, running through S
 as its own identity with output equivalent to the local store's on every fixture CO, and
 the classifier's judgments are code plus four model calls that every replay matched. Part
 E, the shadow window, is built and waits on one IT request (the read-only reader, Request 6
-in `runbook.md`); it runs for at least ten laptop weekdays against a copy while the laptop
-keeps running the real process. The cutover itself is prepared on two draft pull requests
+in `runbook.md`); it runs for at least five laptop weekdays (ten until the owner's decision
+of 2026-11-30, `docs/phase-12-part-e-plan.md` § 14a), and until every exit condition holds,
+against a copy while the laptop keeps running the real process. The cutover itself is prepared on two draft pull requests
 titled `[HOLD until Part E passes]` — the one code change the day needs, the two production
 jobs behind `enableCoLive`, the spec edits — and nothing in them merges until the window
 passes.
