@@ -1,4 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { fromAnthropicUsage, recordAiUsage } from "@/lib/usage/record";
+import { FREEZE_PROTECTION_MODULE_KEY } from "../constants";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { ScheduleBlock } from "./types";
@@ -101,6 +103,13 @@ export function createScheduleAnalyzer(apiKey: string): ScheduleAnalyzer {
       } catch (error) {
         throw toAnalyzeError(error);
       }
+      // Spent whatever the reply says; recorded before it is checked (lib/usage/record.ts).
+      await recordAiUsage({
+        moduleKey: FREEZE_PROTECTION_MODULE_KEY,
+        feature: "fp.schedule_import",
+        model: IMPORT_MODEL,
+        tokens: fromAnthropicUsage(response.usage),
+      });
       if (response.stop_reason === "refusal") throw new AnalyzeError("refused", "The model declined to read this schedule.");
       if (response.stop_reason === "max_tokens") {
         throw new AnalyzeError("too_long", "This schedule is too long to read in one pass. Add its units by hand.");

@@ -97,6 +97,7 @@ model Employee {
   basReportSettingsUpdated BasReportSettings[]   @relation("BasReportSettingsUpdatedBy")
   basReportDeliveriesAsked BasReportDelivery[]   @relation("BasReportDeliveryRequestedBy")
   basTrendSummariesAsked   BasTrendSummary[]     @relation("BasTrendSummaryRequestedBy")
+  aiUsageEvents            AiUsageEvent[]        @relation("AiUsageEventEmployee")
 
   @@index([status])
   @@index([departmentId])
@@ -1706,4 +1707,34 @@ model KbAnswerReport {
   @@index([status, createdAt(sort: Desc)])
   @@index([questionId])
   @@map("kb_answer_reports")
+}
+
+/// One model call a module made (2026-12-01): module, feature, model, tokens as the API reported them, and cost at lib/usage/pricing.ts prices. Several modules share one Anthropic key, so the platform records spend itself. Written by lib/usage/record.ts; read by Admin -> Usage.
+model AiUsageEvent {
+  id String @id @default(uuid()) @db.Uuid
+
+  moduleKey String @map("module_key")
+  /// e.g. kb.answer, kb.rerank, kb.followup, kb.embed_index, fp.schedule_import
+  feature   String
+  model     String
+
+  inputTokens      Int @default(0) @map("input_tokens")
+  outputTokens     Int @default(0) @map("output_tokens")
+  cacheReadTokens  Int @default(0) @map("cache_read_tokens")
+  cacheWriteTokens Int @default(0) @map("cache_write_tokens")
+  /// NULL when the model has no price in lib/usage/pricing.ts.
+  costUsd          Decimal? @map("cost_usd") @db.Decimal(12, 6)
+
+  employeeId String?   @map("employee_id") @db.Uuid
+  employee   Employee? @relation("AiUsageEventEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+  /// The project as people read it; NULL when none.
+  project    String?
+  /// What the call belonged to (a question id, a sync id), for tracing.
+  ref        String?
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([moduleKey, createdAt(sort: Desc)])
+  @@index([employeeId])
+  @@map("ai_usage_events")
 }

@@ -1,5 +1,7 @@
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
+import { fromAnthropicUsage, recordAiUsage } from "@/lib/usage/record";
+import { KNOWLEDGE_BASE_MODULE_KEY } from "./constants";
 import { dataBlock, kbAnthropicClient, readKbAnthropicEnv } from "./anthropic";
 
 /**
@@ -136,6 +138,12 @@ export function defaultAnswerer(): KbAnswerer | null {
       system: ANSWER_RULES,
       messages: [{ role: "user", content: answerUserMessage(input) }],
       output_config: { format: zodOutputFormat(AnswerSchema) },
+    });
+    await recordAiUsage({
+      moduleKey: KNOWLEDGE_BASE_MODULE_KEY,
+      feature: "kb.answer",
+      model: answerModel,
+      tokens: fromAnthropicUsage(response.usage),
     });
     if (response.stop_reason === "refusal") throw new KbAnswerError("refused", "The model declined to answer.");
     if (response.stop_reason === "max_tokens") {

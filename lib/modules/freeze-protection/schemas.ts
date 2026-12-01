@@ -96,6 +96,8 @@ export const analyzeScheduleSchema = z.strictObject({
   part: shortText,
   text: z.string().min(1).max(200_000),
   marks: z.number().int().min(0).max(10_000),
+  /** The project being imported into, for the usage record only. Optional: older pages do not send it. */
+  projectId: z.string().regex(/^\d{1,18}$/).optional(),
 });
 
 /** The units the reviewer kept, saved in one go. */

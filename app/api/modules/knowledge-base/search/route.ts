@@ -2,6 +2,7 @@ import { z } from "zod";
 import { denialResponse, requireModuleAccess } from "@/lib/authz";
 import { ok, serverError, validationFailed } from "@/lib/api/response";
 import { logger, logUnexpected } from "@/lib/logger";
+import { withUsageContext } from "@/lib/usage/record";
 import { KNOWLEDGE_BASE_MODULE_KEY } from "@/lib/modules/knowledge-base/constants";
 import { searchPassages } from "@/lib/modules/knowledge-base/search";
 
@@ -39,11 +40,14 @@ export async function GET(request: Request) {
 
   const started = Date.now();
   try {
-    const result = await searchPassages({
-      query: parsed.data.q,
-      projectIds: parsed.data.project,
-      ...(parsed.data.mode ? { mode: parsed.data.mode } : {}),
-    });
+    // The re-sort's model call is recorded against the searcher (lib/usage/record.ts).
+    const result = await withUsageContext({ employeeId: access.viewer.id }, () =>
+      searchPassages({
+        query: parsed.data.q,
+        projectIds: parsed.data.project,
+        ...(parsed.data.mode ? { mode: parsed.data.mode } : {}),
+      }),
+    );
     logger.info("kb.searched", {
       route: ROUTE,
       outcome: result.reranked ? `${result.mode}+rerank` : result.mode,

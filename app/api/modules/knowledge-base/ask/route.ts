@@ -2,6 +2,7 @@ import { z } from "zod";
 import { denialResponse, requireModuleAccess } from "@/lib/authz";
 import { fail, notFound, ok, serverError, validationFailed } from "@/lib/api/response";
 import { logUnexpected } from "@/lib/logger";
+import { withUsageContext } from "@/lib/usage/record";
 import { KbAskError, askQuestion } from "@/lib/modules/knowledge-base/ask";
 import { KNOWLEDGE_BASE_MODULE_KEY } from "@/lib/modules/knowledge-base/constants";
 
@@ -45,13 +46,16 @@ export async function POST(request: Request) {
   if (!parsed.success) return validationFailed("Type a question of up to 500 characters.");
 
   try {
+    // Every model call this question makes is recorded against the asker (lib/usage/record.ts).
     return ok(
-      await askQuestion({
-        employeeId: access.viewer.id,
-        question: parsed.data.question,
-        conversationId: parsed.data.conversationId ?? null,
-        ...(parsed.data.projectIds ? { projectIds: parsed.data.projectIds } : {}),
-      }),
+      await withUsageContext({ employeeId: access.viewer.id }, () =>
+        askQuestion({
+          employeeId: access.viewer.id,
+          question: parsed.data.question,
+          conversationId: parsed.data.conversationId ?? null,
+          ...(parsed.data.projectIds ? { projectIds: parsed.data.projectIds } : {}),
+        }),
+      ),
     );
   } catch (error) {
     if (error instanceof KbAskError) {

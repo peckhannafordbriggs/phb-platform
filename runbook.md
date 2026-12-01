@@ -16101,6 +16101,40 @@ the worker job's scale rule became `kb-work`, counting
 the job for a check; **Check now** waits and expires. What-if shows only the
 scale rule's name and query changing under `phbplat-prod-kb-worker`.
 
+## Admin -> Usage: what it counts, and why a figure looks wrong
+
+**What it is (2026-12-01).** *Usage* (`/admin/usage`) is an Admin page, beside
+Employees and the audit log: every platform admin sees it, nobody else does,
+and there is nothing to grant (it is not a module). A tab per module -
+Knowledge Base and Freeze Protection so far - with the Cost Intelligence
+page's tiles, spend per day, breakdowns by feature, person and project, and the
+most expensive calls. A non-admin who opens the address gets a 404.
+
+**Where the numbers come from.** Several modules share one Anthropic key, so
+the Anthropic Console cannot say which module spent what. Every model call the
+KB and Freeze Protection make writes one `ai_usage_events` row
+(`lib/usage/record.ts`): module, feature, model, the tokens the API response
+reported, and the cost at `lib/usage/pricing.ts`'s prices. A *call* is one
+model request: a KB question is two or three (re-sort, answer, and the rewrite
+of a follow-up), a plain KB search is one (re-sort), an FP import is one per
+schedule. Each sync's embedding tokens are one *Indexing embeddings* row,
+under the person who pressed Index now.
+
+| You see | Why, and what to do |
+|---|---|
+| No spend on a tab although people used the module | Calls are recorded from 2026-12-01 only; nothing before. Or `usage.record_failed` in the log: the write failed and was dropped (it never fails the question or import) |
+| *N calls used a model with no price* | A model override (`KB_ANSWER_MODEL`, `KB_RERANK_MODEL`) or a new model is not in `USAGE_PRICES` in `lib/usage/pricing.ts`. Add its row; past rows stay without dollars |
+| The total differs from the Anthropic Console | The Console counts every module on the key, plus anything outside the platform; this page counts only the calls these modules recorded. A large gap within one module means calls that do not record - each module records right after its API response, in `rerank.ts`, `followup.ts`, `answer.ts` and `freeze-protection/import/analyze.ts` |
+| Embedding spend looks off | `text-embedding-3-small` is priced at OpenAI's list price ($0.02 per million tokens). If the Azure invoice says otherwise, correct that row |
+| A KB call says *No single project* | The question searched the whole library, or several projects (*Several projects*) |
+| An FP call says *No single project* | The page that sent it predates this change and sent no project id |
+| *The platform (no person)* | A call made with nobody signed in: a sync started by the schedule, or a person since deleted |
+
+Not recorded yet: Cost Intelligence (it keeps its own Usage page for now),
+BAS Analyze, Reports and Trend summary (Reports and Trend summary keep their
+own meters on the BAS Usage page), and the change-order classifier, which runs
+in `phb-co-engine`.
+
 ## Knowledge Base: what to ask IT for
 
 Three requests, in order of need. Vitis Technologies owns Azure and Entra.

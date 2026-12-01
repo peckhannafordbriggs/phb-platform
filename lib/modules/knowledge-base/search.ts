@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { setUsageProject } from "@/lib/usage/record";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { logUnexpected } from "@/lib/logger";
 import { KNOWLEDGE_BASE_MODULE_KEY } from "./constants";
@@ -312,6 +313,22 @@ export async function searchPassages(options: {
       terms = terms.filter((t) => t.phrase || !used.has(t.label));
     }
   }
+  // The Usage page's project for this search's model calls: one project by
+  // name, several as such, the whole library as none.
+  const scoped = scope.projectIds;
+  setUsageProject(
+    scoped.length === 0
+      ? null
+      : scoped.length > 1
+        ? "Several projects"
+        : async () => {
+            const p = await prisma.kbProject.findUnique({
+              where: { id: scoped[0]! },
+              select: { folderName: true, projectNumber: true, name: true },
+            });
+            return p ? projectLabel({ projectFolder: p.folderName, projectNumber: p.projectNumber, projectName: p.name }) : null;
+          },
+  );
 
   const projectFilter =
     scope.projectIds.length > 0

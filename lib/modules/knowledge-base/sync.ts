@@ -1,5 +1,6 @@
 import { writeAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
+import { recordAiUsage } from "@/lib/usage/record";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { logUnexpected } from "@/lib/logger";
 import { GRAPH_PARALLEL, limiter, type FolderReader, type StoreEntry } from "@/lib/sharepoint/folder-store";
@@ -365,6 +366,19 @@ export async function syncKnowledgeBase(options: {
     }
 
     const embedding = await embedStep(options, heartbeat, totals);
+    if (totals.embeddingTokens > 0) {
+      // Indexing's spend on embeddings, one row per sync (lib/usage/record.ts).
+      await recordAiUsage(
+        {
+          moduleKey: KNOWLEDGE_BASE_MODULE_KEY,
+          feature: "kb.embed_index",
+          model: KB_EMBEDDING_MODEL,
+          tokens: { inputTokens: totals.embeddingTokens, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          ref: syncId,
+        },
+        { employeeId: options.triggeredById },
+      );
+    }
     const finalStatus = status === "ok" && embedding.state === "stopped" ? "partial" : status;
     const problems = [
       ...(errors.length > 0 ? [describeErrors(projectErrors)] : []),
