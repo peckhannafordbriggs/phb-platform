@@ -2039,12 +2039,15 @@ mailbox lookup - the mail routes will say the same.
 **Fix.** The note itself is complete: WHAT THEY WROTE quotes the message. Open
 *The whole note, as written* and check the `Subject:` line against the
 mailbox; the Mailbox tab's subject search finds the thread. A matched email is
-a match, not an identity: the pane says whether the message id or only the
-subject matched, and the message's own sender and time are shown beside the
-note's so a wrong pairing is visible. Two replies from ONE sender within the
-same minute are the one case the rule cannot tell apart, and the bracket does
-not help there; the sentence *N messages with this subject arrived that day*
-is the cue to check.
+a match, not an identity: the message's own sender and time are shown under
+its subject, beside the note's, so a wrong pairing is visible. When the match
+is less than certain, one muted line with an info icon says so (since
+2026-12-01; hover it for the full sentence): *N messages with this subject
+that day; showing the last before the note*, or *Matched by subject and time
+only*. A match by the message id with one candidate says nothing. Two replies
+from ONE sender within the same minute are the one case the rule cannot tell
+apart, and the bracket does not help there; the *N messages* line is the cue
+to check.
 
 ### A note's sections are missing and it says it could not be picked out
 
@@ -2127,6 +2130,46 @@ applies: a reply to a real change order is refused as on the Mailbox tab.
 
 **Fix.** Refresh the tab. If the note has gone from the folder, reply from
 the Mailbox tab, where no note is involved.
+
+### The note is cut off at the top of the pane, or the email looks short
+
+**Symptom.** On Needs Review the note stops partway (often mid-section) above
+the email, and *The whole note, as written* or *Open in SharePoint* is not in
+sight.
+
+**Cause.** By design (2026-12-01). The pane is two regions: the note at the
+top, up to 45% of the pane's height, scrolling inside itself when it is
+longer; and the email below, taking everything else, its body scrolling on
+its own. Before that the whole pane scrolled as one, and at a laptop window
+the note alone filled it - none of the email body was visible without
+scrolling (measured at 1366x657, 1440x789 and 1920x969).
+
+**Fix.** Scroll inside the note's area. The email body cannot share one
+scroll with the note: it renders in a sandboxed frame whose content height
+the page cannot read, so it is sized to the space left. The 45% is the
+`max-h-[45%]` on `review-note-area` in
+`app/(modules)/change-orders/review-workspace.tsx`.
+
+### The Change Orders description ends in "…"
+
+**Symptom.** The line beside *CHANGE ORDERS* at the top of the Mailbox or
+Needs Review tab stops with an ellipsis.
+
+**Cause.** By design (2026-12-01). The Change Orders header is `compact`: the
+tab's description sits on the title's row as one line, cut where the window
+ends, so the tabs and the panes start ~80 px higher (the tab bar's bottom
+moved from 188 px to 106 px on Needs Review at 1366x657). Each description
+is written to fit a 1366-wide laptop whole; narrower than that it is cut, and
+the Needs Review line is ordered so the cut takes *Trash and Done change only
+this list, not SharePoint* before it takes *Replies sent here are real
+email*.
+
+**Fix.** Hover the line: the whole sentence is its tooltip, and a screen
+reader reads all of it. To change a description, edit `blurb` in
+`app/(modules)/change-orders/tabs.ts`; a test holds it to `BLURB_MAX_CHARS`
+(130). Every other module's header is unchanged - `compact` is opt-in on
+`ModuleHeader` and `TabBar`, and `tests/module-header.test.tsx` pins the
+default to its markup before.
 
 ### Trash says a note has "1 day left", or a Trash entry vanished early
 

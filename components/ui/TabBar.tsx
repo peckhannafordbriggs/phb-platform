@@ -28,14 +28,24 @@ export function TabBar({
   label,
   tabs,
   actions,
+  compact,
 }: {
   /** The nav's accessible name, e.g. "Change Orders sections". */
   label: string;
   tabs: readonly TabItem[];
   actions?: React.ReactNode;
+  /**
+   * Closer under the header's hairline: 4 px rather than 12 (2026-12-01), for
+   * a ModuleHeader drawn `compact`. Off by default; every other bar is as it
+   * was.
+   */
+  compact?: boolean;
 }) {
   return (
-    <nav aria-label={label} className="mt-3 flex items-center justify-between">
+    <nav
+      aria-label={label}
+      className={(compact === true ? "mt-1" : "mt-3") + " flex items-center justify-between"}
+    >
       <ul className="-mb-px flex gap-1 border-b border-[var(--border)]">
         {tabs.map((tab) => (
           <li key={tab.href}>
