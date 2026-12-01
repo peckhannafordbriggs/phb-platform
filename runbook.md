@@ -15221,6 +15221,29 @@ review after any later change.
 signs. The unit's History, or Admin → Audit filtered to Freeze Protection,
 shows what changed and who changed it.
 
+## A Tridium Niagara wire sheet says "read again to check", or its Checks list a block
+
+**What the checks are.** Code reads the parsed sheet, with no model call and
+nothing stored, and lists three things (`lib/modules/wire-sheets/lint.ts`):
+*Output goes nowhere* (a logic block whose result feeds no wire and no link),
+*Not connected* (a block with no wire or link; points in a `/Drivers/` points
+folder are exempt) and *Two sources* (one input fed twice, so it follows
+whichever changed last).
+
+**"Read again to check".** The sheet was read by an older reader. Reader 2
+(2026-11-24) stopped reading a link marker printed just past a block's edge as
+part of that block's slot name; on RTULogic that had made 8 false wires and
+left 14 links unplaced. Press **Read again** on the Documents tab. Nothing else
+about the file changes.
+
+**A finding that looks wrong.** The checks see only what the sheet shows. A
+graphic or a history reads a slot without a link, and a link into a hidden
+slot is not drawn, so *Output goes nowhere* on a scaled value that is only
+displayed is expected; the message says so. Confirm in Workbench before
+changing anything. If the sheet itself is misread (open the sheet's
+detail and compare the Wires and Links lists with the drawing), that is the
+reader, not the checks: save the PDF as a test fixture and fix the reader.
+
 ## Tridium Niagara Analyze says it could not connect to the Anthropic API
 
 **Symptom.** Analyze ends in *Did not finish* with *Could not connect to the

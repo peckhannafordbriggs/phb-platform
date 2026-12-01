@@ -30,6 +30,8 @@ export type WsDocumentDigest =
       wires: number;
       links: number;
       warnings: string[];
+      /** Findings from lintWireSheet; null when the sheet must be read again first. */
+      checks: number | null;
     }
   | { kind: "soo"; pages: number; paragraphs: number };
 

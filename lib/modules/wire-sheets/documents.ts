@@ -8,6 +8,7 @@ import { readPdf } from "./pdf";
 import { type WsResult, cleanText, fail, isUniqueViolation, ok, parseId } from "./result";
 import type { UploadFields } from "./schemas";
 import { SOO_TEXT_VERSION, type SooText, readSooText } from "./soo-text";
+import { lintWireSheet } from "./lint";
 import type { WsDocumentDigest, WsDocumentSummary } from "./types";
 import type { DocumentKind, MimeType, ParseStatus } from "./vocab";
 import { WIRE_SHEET_PARSER_VERSION, type WireSheetParse, parseWireSheet, wireSheetStatus } from "./wire-sheet";
@@ -97,6 +98,8 @@ function digest(d: SummaryRow): WsDocumentDigest | null {
     wires: p.wires.length,
     links: p.links.length,
     warnings: p.warnings,
+    // The checks trust the reader, so a sheet read by an older one is not checked.
+    checks: d.parserVersion < WIRE_SHEET_PARSER_VERSION ? null : lintWireSheet(p).length,
   };
 }
 

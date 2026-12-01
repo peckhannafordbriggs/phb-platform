@@ -80,7 +80,7 @@ describe("document list", () => {
     parseError: null,
     read: true,
     canReadAgain: false,
-    digest: { kind: "wire_sheet", folderPath: "/Control Logic/EF-2", exportedOn: "30-Sep-2026", blocks: 12, wires: 13, links: 5, warnings: [] },
+    digest: { kind: "wire_sheet", folderPath: "/Control Logic/EF-2", exportedOn: "30-Sep-2026", blocks: 12, wires: 13, links: 5, warnings: [], checks: 3 },
     uploadedBy: null,
     uploadedAt: "2026-11-02T16:00:00.000Z",
   };
@@ -97,7 +97,7 @@ describe("document list", () => {
     expect(html.indexOf("Sequences of operations (1)")).toBeLessThan(html.indexOf("Wire sheets (1)"));
     expect(html).toContain("Not read yet");
     expect(html).toContain(">Read<");
-    expect(html).toContain("/Control Logic/EF-2 · 12 blocks · 13 wires · 5 links");
+    expect(html).toContain("/Control Logic/EF-2 · 12 blocks · 13 wires · 5 links · 3 to check");
     expect(html).toContain('href="/wire-sheets/7/documents?doc=3"');
     // An unread file has nothing to open.
     expect(html).not.toContain("documents?doc=2");
@@ -105,6 +105,56 @@ describe("document list", () => {
     expect(html).toContain("rev 9.30.26");
     expect(html).toContain("PDF · 9 KB · Former employee");
     expect(html).toContain('href="/api/modules/wire-sheets/projects/7/documents/3/file"');
+  });
+});
+
+describe("a wire sheet's checks", () => {
+  const SHEET: WsDocumentSummary = {
+    id: "3",
+    kind: "wire_sheet",
+    fileName: "EF2Logic.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 9257,
+    revision: null,
+    parseStatus: "parsed",
+    parseError: null,
+    read: true,
+    canReadAgain: false,
+    digest: { kind: "wire_sheet", folderPath: "/Control Logic/EF-2", exportedOn: null, blocks: 2, wires: 1, links: 0, warnings: [], checks: 1 },
+    uploadedBy: null,
+    uploadedAt: "2026-11-02T16:00:00.000Z",
+  };
+  const parsed = {
+    kind: "wire_sheet" as const,
+    parserVersion: 2,
+    folderPath: "/Control Logic/EF-2",
+    folderSlot: null,
+    exportedOn: null,
+    blocks: [
+      { name: "EF-2 SS", type: "Boolean Writable", slots: ["Out", "In10"] },
+      { name: "And1", type: "And", slots: ["Out", "In A", "In B"] },
+    ],
+    wires: [{ id: "W1", from: { block: "EF-2 SS", slot: "Out" }, to: { block: "And1", slot: "In A" }, drawn: "line" as const }],
+    links: [],
+    labels: [],
+    unresolvedWireEnds: 0,
+    unlabelledStubs: 0,
+    warnings: [],
+  };
+
+  it("lists what the checks found, open, on the sheet's detail", () => {
+    const html = renderToStaticMarkup(createElement(DocumentDetail, { projectId: "7", summary: SHEET, parsed }));
+    expect(html).toContain("Checks (1)");
+    expect(html).toContain("Output goes nowhere");
+    expect(html).toContain("And1 (And): its result drives nothing on this sheet and no link.");
+  });
+
+  it("asks for a sheet read by an older reader to be read again, and checks nothing", () => {
+    const stale = { ...SHEET, canReadAgain: true, digest: { ...SHEET.digest!, checks: null } as WsDocumentSummary["digest"] };
+    const html = renderToStaticMarkup(createElement(DocumentDetail, { projectId: "7", summary: stale, parsed }));
+    expect(html).toContain("Read this sheet again to run the checks");
+    expect(html).not.toContain("Checks (");
+    expect(renderToStaticMarkup(createElement(DocumentList, { projectId: "7", documents: [stale] }))).toContain("· read again to check");
   });
 });
 

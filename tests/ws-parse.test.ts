@@ -85,7 +85,7 @@ describe("all seven Seton sheets", () => {
     "EF2Logic.pdf": { folder: "/Control Logic/EF-2", blocks: 12, wires: 13, links: 5 },
     "HotWaterPlant.pdf": { folder: "/Control Logic/Hot Water Plant", blocks: 36, wires: 39, links: 30 },
     "RRExLogic.pdf": { folder: "/Control Logic/Bathroom Exhaust", blocks: 8, wires: 6, links: 5 },
-    "RTULogic.pdf": { folder: "/Control Logic/RTU Logic", blocks: 118, wires: 143, links: 150 },
+    "RTULogic.pdf": { folder: "/Control Logic/RTU Logic", blocks: 118, wires: 135, links: 150 },
     "StratoBZ424Logic.pdf": { folder: "/Drivers/BacnetNetwork/VAV-1-1/points/VAV_1_1", blocks: 29, wires: 12, links: 10 },
     "UH1Logic.pdf": { folder: "/Control Logic/Unit Heaters", blocks: 15, wires: 16, links: 6 },
   };
@@ -105,6 +105,10 @@ describe("all seven Seton sheets", () => {
         expect(l.target, l.id).toMatch(/^\/.+\.[^/]+$/);
       }
       expect(parse.unresolvedWireEnds).toBe(0);
+      // Reader 2: a marker just past a block's edge is not part of a slot name,
+      // and every link-table row finds its marker on the sheet.
+      expect(parse.blocks.flatMap((b) => b.slots).filter((s) => /\sL\d+$/.test(s))).toEqual([]);
+      expect(parse.links.filter((l) => l.at === null).map((l) => l.id)).toEqual([]);
       expect(wireSheetStatus(parse)).toBe("parsed");
       // Names are how findings will cite blocks.
       expect(new Set(parse.blocks.map((b) => b.name)).size).toBe(parse.blocks.length);

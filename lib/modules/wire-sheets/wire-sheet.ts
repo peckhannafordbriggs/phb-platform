@@ -26,7 +26,12 @@ import type { ParseStatus } from "./vocab";
  * Pure: no I/O. `readPdf` (./pdf.ts) produces the input.
  */
 
-export const WIRE_SHEET_PARSER_VERSION = 1;
+/**
+ * 2 (2026-11-24): a link marker just past a block's right edge is no longer
+ * read into that block's slot name. RTULogic read 14 markers that way and made
+ * 8 false wires out of the stubs beside them.
+ */
+export const WIRE_SHEET_PARSER_VERSION = 2;
 
 export interface SlotRef {
   /** Block name as shown on the sheet. Unique within a parse (a repeat gets " (2)"). */
@@ -184,7 +189,15 @@ function findBlocks(page: PdfPage): { blocks: PlacedBlock[]; used: Set<TextRun> 
   const used = new Set<TextRun>();
   const blocks: PlacedBlock[] = [];
   for (const rect of candidates) {
-    const mine = page.texts.filter((t) => !used.has(t) && inside(rect, { x: t.x, y: centre(t) }, 0.5));
+    // A link marker printed just past a block's edge labels the stub going into
+    // the NEXT block (RTULogic's "L35" starts 0.07 right of "1-7 Occ"), so a
+    // marker is the block's own text only when it lies wholly inside it.
+    const mine = page.texts.filter(
+      (t) =>
+        !used.has(t) &&
+        inside(rect, { x: t.x, y: centre(t) }, 0.5) &&
+        (!MARKER.test(t.str.trim()) || (t.x >= rect.x0 && t.x + t.width <= rect.x1)),
+    );
     if (mine.length === 0) continue;
     for (const t of mine) used.add(t);
     const lines = rows(mine);

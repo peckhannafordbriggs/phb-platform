@@ -12,6 +12,7 @@ import {
 import type { WsAnalysis, WsDocumentSummary, WsProjectSummary } from "@/lib/modules/wire-sheets/types";
 import type { SooText } from "@/lib/modules/wire-sheets/soo-text";
 import type { FindingResult, OverallResult, ParseStatus } from "@/lib/modules/wire-sheets/vocab";
+import { type LintCheck, lintWireSheet } from "@/lib/modules/wire-sheets/lint";
 import type { WireSheetParse } from "@/lib/modules/wire-sheets/wire-sheet";
 import { Card, CompareButton, DocumentActions, Empty, Label, Pill, ProjectActions, type Tone, Tabs } from "./ui";
 
@@ -142,7 +143,8 @@ function digestLine(d: WsDocumentSummary): string | null {
   const g = d.digest;
   if (g === null) return null;
   if (g.kind === "soo") return `${plural(g.pages, "page")} · ${plural(g.paragraphs, "paragraph")}`;
-  return [g.folderPath, plural(g.blocks, "block"), plural(g.wires, "wire"), plural(g.links, "link")].filter(Boolean).join(" · ");
+  const checks = g.checks === null ? "read again to check" : g.checks > 0 ? `${g.checks} to check` : null;
+  return [g.folderPath, plural(g.blocks, "block"), plural(g.wires, "wire"), plural(g.links, "link"), checks].filter(Boolean).join(" · ");
 }
 
 /** A project's documents, SOOs above wire sheets. A name opens what was read from it. */
@@ -235,7 +237,18 @@ export function DocumentDetail({ projectId, summary, parsed }: { projectId: stri
           Close
         </Link>
       </div>
-      {parsed.kind === "soo" ? <SooParagraphs text={parsed} /> : <WireSheetSections parse={parsed} at={at} th={th} td={td} section={section} />}
+      {parsed.kind === "soo" ? (
+        <SooParagraphs text={parsed} />
+      ) : (
+        <WireSheetSections
+          parse={parsed}
+          checked={summary.digest?.kind === "wire_sheet" && summary.digest.checks !== null}
+          at={at}
+          th={th}
+          td={td}
+          section={section}
+        />
+      )}
     </Card>
   );
 }
@@ -258,12 +271,15 @@ function SooParagraphs({ text }: { text: SooText }) {
 
 function WireSheetSections({
   parse,
+  checked,
   at,
   th,
   td,
   section,
 }: {
   parse: WireSheetParse;
+  /** False when the sheet was read by an older reader: the checks trust the current one. */
+  checked: boolean;
   at: (r: { block: string; slot: string }) => string;
   th: string;
   td: string;
@@ -283,6 +299,7 @@ function WireSheetSections({
           {plural(parse.unlabelledStubs, "link stub")} without a visible marker. The link table below still lists every link.
         </p>
       )}
+      <LintSection parse={parse} checked={checked} section={section} />
       {section(
         `Blocks (${parse.blocks.length})`,
         <table className="w-full text-left">
@@ -515,5 +532,47 @@ export function AnalysisView({ projectId, analysis, earlier }: { projectId: stri
       )}
       <div className="h-5" />
     </Card>
+  );
+}
+
+const CHECK_LABEL: Record<LintCheck, string> = {
+  unused_output: "Output goes nowhere",
+  disconnected: "Not connected",
+  two_sources: "Two sources",
+};
+
+/**
+ * What the checks found on the sheet. Code, not a model: each line says what
+ * the reader saw, to be confirmed in Workbench, since a graphic or a hidden
+ * slot can use what the sheet does not show.
+ */
+function LintSection({
+  parse,
+  checked,
+  section,
+}: {
+  parse: WireSheetParse;
+  checked: boolean;
+  section: (title: string, body: React.ReactNode, open?: boolean) => React.ReactNode;
+}) {
+  if (!checked) {
+    return <p className="mb-3 text-[var(--muted)]">Read this sheet again to run the checks: it was read by an older version of the reader.</p>;
+  }
+  const findings = lintWireSheet(parse);
+  return section(
+    `Checks (${findings.length})`,
+    findings.length === 0 ? (
+      <p className="text-[var(--muted)]">Nothing found. Checked: logic whose output goes nowhere, blocks with no connection, and inputs fed by two sources.</p>
+    ) : (
+      <ul className="flex flex-col gap-1.5">
+        {findings.map((f) => (
+          <li key={`${f.check}:${f.block}:${f.slot ?? ""}`} className="grid grid-cols-[9rem_minmax(0,1fr)] gap-2">
+            <span className="text-[var(--phb-orange-ink)]">{CHECK_LABEL[f.check]}</span>
+            <span>{f.message}</span>
+          </li>
+        ))}
+      </ul>
+    ),
+    findings.length > 0,
   );
 }
