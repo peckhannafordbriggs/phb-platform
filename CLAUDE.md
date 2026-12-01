@@ -1262,7 +1262,8 @@ right on all three: the FP reference was put on the live app by hand on 4-5
 November (Karthik, then the owner renaming it) under the runbook's own steps,
 and the parameters-file step was missed; the Needs Review three stay blank by
 decision, because the registration (client id in `HANDOVER.md`) has no
-federated credential yet; the probes were retyped in the portal, and the
+federated credential yet (both resolved 2026-11-30, see *Needs Review*
+below); the probes were retyped in the portal, and the
 route is on `main`, in the live image and answered 200 live. **A by-hand
 change to the container app is drift until the parameters file says the same
 thing.** Also found: the owner's parameters file carried a stale
@@ -1327,6 +1328,12 @@ folder on 2026-10-21 held 14 notes and ONE item folder - ten notes have no
 item folder anywhere, which is why the email comes from the mailbox and why
 "has an item folder" is shown as a fact rather than assumed.
 `WHY-ITS-BUILT-THIS-WAY.md` § 69; `runbook.md` → *Needs Review*.
+**Request 5 complete, 2026-11-30:** the federated credential (added
+2026-11-19, subject `phbplat-prod-identity`) and the folder grant are both
+confirmed live - as the app, read 200, write 403, parent 404 - and the three
+template parameters are in the owner's parameters file, **not yet
+deployed**; the tab goes live at the next template deployment.
+`docs/needs-review-verification.md`.
 **The two secure template parameters are optional, and omitted means unchanged
 (2026-10-21).** `postgresAdminPassword` and `authSecret` in `infra/main.bicep`
 default to empty; empty or whitespace leaves the server's administrator
@@ -2201,6 +2208,7 @@ either anywhere else — point at them.
 | `docs/KB-P0-P1.md` | **Knowledge Base: decisions, scope, the index schema, the phase plan** and the access still to request |
 | `docs/12-ai-layer-inventory.md` | **Phase 12: what the change-order engine reads, writes and decides.** The input to every later part |
 | `docs/13-needs-review.md` | **The `_needs_review` folder, in plain language:** what a note is, why items land there, the routine for working one, and the 2026-10-21 flow fix. The reference the Needs Review tab is built against |
+| `docs/needs-review-verification.md` | **The Needs Review tab's access, checked live:** the federated credential read from Entra, the folder grant proven as the app on 2026-11-30 (read 200, write 403, parent 404, with request ids), the parameter values, and what is left to check after the deployment |
 | `docs/DESIGN-BRIEF.md` | The redesign brief as issued, plus what the build actually chose where the two differ |
 | `docs/phase-1-verification.md` | Manual verification record |
 | `docs/phase-8-verification.md` | What Exchange actually did for the email actions |
