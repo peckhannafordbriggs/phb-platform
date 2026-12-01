@@ -2090,6 +2090,32 @@ is never a copy of AHU_7's: equipment must match. Audit rows carry `rule` and
 `test`. `WHY-ITS-BUILT-THIS-WAY.md` § 97; `runbook.md` → *A point was hidden
 automatically as a duplicate copy*.
 
+**"Explain this trend" reads the equipment, not the chart (2026-11-30).**
+The Point Explorer card answers how the equipment is running, whether to be
+concerned and what to check next: an assessment (*Normal*, *Worth a look*,
+*Concerning*, *Inconclusive*), a headline, findings, causes each labelled
+*Observed* / *Likely* / *Possible* / *Cannot tell*, checks naming real points,
+limitations, and *Based on* with *+ chart* per related point. **Code detects,
+the model interprets**: `lib/modules/bas/trend-summary/facts.ts` computes the
+packet - data quality first, time at full or closed, state changes and Q15
+starts, reversals, the previous period, and per related point setpoint
+tracking, command against status, output at full while off setpoint, heating
+and cooling together - with **every threshold imported from the reports
+engine**, none written here. **Related points by rule** (`related.ts`,
+`RELATED_ROLES`): vocabulary partners, then relevant roles on the equipment,
+its parent and outdoor air, at most six, hidden and inactive never; a missing
+role is "not trended" only if that kind of unit could have it. Occupied
+against unoccupied only when `bas_site_occupancy` has rows; otherwise a word
+check withholds any schedule talk. Numbers and point names in the reply are
+checked as before; *Normal* is the headline alone; poor data is never
+*Normal*. The cache key adds a signature (prompt version, role, schedule,
+related ids) in the row's `stats` JSON - **no migration**; older rows are
+never served. Coverage uses the page's interval rule, not `computeCoverage`,
+so an unmeasured CEI point is not "100% covered" across a hole. About twice
+the old cost per summary at medium effort (measured; low effort missed a
+cause). `WHY-ITS-BUILT-THIS-WAY.md` § 98; `runbook.md` → *"Explain this
+trend" says not configured, withheld, over the ceiling, or six a minute*.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---

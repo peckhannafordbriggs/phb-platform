@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
 
 vi.mock("@/auth", () => ({ auth: vi.fn() }));
@@ -6,7 +6,10 @@ vi.mock("@/auth", () => ({ auth: vi.fn() }));
 // this module; the service tests inject theirs.
 vi.mock("@/lib/modules/bas/trend-summary/narrator", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/modules/bas/trend-summary/narrator")>();
-  return { ...real, createAnthropicTrendNarrator: () => real.createFixedTrendNarrator({ replies: [["Route summary."]] }) };
+  return {
+    ...real,
+    createAnthropicTrendNarrator: () => real.createFixedTrendNarrator({ replies: [real.wireReply({ headline: "Route summary." })] }),
+  };
 });
 
 import { auth } from "@/auth";
@@ -14,26 +17,35 @@ import type { Viewer } from "@/lib/authz";
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
 import { resetBasAvailabilityCache } from "@/lib/modules/bas/route-helpers";
 import { QuestionRateLimiter } from "@/lib/modules/bas/analyze/rate-limit";
-import { computeTrendStats, longestRuns, type TrendSample, type TrendStats } from "@/lib/modules/bas/trend-summary/stats";
+import { computeTrendStats, longestRuns, type TrendSample } from "@/lib/modules/bas/trend-summary/stats";
+import type { TrendFacts } from "@/lib/modules/bas/trend-summary/facts";
 import {
+  DIAGNOSIS_CAPS,
+  TREND_SUMMARY_SYSTEM,
+  TREND_SUMMARY_VERSION,
   allowedNumbers,
   createFixedTrendNarrator,
   inventedNumbers,
+  normaliseDiagnosis,
   numbersIn,
   trendUserMessage,
-  TREND_SUMMARY_SYSTEM,
+  violationsIn,
+  wireReply,
+  type DiagnosisWire,
 } from "@/lib/modules/bas/trend-summary/narrator";
 import { summariseTrend, rangeKeyOf } from "@/lib/modules/bas/trend-summary/service";
 import { trendSummaryUsage } from "@/lib/modules/bas/trend-summary/usage";
 import { getReportsUsage } from "@/lib/modules/bas/reports/usage";
 import { expectedInterval, summariseBreaks } from "@/lib/modules/bas/interval";
 import { POST as summaryRoute } from "@/app/api/modules/bas/point-explorer/summary/route";
+import { seedBasVocabularies } from "../prisma/bas-vocabularies";
 import { createEmployee, disconnectDb, grantModule, resetDb, seedBasModule, seedChangeOrdersModule, testDb } from "./db";
 import { createCeiFixture, type CeiFixture } from "./bas-cei-fixture";
 import { ROOM_T } from "./bas-live-fixture";
 
 /**
- * The trend summary (2026-11-20): code computes, the model narrates, and the
+ * The trend summary (2026-11-20; diagnostic since 2026-11-30): code computes,
+ * the model interprets, and the
  * model may not invent a number. Every call is metered; a cached summary
  * costs nothing; the module's safety ceiling and a per-person limit come
  * before any token is spent.
@@ -136,16 +148,76 @@ describe("the stats, on a real week: points_RoomT, 20-27 August 2026, with the -
   });
 });
 
-// --------------------------------------------------------- the number check
 
-describe("the model may not invent a number", () => {
-  const stats = { point: "X", average: 72.43, lowest: { value: -40, at: "Aug 24, 09:05" }, readings: 1440 } as unknown as TrendStats;
+// ------------------------------------------------- what the model may say
+
+/** A small packet, enough for the checks; the full one is built in bas-trend-summary-facts.test.ts. */
+function packet(over: Partial<TrendFacts> = {}): TrendFacts {
+  return {
+    version: TREND_SUMMARY_VERSION,
+    point: { name: "V4_22/SpaceTemp", role: "Zone Temperature", unit: "°F", kind: "numeric", states: null, equipment: "V4_22 (VAV Box)", servingUnit: null },
+    period: { from: "Aug 20, 00:00", to: "Aug 27, 00:00", days: 7, timezone: NY },
+    dataQuality: {
+      verdict: "good",
+      readings: 1440,
+      expected: "Reports about every 5 min (measured)",
+      coveredPercent: 100,
+      coverageBasis: "interval trend",
+      reportsMinimumCoveredPercent: 80,
+      collectionBreaks: 0,
+      longestBreakHours: null,
+      missingPercent: 0,
+      recordsWithNoValue: 0,
+      stuck: null,
+      outOfPhysicalRange: null,
+    },
+    level: {
+      drawnFrom: "every reading",
+      average: 72.43,
+      lowest: { value: -40, at: "Aug 24, 09:05" },
+      highest: null,
+      averageIs: "value",
+      byHour: null,
+      highestHour: null,
+      lowestHour: null,
+      largestRise: null,
+      largestFall: null,
+    },
+    behaviour: {},
+    schedule: { configured: false },
+    previousPeriod: { note: "the period of equal length just before this one; one period back only", from: "Aug 13, 00:00", to: "Aug 20, 00:00", readings: 0 },
+    related: [
+      { name: "V4_22/SpaceTempSp", role: "Zone Temperature Setpoint", relationship: "setpoint", equipment: "V4_22", unit: "°F", kind: "numeric", coveragePercent: 100, readings: 1440 },
+    ],
+    crossChecks: [],
+    detected: [],
+    notTrended: ["Supply Air Flow on V4_22"],
+    trendedNotUsed: [],
+    limitations: [],
+    ...over,
+  };
+}
+
+const lookReply = (over: Partial<DiagnosisWire> = {}): DiagnosisWire =>
+  wireReply({
+    assessment: "worth_a_look",
+    headline: "The space ran warm against its setpoint.",
+    findings: [{ seen: "It sat above its setpoint.", meaning: "The box is not keeping up.", matters_for: "comfort", could_be_normal: "possibly", normal_if: "a hot week" }],
+    causes: [{ cause: "The damper may be at its limit.", evidence: "possible" }],
+    checks: [{ check: "Look at the setpoint.", point: null }],
+    limitations: ["Airflow is not trended."],
+    evidence: [{ label: "Setpoint", value: "72 °F" }],
+    ...over,
+  });
+
+describe("the model may not invent a number, a point or a schedule", () => {
+  const stats = { point: "X", average: 72.43, lowest: { value: -40, at: "Aug 24, 09:05" }, readings: 1440 };
 
   it("reads numbers the way they are written", () => {
     expect(numbersIn("72.4°F, -40 °F, 1,440 readings at 09:05")).toEqual(["72.4", "40", "1440", "9", "5"]);
   });
 
-  it("allows every number in the stats, and each one rounded", () => {
+  it("allows every number in the facts, and each one rounded", () => {
     const allowed = allowedNumbers(stats);
     for (const n of ["72.43", "72.4", "72", "40", "1440", "24", "9", "5"]) expect(allowed.has(n), n).toBe(true);
     expect(inventedNumbers("It averaged 72.4 °F and fell to -40 °F at 09:05 on Aug 24 over 1,440 readings.", stats)).toEqual([]);
@@ -155,12 +227,68 @@ describe("the model may not invent a number", () => {
     expect(inventedNumbers("It peaked at 83.2 °F, 11 degrees above the average.", stats)).toEqual(["83.2", "11"]);
   });
 
-  it("is in the prompt the model is given, with the stats as data", () => {
-    expect(TREND_SUMMARY_SYSTEM).toMatch(/Use ONLY numbers that appear in the data/);
-    expect(TREND_SUMMARY_SYSTEM).toMatch(/3 to 5 sentences/);
-    expect(TREND_SUMMARY_SYSTEM).toMatch(/never as a diagnosis/);
-    expect(trendUserMessage(stats)).toContain("<data>");
-    expect(trendUserMessage(stats)).toContain('"average": 72.43');
+  it("rejects, in any field, a number that is not in the facts", () => {
+    expect(violationsIn(lookReply(), packet())).toEqual({ numbers: [], points: [], schedule: [] });
+    expect(violationsIn(lookReply({ headline: "It peaked at 99.9 °F." }), packet()).numbers).toEqual(["99.9"]);
+    expect(violationsIn(lookReply({ evidence: [{ label: "Peak", value: "83.2 °F" }] }), packet()).numbers).toEqual(["83.2"]);
+    expect(violationsIn(lookReply({ causes: [{ cause: "It ran 11 hours late.", evidence: "possible" }] }), packet()).numbers).toEqual(["11"]);
+  });
+
+  it("rejects a check that names a point the facts do not hold", () => {
+    const v = violationsIn(lookReply({ checks: [{ check: "Check the airflow.", point: "V4_22/Airflow" }] }), packet());
+    expect(v.points).toEqual(["V4_22/Airflow"]);
+  });
+
+  it("refuses schedule words only when the building has no occupied hours set, and never for a point's own name", () => {
+    const unoccupied = lookReply({ findings: [{ seen: "It ran warm while unoccupied.", meaning: "Setback may be off.", matters_for: "energy", could_be_normal: "no", normal_if: null }] });
+    expect(violationsIn(unoccupied, packet()).schedule).toEqual(["It ran warm while unoccupied.", "Setback may be off."]);
+    const configured = packet({ schedule: { configured: true, source: "the building's occupied hours in Settings", occupiedPercentOfReadings: 27, occupiedAverage: 72, unoccupiedAverage: 70 } });
+    expect(violationsIn(unoccupied, configured).schedule).toEqual([]);
+
+    // The office JACE has a point called "Occupied"; naming it is not a schedule claim.
+    const named = packet({ related: [{ ...packet().related[0]!, name: "Occupied" }] });
+    expect(violationsIn(lookReply({ checks: [{ check: "Compare Occupied with the fan.", point: "Occupied" }] }), named).schedule).toEqual([]);
+    // An occupancy point may say "occupied"; "weekend" is still a schedule claim.
+    const occ = packet({ point: { ...packet().point, role: "Occupancy Status" } });
+    expect(violationsIn(lookReply({ headline: "It read occupied most days." }), occ).schedule).toEqual([]);
+    expect(violationsIn(lookReply({ headline: "It read occupied at the weekend." }), occ).schedule).toEqual(["It read occupied at the weekend."]);
+  });
+
+  it("normalises: a normal point is its headline alone; poor data is never normal; no role, no causes; lists capped", () => {
+    const normal = normaliseDiagnosis(lookReply({ assessment: "normal" }), packet())!;
+    expect(normal).toEqual({ assessment: "normal", headline: "The space ran warm against its setpoint.", findings: [], causes: [], checks: [], limitations: [], evidence: [] });
+
+    const poor = packet({ dataQuality: { ...packet().dataQuality, verdict: "poor" } });
+    expect(normaliseDiagnosis(lookReply({ assessment: "normal" }), poor)!.assessment).toBe("inconclusive");
+
+    const noRole = packet({ point: { ...packet().point, role: null } });
+    expect(normaliseDiagnosis(lookReply(), noRole)!.causes).toEqual([]);
+
+    const many = lookReply({ checks: Array.from({ length: 9 }, () => ({ check: "Look.", point: null })) });
+    expect(normaliseDiagnosis(many, packet())!.checks).toHaveLength(DIAGNOSIS_CAPS.checks);
+  });
+
+  it("holds the prompt to the rules the brief set", () => {
+    for (const rule of [
+      /Use only numbers that appear in the facts/,
+      /Data quality first/,
+      /never read it as the equipment stopping/,
+      /If schedule\.configured is false, say nothing about occupied or unoccupied hours/,
+      /one period back only/,
+      /never claim a long-term trend or deterioration/,
+      /do not guess what the point is from its name/,
+      /"observed".+"likely".+"possible".+"cannot_tell"/s,
+      /Never state that equipment is faulty or broken/,
+      /set assessment "normal", write the headline only, and leave every list empty/,
+      /Add no comfort ranges or industry figures of your own/,
+      /There is no weather feed and no alarm-limit data/,
+    ]) {
+      expect(TREND_SUMMARY_SYSTEM).toMatch(rule);
+    }
+    const message = trendUserMessage(packet());
+    expect(message).toContain("<data>");
+    // Compact: the facts are one line of JSON, not pretty-printed.
+    expect(message.split("\n")).toHaveLength(4);
   });
 });
 
@@ -171,7 +299,19 @@ let fx: CeiFixture;
 let viewer: Viewer;
 let employeeId: string;
 
-describe("the service: cache, refresh, metering and the gates", () => {
+describe("the service: related points, cache, refresh, metering and the gates", () => {
+  beforeAll(async () => {
+    await seedBasVocabularies(testDb);
+  });
+
+  // The test database is migrated and never seeded; tests/bas-vocabularies
+  // depends on finding it that way, so the vocabulary goes when this file is done.
+  afterAll(async () => {
+    await testDb.$executeRaw`UPDATE bas_point_roles SET setpoint_for = NULL, status_of = NULL`;
+    await testDb.basPointRole.deleteMany();
+    await testDb.basEquipmentType.deleteMany();
+  });
+
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -202,6 +342,7 @@ describe("the service: cache, refresh, metering and the gates", () => {
 
   afterEach(async () => {
     await testDb.basReportSettings.deleteMany({});
+    await testDb.basSiteOccupancy.deleteMany({ where: { siteId: fx.siteId } });
     await fx.cleanup();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
@@ -214,26 +355,91 @@ describe("the service: cache, refresh, metering and the gates", () => {
       { narrator, limiter: limiter ?? new QuestionRateLimiter({ limit: 100, windowMs: 60_000 }) },
     );
 
+  /** Give the CEI fixture's points the roles a person would in Settings. */
+  const classify = async () => {
+    await testDb.basPoint.update({ where: { pointId: fx.spaceTempSp }, data: { pointRole: "zone_temp_sp" } });
+    await testDb.basPoint.update({ where: { pointId: fx.damper }, data: { pointRole: "vav_damper_cmd" } });
+    await testDb.basPoint.update({ where: { pointId: fx.otherOat }, data: { pointRole: "outside_air_temp" } });
+  };
+
   it("writes once, meters the call, then serves the same data from the cache for nothing", async () => {
-    const narrator = createFixedTrendNarrator({ replies: [["The space held a daily swing around 71 °F.", "One break of 3 h."]] });
+    const narrator = createFixedTrendNarrator({ replies: [lookReply({ checks: [{ check: "Trend the setpoint.", point: null }], findings: [], evidence: [] })] });
     const first = await ask(narrator);
     expect(first).toMatchObject({ state: "written", cached: false, costUsd: 0.01 });
-    expect(first.summary).toBe("The space held a daily swing around 71 °F. One break of 3 h.");
+    expect(first.diagnosis?.headline).toBe("The space ran warm against its setpoint.");
     expect(narrator.calls).toHaveLength(1);
-    // What the model was given: the page's own numbers.
-    expect(narrator.calls[0]!.breaks).toMatchObject({ count: 1, longestHours: 3, expected: "Reports about every 30 min (measured)" });
-    expect(narrator.calls[0]!.unit).toBe("°F");
+
+    // What the model was given: the page's own numbers, and the rules' finding that nothing related is classified.
+    const facts = narrator.calls[0]!;
+    expect(facts.dataQuality).toMatchObject({ collectionBreaks: 1, longestBreakHours: 3, expected: "Reports about every 30 min (measured)", coverageBasis: "interval trend" });
+    expect(facts.point).toMatchObject({ name: "V4_22/SpaceTemp", unit: "°F", role: "Zone Temperature", equipment: "V4_22" });
+    expect(facts.related).toEqual([]);
+    expect(facts.notTrended).toContain("Zone Temperature Setpoint on V4_22");
+    expect(facts.notTrended).toContain("Outside Air Temperature at this building");
+    expect(first.basedOn).toEqual([]);
+    expect(first.limitations).toContain("Occupied hours are not set for this building, so nothing here can say whether it should run at night or at weekends.");
 
     const rows = await testDb.basTrendSummary.findMany({ where: { pointId: fx.spaceTemp } });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ rangeKey: "days:7", model: "fixed", inputTokens: 1000, outputTokens: 100, requestedById: employeeId });
     expect(Number(rows[0]!.costUsd)).toBeCloseTo(0.01, 4);
     expect(rows[0]!.newestReadingAt?.getTime()).toBe(fx.newestMs);
+    expect((rows[0]!.stats as { signature: string }).signature).toBe(`v${TREND_SUMMARY_VERSION}|role:zone_temp|sched:0|rel:`);
+    expect(JSON.parse(rows[0]!.summary!)).toEqual(first.diagnosis);
 
     const second = await ask(narrator);
-    expect(second).toMatchObject({ state: "written", cached: true, costUsd: 0, summary: first.summary });
+    expect(second).toMatchObject({ state: "written", cached: true, costUsd: 0, diagnosis: first.diagnosis });
+    expect(second.facts?.dataQuality.collectionBreaks).toBe(1);
     expect(narrator.calls).toHaveLength(1);
     expect(await testDb.basTrendSummary.count()).toBe(1);
+  });
+
+  it("reads the related points the rules choose, leaves hidden and inactive points out, and keys the cache on the set", async () => {
+    await classify();
+    const narrator = createFixedTrendNarrator({ replies: [wireReply({ headline: "The space held its setpoint." })] });
+    const first = await ask(narrator);
+    expect(first.basedOn.map((b) => `${b.name}:${b.relationship}`)).toEqual([
+      "V4_22/SpaceTempSp:setpoint",
+      "V4_22/DamperPos:same equipment",
+      "Other/OAT:outdoor air",
+    ]);
+    const tracking = narrator.calls[0]!.related[0]!.setpointTracking!;
+    expect(tracking).toMatchObject({ measured: "V4_22/SpaceTemp", setpoint: "V4_22/SpaceTempSp", band: "±2 °F", judgedOver: "all hours (occupied hours are not set for this building)" });
+    // The space swings 69-73 °F around a 72 °F setpoint: under it by more than 2 °F about a sixth of the time.
+    expect(tracking.outsidePercent).toBeGreaterThan(5);
+    expect(tracking.mostly).toBe("below");
+
+    // Hide the damper: a different set, so the stored summary does not answer.
+    await testDb.basPoint.update({ where: { pointId: fx.damper }, data: { isVisible: false } });
+    const second = await ask(narrator);
+    expect(second.cached).toBe(false);
+    expect(second.basedOn.map((b) => b.name)).toEqual(["V4_22/SpaceTempSp", "Other/OAT"]);
+
+    // An inactive setpoint is not collected: not trended, as far as the rules know.
+    await testDb.basPoint.update({ where: { pointId: fx.spaceTempSp }, data: { isActive: false } });
+    const third = await ask(narrator);
+    expect(third.basedOn.map((b) => b.name)).toEqual(["Other/OAT"]);
+    expect(narrator.calls[2]!.notTrended).toContain("Zone Temperature Setpoint on V4_22");
+    expect(narrator.calls).toHaveLength(3);
+  });
+
+  it("never serves a summary written under the earlier, descriptive prompt", async () => {
+    await testDb.basTrendSummary.create({
+      data: {
+        pointId: fx.spaceTemp,
+        rangeKey: "days:7",
+        rangeFrom: new Date(fx.newestMs - 7 * 86_400_000),
+        rangeTo: new Date(fx.newestMs),
+        newestReadingAt: new Date(fx.newestMs),
+        summary: "The space swung between 69 °F and 73 °F each day.",
+        stats: { point: "V4_22/SpaceTemp", average: 71 },
+        model: "claude-opus-5-5",
+      },
+    });
+    const narrator = createFixedTrendNarrator();
+    const result = await ask(narrator);
+    expect(result.cached).toBe(false);
+    expect(narrator.calls).toHaveLength(1);
   });
 
   it("writes a new one on Refresh, and when a newer reading arrives", async () => {
@@ -254,12 +460,14 @@ describe("the service: cache, refresh, metering and the gates", () => {
   });
 
   it("sends a reply with an invented number back once, and withholds it the second time - metered both times", async () => {
-    const narrator = createFixedTrendNarrator({ replies: [["It peaked at 99.9 °F."], ["It peaked at 88.8 °F."]] });
+    const narrator = createFixedTrendNarrator({ replies: [wireReply({ headline: "It peaked at 99.9 °F." }), wireReply({ headline: "It peaked at 88.8 °F." })] });
     const result = await ask(narrator);
     expect(result.state).toBe("withheld");
-    expect(result.summary).toBeNull();
-    expect(result.message).toContain("88.8");
+    expect(result.diagnosis).toBeNull();
+    expect(result.message).toBe("The summary was withheld: it used numbers that are not in the data (88.8).");
     expect(result.costUsd).toBeCloseTo(0.02, 6);
+    // The facts are still shown: code's word on the data does not depend on the model.
+    expect(result.dataQuality?.verdict).toBe("gaps");
     const row = await testDb.basTrendSummary.findFirstOrThrow({ where: { pointId: fx.spaceTemp } });
     expect(row.summary).toBeNull();
     expect(row.declined).toContain("not in the data");
@@ -268,11 +476,83 @@ describe("the service: cache, refresh, metering and the gates", () => {
     expect((await ask(narrator2)).cached).toBe(false);
   });
 
-  it("accepts the retry when it keeps to the data", async () => {
-    const narrator = createFixedTrendNarrator({ replies: [["It peaked at 99.9 °F."], ["It held a daily swing."]] });
+  it("sends back a check that names a point that does not exist, and takes the retry that keeps to the data", async () => {
+    await classify();
+    const narrator = createFixedTrendNarrator({
+      replies: [
+        lookReply({ checks: [{ check: "Check the airflow.", point: "V4_22/Airflow" }] }),
+        lookReply({ checks: [{ check: "Airflow is not trended on this box; add it.", point: null }, { check: "Watch the damper.", point: "V4_22/DamperPos" }] }),
+      ],
+    });
     const result = await ask(narrator);
-    expect(result).toMatchObject({ state: "written", summary: "It held a daily swing." });
+    expect(result.state).toBe("written");
+    expect(result.diagnosis!.checks).toEqual([
+      { check: "Airflow is not trended on this box; add it.", point: null },
+      { check: "Watch the damper.", point: "V4_22/DamperPos" },
+    ]);
     expect(result.costUsd).toBeCloseTo(0.02, 6);
+  });
+
+  it("with no occupied hours set: no schedule in the facts, and a reply that talks of one is withheld", async () => {
+    const speaks = lookReply({ headline: "The space runs cool when unoccupied." });
+    const narrator = createFixedTrendNarrator({ replies: [speaks, speaks] });
+    const result = await ask(narrator);
+    expect(narrator.calls[0]!.schedule).toEqual({ configured: false });
+    expect(JSON.stringify(narrator.calls[0])).not.toMatch(/occupiedAverage|unoccupiedAverage|occupiedPercent/);
+    expect(result).toMatchObject({ state: "withheld", message: "The summary was withheld: it used statements about a schedule this building does not have set." });
+
+    // With the building's occupied hours set, the split is computed and the same words are allowed.
+    await testDb.basSiteOccupancy.createMany({
+      data: [1, 2, 3, 4, 5].map((weekday) => ({ siteId: fx.siteId, weekday, startMinute: 8 * 60, endMinute: 17 * 60 })),
+    });
+    const narrator2 = createFixedTrendNarrator({ replies: [speaks] });
+    const second = await ask(narrator2);
+    expect(narrator2.calls[0]!.schedule).toMatchObject({ configured: true, source: "the building's occupied hours in Settings" });
+    expect(second.state).toBe("written");
+    expect(second.limitations.join(" ")).not.toMatch(/Occupied hours are not set/);
+  });
+
+  it("a normal point comes back short: an assessment and a headline, no findings, causes or checks", async () => {
+    const narrator = createFixedTrendNarrator({ replies: [lookReply({ assessment: "normal", headline: "The space held its usual daily swing." })] });
+    const result = await ask(narrator);
+    expect(result.diagnosis).toEqual({
+      assessment: "normal",
+      headline: "The space held its usual daily swing.",
+      findings: [],
+      causes: [],
+      checks: [],
+      limitations: [],
+      evidence: [],
+    });
+  });
+
+  it("a range that is mostly gaps leads with data quality, and poor data is never called normal", async () => {
+    // Five of the seven days lost from the middle of the week.
+    await testDb.basReading.deleteMany({
+      where: { pointId: fx.spaceTemp, ts: { gt: new Date(fx.newestMs - 6 * 86_400_000), lt: new Date(fx.newestMs - 86_400_000) } },
+    });
+    const narrator = createFixedTrendNarrator({ replies: [wireReply({ headline: "Too little data this week to say how the space ran." })] });
+    const result = await ask(narrator);
+    const facts = narrator.calls[0]!;
+    expect(facts.dataQuality.verdict).toBe("poor");
+    expect(facts.detected[0]).toBe("data: coverage under the reports' minimum");
+    expect(result.dataQuality?.verdict).toBe("poor");
+    expect(result.dataQuality?.note).toMatch(/^Readings cover [\d.]+% of this period; the reports need 80% to judge\./);
+    expect(result.dataQuality?.note).toContain("it does not mean the equipment stopped");
+    expect(result.diagnosis?.assessment).toBe("inconclusive");
+  });
+
+  it("an unclassified point: no related points, and the limitation says a role would allow a diagnosis", async () => {
+    const narrator = createFixedTrendNarrator();
+    const result = await summariseTrend(
+      viewer,
+      { pointId: fx.damper, windowDays: 7, range: null, refresh: false },
+      { narrator, limiter: new QuestionRateLimiter({ limit: 100, windowMs: 60_000 }) },
+    );
+    expect(result.basedOn).toEqual([]);
+    expect(narrator.calls[0]!.point.role).toBeNull();
+    expect(narrator.calls[0]!.behaviour).toEqual({});
+    expect(result.limitations[0]).toMatch(/^No role is assigned to this point/);
   });
 
   it("respects the module's safety ceiling: an estimate over it is not asked, and nothing is written", async () => {
@@ -305,16 +585,6 @@ describe("the service: cache, refresh, metering and the gates", () => {
     expect(await testDb.basTrendSummary.count()).toBe(0);
   });
 
-  it("takes occupancy from the building's hours when no occupancy point is trended", async () => {
-    await testDb.basSiteOccupancy.createMany({
-      data: [1, 2, 3, 4, 5].map((weekday) => ({ siteId: fx.siteId, weekday, startMinute: 8 * 60, endMinute: 17 * 60 })),
-    });
-    const narrator = createFixedTrendNarrator();
-    await ask(narrator);
-    expect(narrator.calls[0]!.occupancy).toMatchObject({ source: "the building's occupied hours in Settings" });
-    await testDb.basSiteOccupancy.deleteMany({ where: { siteId: fx.siteId } });
-  });
-
   it("refuses a text point, and a range with no readings, without asking", async () => {
     await testDb.basPoint.update({ where: { pointId: fx.occ }, data: { dataType: "str" } });
     const narrator = createFixedTrendNarrator();
@@ -328,7 +598,7 @@ describe("the service: cache, refresh, metering and the gates", () => {
 
   it("puts every call on the Usage page under its own line, written and withheld", async () => {
     await ask(createFixedTrendNarrator());
-    await ask(createFixedTrendNarrator({ replies: [["99.9"], ["88.8"]] }), { refresh: true });
+    await ask(createFixedTrendNarrator({ replies: [wireReply({ headline: "99.9" }), wireReply({ headline: "88.8" })] }), { refresh: true });
     const usage = await trendSummaryUsage(new Date(Date.now() - 86_400_000), new Date(Date.now() + 1000));
     expect(usage).toMatchObject({ written: 1, withheld: 1, tokens: 3300 });
     expect(usage.spend).toBeCloseTo(0.03, 4);
@@ -350,8 +620,8 @@ describe("the service: cache, refresh, metering and the gates", () => {
 
     const ok = await post({ point: fx.spaceTemp.toString(), days: 7 });
     expect(ok.status).toBe(200);
-    const body = (await ok.json()) as { data: { state: string; summary: string } };
-    expect(body.data).toMatchObject({ state: "written", summary: "Route summary." });
+    const body = (await ok.json()) as { data: { state: string; diagnosis: { headline: string } } };
+    expect(body.data).toMatchObject({ state: "written", diagnosis: { headline: "Route summary." } });
 
     expect((await post({ point: fx.spaceTemp.toString(), days: 7, model: "x" })).status).toBe(422);
     expect((await post({ point: fx.spaceTemp.toString(), from: "2026-11-01" })).status).toBe(422);
@@ -364,8 +634,8 @@ describe("the service: cache, refresh, metering and the gates", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     const response = await post({ point: fx.spaceTemp.toString(), days: 7 });
     expect(response.status).toBe(200);
-    const body = (await response.json()) as { data: { state: string; summary: string | null } };
-    expect(body.data).toMatchObject({ state: "not_configured", summary: null });
+    const body = (await response.json()) as { data: { state: string; diagnosis: unknown } };
+    expect(body.data).toMatchObject({ state: "not_configured", diagnosis: null });
     expect(await testDb.basTrendSummary.count()).toBe(0);
   });
 });

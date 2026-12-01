@@ -10922,29 +10922,73 @@ on a schema without them.
 
 ## "Explain this trend" says not configured, withheld, over the ceiling, or six a minute
 
-**What it is.** The *Trend summary* card between the tiles and the chart on
-Point Explorer. Collapsed until pressed; then 3-5 sentences the model wrote
-from numbers the page computed (the extremes, the daily pattern by hour,
-occupied against unoccupied where occupancy is known, the breaks, the flags,
-the largest rise and fall). Any module user can ask. Every call is a row in
-`bas_trend_summaries` with its tokens and cost, summed on **Reports → Usage**
-(and Settings → Usage) under *Trend summaries*. The same point, range and
-newest reading are served from that table for nothing; **Refresh** writes a
-new one.
+**What it is (2026-11-20; a diagnostic read since 2026-11-30).** The *Trend
+summary* card between the tiles and the chart on Point Explorer. Collapsed
+until pressed. It answers *what does this trend say about how the equipment
+is running, should anyone be concerned, and what should they look at next* -
+for controls engineers, technicians and site engineers - in this order:
+code's own line on the data when it is poor or has gaps; an assessment
+(*Normal*, *Worth a look*, *Concerning*, *Inconclusive*); a one-sentence
+headline; what was seen and what it means; possible causes, each labelled
+*Observed*, *Likely*, *Possible* or *Cannot tell*; what to check; what the
+data cannot show; the numbers behind it (folded); and **Based on** - the
+related points it read, each with *+ chart* to add it to the chart. A normal
+point is its label and one sentence. Any module user can ask. Every call is a
+row in `bas_trend_summaries` with its tokens and cost, summed on **Reports →
+Usage** (and Settings → Usage) under *Trend summaries*. **Refresh** writes a
+new one. With more than one line on the chart a summary already written stays
+and says which line it describes; a new one needs one line.
+
+**How it is built** (`lib/modules/bas/trend-summary/`): code computes a facts
+packet (`facts.ts`) over the point and up to six **related points chosen by
+rule** (`related.ts`, the `RELATED_ROLES` table: the setpoint partner and the
+command/status partner from the role vocabulary, then relevant roles on the
+same equipment, on the parent equipment, and outdoor air) for this period and
+the one before it. The model is given only that packet and interprets it. Every
+judgement threshold is the reports engine's, imported (comfort band, discharge
+air band, static tolerance, airflow fraction, at-full and closed lines, the
+short-cycling limit, the persistence rule, the 80% coverage floor). Occupied
+against unoccupied is computed only when the building has occupied hours in
+Settings. A point with no role is described, never diagnosed.
 
 | The card says | Cause | Fix |
 |---|---|---|
 | *not configured* | `ANTHROPIC_API_KEY` (the BAS module's key, the Analyze tab's) is not set in the container | As for Analyze: *Secrets set by hand in Key Vault*. |
-| *withheld: it used numbers that are not in the data (…)* | The model wrote a number twice that is not in the stats it was given. The reply is refused, never shown; both calls are metered | Refresh once. If it keeps happening on one point, the stats are probably too thin to describe - read the chart. |
-| *could cost about $…, over the module's safety ceiling* | The estimate (two calls at most) is over the dollars of the Reports safety ceiling | Reports → Usage → Safety ceiling (module admins). |
+| *withheld: it used numbers that are not in the data (…)* | The model wrote, twice, a number that is not in the facts it was given. Never shown; both calls metered | Refresh once. If it keeps happening on one point, read the chart and the related points directly. |
+| *withheld: it used points that are not in the data (…)* | A check named a point that is not the point, a related point, or one trended and not used | Refresh once. |
+| *withheld: it used statements about a schedule this building does not have set* | The building has no rows in `bas_site_occupancy`, so nothing may be said about occupied or unoccupied hours, schedules, setback or weekends - and the model said it twice. Point names are exempt (the office's `Occupied` point) | If the building has a schedule, enter its hours (Settings → General → the building's row → *Occupied hours*); the occupied/unoccupied split is then computed. Otherwise Refresh. |
+| *Data quality is poor* first, then *Inconclusive* | Readings cover less than the reports' 80% of the period (an interval trend by the page's own missing share; a change-of-value trend by the collector's recorded gaps), or the value is stuck, or a reading is outside physical range. A gap is the collector receiving nothing, never the equipment stopping, and poor data is never called *Normal* | Collection Health and the breaks list under the chart; ask for a period with readings. |
+| *Based on this point alone.* | The point has no role, or nothing on its equipment, its parent or the building carries a relevant role and is shown and collected | Settings → Points: give the point a role and equipment, and the related points theirs. |
+| A point you expected under *Based on* is not there | It is hidden, not collected, has no role, is on other equipment, or the cap of six took it (it is then in the facts as trended and not used, and the summary may suggest plotting it) | Settings → Points; the rules are `RELATED_ROLES` in `related.ts`. |
+| The summary says a role *is not trended* that is | That point is hidden, not collected, or not on the equipment (or its parent) with that role - the rules see only shown, collected points with a role | Settings → Points. |
+| *No serving unit is recorded for …* | The equipment has no parent, so the serving unit's roles were not looked for | Settings → Points → the equipment panel: set the parent. |
+| *+ chart* is missing beside a related point | It is already on the chart, or the chart has six lines | — |
+| *could cost about $…, over the module's safety ceiling* | The estimate (two calls at most, each at the reply ceiling) is over the dollars of the Reports safety ceiling | Reports → Usage → Safety ceiling (module admins). |
 | *Six summaries a minute is the limit* | Per person, in memory, like Analyze. A cached summary does not count | Wait the seconds it names. |
 | *A text point has no trend to summarise* | The point's readings are strings | — |
 | *The model service …* | Rate limited, unreachable, key rejected | As for Analyze. |
 
-**The number check.** The model may use only numbers that appear in the stats
-(or the same numbers rounded); `inventedNumbers` in
-`lib/modules/bas/trend-summary/narrator.ts` checks every reply. A reply that
-fails is sent back once naming the numbers, then withheld.
+**The checks.** Every text field of a reply is checked before it is shown
+(`violationsIn` in `narrator.ts`): numbers must appear in the facts (or the
+same numbers rounded), a check's point must be one in the facts, and with no
+occupied hours set nothing may speak of a schedule. A reply that fails is sent
+back once naming what is wrong, then withheld. What passes is normalised:
+*Normal* keeps its headline and nothing else, poor data cannot be *Normal*, a
+point with no role gets no causes, and each list is capped.
+
+**The cache.** A stored summary is served for the same point, range and newest
+reading only when its **signature** matches - the prompt version
+(`TREND_SUMMARY_VERSION`), the point's role, whether occupied hours are set,
+and the related points by id. It rides in the row's `stats` JSON, beside the
+facts as sent. A summary written before 2026-11-30 has no signature and is
+never served. A new reading on a related point does not make the summary stale
+(the point's own newest reading does); Refresh does.
+
+**What one costs** (measured 2026-11-30 on fixtures, `claude-opus-5-5`, medium
+effort): about $0.02 for a normal point and $0.035-0.045 when there are
+findings, against $0.012-0.020 for the descriptive summary it replaced - about
+twice. Low effort measured $0.022-0.028 with findings but missed a cause the
+related points showed, so it is not used. `WHY-ITS-BUILT-THIS-WAY.md` § 98.
 
 ---
 
@@ -10995,7 +11039,7 @@ as it always did. `lib/modules/bas/chart-lines.ts` is every rule below.
 | *One chart holds 6 lines; the rest of the link's points were left off.* | A hand-edited URL with more than five `compare` entries | — |
 | *Averaged to one point per … With N lines on the chart, each is drawn reading by reading up to … readings* | **The draw budget is the chart's, shared.** The raw cap (10,000, `range.ts`) was measured for one line; six lines each held to it would put 60,000 points on one chart, where the measurement found a 2.7 s hang. Each line is raw up to 10,000 / lines and bucketed past it. The legend says *… averages* on any other line that was bucketed; only the first line draws its lowest-to-highest band | Fewer lines, or a shorter range, for every reading |
 | The tiles, Data health, the breaks and the gaps table do not change when a line is added | By design. They describe the first line and say so (*The tiles are showing …*, *showing …* under the breaks, *Known data gaps for …*) | Remove the first line from the legend to make the next one the tiles' line |
-| *Explain this trend* is greyed with several lines | A summary is written from one point's numbers | Plot one point |
+| *Explain this trend* is greyed with several lines | A summary is written from one point's numbers. One already written stays, and says it describes the first line - so *+ chart* on its *Based on* line does not take it away | Plot one point for a new one |
 | The line colours | Slot 0 is the module's cyan, slot 1 compare mode's purple, then pink, gold, teal and the neutral ink - the decorative inks, never red (an alarm) or maroon (the gap bands). No four brand inks clear the colour-blind separation floor beside cyan and purple, so every line past the second is **also dashed** in its own pattern. A colour follows its line: removing a line leaves its slot empty and nobody else changes colour. Removing the *first* line moves the next one into slot 0, and that one line becomes cyan | — |
 | *The lines come from N JACEs, and each is stamped by its own station's clock* | Lines from different stations. Nothing corrects for a station's clock offset (*A BAS station's clock is wrong*); the PHBoffice JACE is about 22 minutes ahead, so its events sit that far right of another station's | Read across stations with that in mind |
 
