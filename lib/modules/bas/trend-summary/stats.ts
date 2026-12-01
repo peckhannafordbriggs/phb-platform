@@ -195,9 +195,15 @@ export function longestRuns(
   samples: readonly TrendSample[],
   range: { fromMs: number; toMs: number },
   timezone: string,
-): { rise: TrendRun | null; fall: TrendRun | null } {
+): {
+  rise: TrendRun | null;
+  fall: TrendRun | null;
+  /** The two runs as instants, for reading other points over the same stretch; never sent to the model. */
+  riseWindow: { start: number; end: number } | null;
+  fallWindow: { start: number; end: number } | null;
+} {
   const span = range.toMs - range.fromMs;
-  if (span <= 0) return { rise: null, fall: null };
+  if (span <= 0) return { rise: null, fall: null, riseWindow: null, fallWindow: null };
   const step = span / SMOOTHING_STEPS;
   const bins: Array<{ tsMs: number; value: number } | null> = [];
   for (let i = 0; i < SMOOTHING_STEPS; i++) bins.push(null);
@@ -217,6 +223,7 @@ export function longestRuns(
 
   type Bin = { tsMs: number; value: number };
   const at = (k: number): Bin | null => bins[k] ?? null;
+  const windows: { rise: { start: number; end: number } | null; fall: { start: number; end: number } | null } = { rise: null, fall: null };
   const best = (direction: 1 | -1): TrendRun | null => {
     let bestRun: { start: Bin; end: Bin } | null = null;
     // One monotonic stretch, bins from..to. Leading and trailing flat steps
@@ -252,6 +259,7 @@ export function longestRuns(
     }
     if (bestRun === null) return null;
     const run: { start: Bin; end: Bin } = bestRun;
+    windows[direction === 1 ? "rise" : "fall"] = { start: run.start.tsMs, end: run.end.tsMs };
     return {
       from: formatLocal(run.start.tsMs, timezone),
       to: formatLocal(run.end.tsMs, timezone),
@@ -262,7 +270,9 @@ export function longestRuns(
     };
   };
 
-  return { rise: best(1), fall: best(-1) };
+  const rise = best(1);
+  const fall = best(-1);
+  return { rise, fall, riseWindow: windows.rise, fallWindow: windows.fall };
 }
 
 export function computeTrendStats(input: TrendStatsInput): TrendStats {

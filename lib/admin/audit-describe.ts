@@ -1069,6 +1069,27 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
     const name = stringField(meta, "name");
     return `${actor} removed ${name ?? "a file"} from a draft`;
   },
+
+  /**
+   * Needs Review. "To Trash", never "deleted": the note is still in the
+   * SharePoint folder, and a sentence that said otherwise would send somebody
+   * looking for a deletion that did not happen.
+   */
+  "review.note_set_aside": ({ actor, meta }) => {
+    const reason = stringField(meta, "reason");
+    const itemId = stringField(meta, "itemId");
+    const which = itemId === null ? "a Needs Review note" : `the Needs Review note ${itemId}`;
+    if (reason === "replied") {
+      return `${actor} sent a reply from ${which}, which moved it to Trash as replied`;
+    }
+    const why = reason === "done" ? " as done (no action needed)" : "";
+    return `${actor} moved ${which} to Trash${why}`;
+  },
+
+  "review.note_restored": ({ actor, meta }) => {
+    const itemId = stringField(meta, "itemId");
+    return `${actor} restored ${itemId === null ? "a Needs Review note" : `the Needs Review note ${itemId}`} from Trash`;
+  },
 };
 
 /**
@@ -1250,6 +1271,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "mail.draft_created": "Draft created",
   "mail.attachment_added": "Attachment added",
   "mail.attachment_removed": "Attachment removed",
+  "review.note_set_aside": "Needs Review note moved to Trash",
+  "review.note_restored": "Needs Review note restored",
 };
 
 /** The label for one action, or the raw name when it is not a known action. */

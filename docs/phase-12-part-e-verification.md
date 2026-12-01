@@ -37,7 +37,9 @@ compared under the prefix rule) and not EQUIVALENT. The window's bar is the
 laptop's engine on the day, which is what the live replays compare.
 
 **The one external dependency.** Request 6, the reader app registration
-(`runbook.md` → *What to ask IT for*), sent 2026-10-29. Status: *(fill in)*.
+(`runbook.md` → *What to ask IT for*), sent 2026-10-29. Status: landed - the
+reader probe, run as the app from inside Azure on 2026-11-30, read the live
+folder and was refused a write (Day one below).
 
 **The floor. [decision]** Five laptop weekdays after the first clean batch,
 by the owner's decision of 2026-11-30 - ten until then (plan § 14 item 6) -
@@ -58,13 +60,69 @@ that preceded it. Date, the copy's root, the image tag, the first report's
 housekeeping lines: live items changed during the read, the first hand-run
 read of the live Bid Tracker with its three fields before and after.)*
 
+**2026-11-30 - the first read was refused, and the read became a
+download.** Run once as the reader app from inside Azure, with the feed's
+own `LiveReader` (a manual job, deleted after), the workbook-API read of
+both trackers was refused on its first call: `403 AccessDenied`, *Could not
+obtain a WAC access token* (Graph request ids `9b7944bc-6b57-4096-bba0-4d11ffbb5e46`
+for `Bid Tracker.xlsx`, `e7e78e44-4447-4450-866c-e73f836258de` for the
+master). The token was the reader's (`Files.SelectedOperations.Selected`,
+`Sites.Selected`). Nothing inside either workbook was read, and the four
+fields were identical at 15:59 UTC, before (16:19), straight after and
+eight minutes after (16:27):
+
+| | `eTag` | `cTag` | `lastModifiedDateTime` | size |
+|---|---|---|---|---|
+| `Bid Tracker.xlsx` | `{ABD78003-158E-41C6-BBA5-75E7727F7D2A},117` | `c:{ABD78003-158E-41C6-BBA5-75E7727F7D2A},103` | 2026-11-19T13:35:49Z (`changeorder`) | 19,931 |
+| master tracker | `{CAC59DE5-53BD-497F-91BD-709498774A70},3` | `c:{CAC59DE5-53BD-497F-91BD-709498774A70},3` | 2026-07-10T14:03:16Z | 31,470 |
+
+The owner's decision the same day: the reader downloads each tracker and
+reads its tables in memory (plan § 2c step 3; prohibition 4 and
+`docs/02` reworded). The read in the table below is that one.
+
+**2026-11-30 - the download read passed, after a one-time tag bump on
+the master.** The same manual job, re-created with the image built from
+`phb-co-engine` `main` at #22 (`phb-co-engine:part-e-shadow-a152a99`),
+run twice:
+
+- **18:35 UTC - stopped on a change.** Both workbooks were downloaded and
+  their tables read: `COTracker` on sheet *Bid Tracker*, `A1:V38`, the 22
+  headers, 37 rows (15 with a value), two rows beginning `ZZ` (the
+  pre-platform test rows Phase 11 records) and none `ZZTEST`; the master's
+  four tables `ActiveBids` (`A2:S18`), `FutureEstimates` (`A20:J25`), `TBD`
+  (`A28:J31`) and `FutureOpps` (`A1:P21`). `Bid Tracker.xlsx` was
+  unchanged. The master's `eTag` and `cTag` both moved from `,3` to `,4`
+  within two seconds of its download (18:35:49 → 18:35:51), with
+  `lastModifiedDateTime`, size and `lastModifiedBy` unchanged, and the job
+  stopped with `VERDICT TRACKER CHANGED` (exit 2), as it is built to. A
+  read of both items' version history afterwards (metadata and
+  `/versions` only, with a person's token) found the master still at its
+  one version, 1.0 of 2026-07-10, and `Bid Tracker.xlsx` still at 70.0 of
+  2026-11-19 by `changeorder`: nobody saved either file.
+- **19:27 UTC - `VERDICT PASS`, exit 0.** The same downloads, the same
+  tables and counts, and all four fields on both items unchanged straight
+  after and 480 seconds after (19:35:57); eight `GET` requests.
+
+**The bump, explained - inferred, not proven.** The master had not had
+its content served to an app before: its tags held at `,3` at 15:59, 16:19
+and 16:27, when only its metadata was read. SharePoint does its own
+processing on an Office file the first time its content is served, and
+that moves the item's two internal tags without a save, a new modified
+time or a new version. A person or a flow writing in those two seconds
+would have left a version and a modified time, and neither moved. No
+content hash was held from before, so whether the bytes changed is not
+known; if they did, it was without the size or the modified time
+changing. The second download moved nothing, so this was a one-time effect
+of the first, and the feed's fingerprint was left as it is: a tag that
+moves on a later read is a STOP like any other change.
+
 | | |
 |---|---|
-| Grant landed | |
-| First hand-run tracker read: `eTag` / `cTag` / `lastModifiedDateTime` before → after | |
-| Phase 11 table-binding check repeated | |
-| Copy root, README deletion date | |
-| Image | |
+| Grant landed | Proved 2026-11-30 by the reader probe (the live folder read, a write refused) |
+| First hand-run tracker read: `eTag` / `cTag` / `lastModifiedDateTime` before → after | 2026-11-30 19:27-19:35 UTC, unchanged on both: `Bid Tracker.xlsx` `,117` / `,103` / 2026-11-19T13:35:49Z; master `,4` / `,4` / 2026-07-10T14:03:16Z. PASS. The 18:35 run's one-time `,3` → `,4` on the master is above |
+| Phase 11 table-binding check repeated | 2026-11-30, by the owner after the 19:27 run: `Bid Tracker.xlsx` opened in the browser, nothing edited, the Table Design tab appears in the table. The job's `COTracker` line is the same table seen from the downloaded file |
+| Copy root, README deletion date | `/phb-co-engine scratch/part-e-shadow-2026-11-30`, created 2026-11-30 20:55 UTC with `--init`; README: *DELETE THIS FOLDER ON 2027-01-15* |
+| Image | `phb-co-engine:part-e-shadow-a152a99` (engine `main` at #22), digest `sha256:d8454837932cc97d6e6546600d6483434522edb7340b75a3a37b537c1459e088` |
 | `enableCoShadow` deployed | |
 | First clean batch | |
 

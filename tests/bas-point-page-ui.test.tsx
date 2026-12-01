@@ -203,8 +203,36 @@ describe("the breaks, said once", () => {
 describe("the trend summary card", () => {
   const result: TrendSummaryResult = {
     state: "written",
-    summary: "The space swung between 68 °F and 74 °F each day. One break of 3.2 h is worth a look.",
+    diagnosis: {
+      assessment: "worth_a_look",
+      headline: "The space runs warm most afternoons while its damper is already wide open.",
+      findings: [
+        {
+          seen: "V4_22/SpaceTemp sat more than 2 °F over V4_22/SpaceTempSp for 34% of the week.",
+          meaning: "The box is asking for more cooling than it is getting.",
+          mattersFor: "comfort",
+          couldBeNormal: "possibly",
+          normalIf: "a hot week with the air handler at its limit",
+        },
+      ],
+      causes: [
+        { cause: "The supply air from the air handler may be too warm to cool the space.", evidence: "likely" },
+        { cause: "The airflow sensor may read high, so the box delivers less air than it thinks.", evidence: "cannot_tell" },
+      ],
+      checks: [
+        { check: "Compare the discharge air with the supply air while the damper is at full.", point: "V4_22/DischAirTemp" },
+        { check: "Airflow on this box is not trended; add it to tell air from temperature.", point: null },
+      ],
+      limitations: ["The air handler's cooling valve is not among the points read."],
+      evidence: [{ label: "Outside ±2 °F of setpoint", value: "34% of the week" }],
+    },
     message: null,
+    dataQuality: { verdict: "good", note: null },
+    limitations: ["Occupied hours are not set for this building, so nothing here can say whether it should run at night or at weekends."],
+    basedOn: [
+      { pointId: "44", name: "V4_22/SpaceTempSp", role: "Zone temperature setpoint", relationship: "setpoint" },
+      { pointId: "45", name: "V4_22/DamperPos", role: "VAV damper command", relationship: "same equipment" },
+    ],
     rangeFrom: new Date(FROM).toISOString(),
     rangeTo: new Date(TO).toISOString(),
     timezone: "America/New_York",
@@ -213,33 +241,100 @@ describe("the trend summary card", () => {
     cached: false,
     costUsd: 0.0123,
     model: "claude-opus-5-5",
-    stats: null,
+    facts: {} as TrendSummaryResult["facts"],
   };
+  const q = (host: HTMLElement, id: string) => host.querySelector(`[data-testid="${id}"]`);
 
-  it("asks for nothing until Explain this trend is pressed, then shows the sentences, the range covered, and Refresh", async () => {
+  it("asks for nothing until pressed, then shows the assessment, headline, findings, causes with their evidence, checks, limits and Based on", async () => {
     const request = vi.fn(async () => result);
-    const host = await mount(createElement(TrendSummaryCard, { data: payload(), request }));
+    const onAdd = vi.fn();
+    const host = await mount(createElement(TrendSummaryCard, { data: payload(), request, onAdd }));
     expect(request).not.toHaveBeenCalled();
-    expect(host.querySelector('[data-testid="bas-trend-summary-body"]')).toBeNull();
+    expect(q(host, "bas-trend-summary-body")).toBeNull();
     const button = host.querySelector<HTMLButtonElement>('[data-testid="bas-explain-trend"]')!;
     expect(button.textContent).toBe("Explain this trend");
 
     await act(async () => button.click());
     expect(request).toHaveBeenCalledWith({ point: "1", days: 7, refresh: false });
-    expect(host.querySelector('[data-testid="bas-trend-summary-body"]')?.textContent).toContain("One break of 3.2 h");
-    expect(host.querySelector('[data-testid="bas-trend-summary-meta"]')?.textContent).toMatch(/^Covers .+ – .+ · written .+ · \$0\.0123 · numbers checked against the data$/);
+    expect(q(host, "bas-trend-summary-assessment")?.textContent).toBe("Worth a look");
+    expect(q(host, "bas-trend-summary-headline")?.textContent).toBe(result.diagnosis!.headline);
+    expect(q(host, "bas-trend-summary-findings")?.textContent).toContain("matters for comfort · possibly normal: a hot week");
+    const causes = [...host.querySelectorAll('[data-testid="bas-trend-summary-causes"] li')].map((li) => li.textContent);
+    expect(causes).toEqual([
+      "LikelyThe supply air from the air handler may be too warm to cool the space.",
+      "Cannot tellThe airflow sensor may read high, so the box delivers less air than it thinks.",
+    ]);
+    expect(q(host, "bas-trend-summary-checks")?.textContent).toContain("(V4_22/DischAirTemp)");
+    // Code's limits first, then the model's.
+    const limits = [...host.querySelectorAll('[data-testid="bas-trend-summary-limitations"] li')].map((li) => li.textContent);
+    expect(limits).toEqual([result.limitations[0], result.diagnosis!.limitations[0]]);
+    expect(q(host, "bas-trend-summary-evidence")?.textContent).toContain("34% of the week");
+    expect(q(host, "bas-trend-summary-based-on")?.textContent).toMatch(
+      /^Based on this point and V4_22\/SpaceTempSp \(setpoint\)\+ chart and V4_22\/DamperPos \(vav damper command\)\+ chart\.$/,
+    );
+    expect(q(host, "bas-trend-summary-meta")?.textContent).toMatch(
+      /^Covers .+ – .+ · written .+ · \$0\.0123 · numbers and point names checked against the data$/,
+    );
+    expect(q(host, "bas-trend-summary-data-quality")).toBeNull();
+
+    // "+ chart" adds the related point through the chart's own Add point.
+    const add = host.querySelectorAll<HTMLButtonElement>('[data-testid="bas-trend-summary-add-related"]');
+    await act(async () => add[1]!.click());
+    expect(onAdd).toHaveBeenCalledWith("45");
 
     const refresh = host.querySelector<HTMLButtonElement>('[data-testid="bas-trend-summary-refresh"]')!;
     await act(async () => refresh.click());
     expect(request).toHaveBeenLastCalledWith({ point: "1", days: 7, refresh: true });
   });
 
+  it("shows a normal point as its label and one sentence, and nothing else", async () => {
+    const normal: TrendSummaryResult = {
+      ...result,
+      limitations: [],
+      diagnosis: { assessment: "normal", headline: "The space held its setpoint all week.", findings: [], causes: [], checks: [], limitations: [], evidence: [] },
+    };
+    const host = await mount(createElement(TrendSummaryCard, { data: payload(), request: vi.fn(async () => normal) }));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="bas-explain-trend"]')!.click());
+    expect(q(host, "bas-trend-summary-assessment")?.textContent).toBe("Normal");
+    for (const id of ["findings", "causes", "checks", "limitations", "evidence"]) expect(q(host, `bas-trend-summary-${id}`), id).toBeNull();
+  });
+
+  it("leads with code's word on poor data, before the headline", async () => {
+    const poor: TrendSummaryResult = {
+      ...result,
+      dataQuality: { verdict: "poor", note: "Readings cover 38% of this period; the reports need 80% to judge." },
+      diagnosis: { ...result.diagnosis!, assessment: "inconclusive", headline: "Too little data to judge this week." },
+    };
+    const host = await mount(createElement(TrendSummaryCard, { data: payload(), request: vi.fn(async () => poor) }));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="bas-explain-trend"]')!.click());
+    const note = q(host, "bas-trend-summary-data-quality")!;
+    const headline = q(host, "bas-trend-summary-headline")!;
+    expect(note.textContent).toBe("Data quality is poor. Readings cover 38% of this period; the reports need 80% to judge.");
+    expect(note.compareDocumentPosition(headline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("says why when there is no summary, and never shows a withheld one", async () => {
-    const request = vi.fn(async () => ({ ...result, state: "withheld" as const, summary: null, message: "The summary was withheld: it used numbers that are not in the data (88.8)." }));
+    const request = vi.fn(async () => ({
+      ...result,
+      state: "withheld" as const,
+      diagnosis: null,
+      message: "The summary was withheld: it used numbers that are not in the data (88.8).",
+    }));
     const host = await mount(createElement(TrendSummaryCard, { data: payload(), request }));
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="bas-explain-trend"]')!.click());
     expect(host.textContent).toContain("withheld");
-    expect(host.textContent).not.toContain("88.8 °F");
+    expect(q(host, "bas-trend-summary-headline")).toBeNull();
+  });
+
+  it("keeps a summary already written when a related point is added to the chart, and says which line it describes", async () => {
+    const data = payload();
+    const host = await mount(createElement(TrendSummaryCard, { data, request: vi.fn(async () => result), lines: 1 }));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="bas-explain-trend"]')!.click());
+    const root = roots[roots.length - 1]!.root;
+    await act(async () => root.render(createElement(TrendSummaryCard, { data, request: vi.fn(), lines: 2 })));
+    expect(q(host, "bas-trend-summary-headline")?.textContent).toBe(result.diagnosis!.headline);
+    expect(q(host, "bas-trend-summary-first-line")?.textContent).toBe("This describes V4_22/SpaceTemp, the first line on the chart.");
+    expect(q(host, "bas-trend-summary-refresh")).toBeNull();
   });
 });
 

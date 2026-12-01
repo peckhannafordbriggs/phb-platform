@@ -13,6 +13,7 @@ import {
 } from "@/lib/modules/change-orders/review/match";
 import type { ReviewNote } from "@/lib/modules/change-orders/review/notes";
 import { withReview } from "@/lib/modules/change-orders/review/route-helpers";
+import { purgeExpired, readNoteStates } from "@/lib/modules/change-orders/review-lifecycle/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,7 +55,15 @@ export async function GET(
     const { noteId } = await params;
     const note = await service.readNote(noteId);
     const mailbox = await findMailboxMessage(note);
-    return ok({ note, mailbox });
+
+    // Where the note stands in the platform's own lifecycle, so the pane
+    // offers Trash and Done for a note in the main list and Restore for one
+    // in Trash. Never written to SharePoint; see review-lifecycle.
+    const now = new Date();
+    await purgeExpired(undefined, now);
+    const lifecycle = (await readNoteStates([note.id], now)).get(note.id) ?? { status: "active" };
+
+    return ok({ note, mailbox, lifecycle });
   });
 }
 

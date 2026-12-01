@@ -7,6 +7,7 @@ import {
   assertDraftNotLockedByAnother,
   releaseDraftLock,
 } from "@/lib/modules/change-orders/mail/draft-locks";
+import { settleSentReplyDraftSafely } from "@/lib/modules/change-orders/review-lifecycle/store";
 import { draftSendSchema } from "@/lib/validation/draft";
 
 export const runtime = "nodejs";
@@ -85,11 +86,22 @@ export async function POST(
     // The draft no longer exists, so neither should its lock.
     await releaseDraftLock(messageId, viewer.id);
 
+    /**
+     * A reply started from a Needs Review note moves that note to Trash as
+     * `replied` (2026-12-01). AFTER the send and its audit row, and unable to
+     * fail this response: the message has gone whatever happens here, and an
+     * error now would read as "not sent" and invite a second send. Only the
+     * platform's own table changes - nothing in SharePoint, nothing in the
+     * mailbox. Null for every draft no note started.
+     */
+    const reviewNote = await settleSentReplyDraftSafely(messageId, viewer.id, ROUTE);
+
       return ok({
         sent: true,
         subject: sent.subject,
         to: sent.to,
         cc: sent.cc,
+        reviewNote,
       });
     },
     async () => {

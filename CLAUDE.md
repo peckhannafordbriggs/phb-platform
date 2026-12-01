@@ -110,8 +110,10 @@ Violating any of these can break a production pipeline PH+B runs on daily.
 2. **Never modify, disable, re-authorize, or export any Power Automate flow.**
 3. **Never write these filenames anywhere:** `scrub_result.json`, `vendor_drafts.json`,
    `transfer_ready.json`, `classification_result.json`. They are live flow triggers.
-4. **Never write `Bid Tracker.xlsx`** with a script or library. Read-only, and only
-   through the Graph workbook API.
+4. **Never write `Bid Tracker.xlsx`** with a script or library. Read-only: code reads it
+   by downloading its bytes and reading its tables in memory, never saved back. (Until
+   2026-11-30: "only through the Graph workbook API". The workbook API refused a
+   folder-scoped app-only read, and a download writes nothing.)
 5. **Never "fix" the SharePoint path spelling.** It is `CO Managment Process` — one A.
    Every flow depends on the literal string.
 6. **Never bind anything to an individual person's account** — repo, subscription, app
@@ -1260,7 +1262,8 @@ right on all three: the FP reference was put on the live app by hand on 4-5
 November (Karthik, then the owner renaming it) under the runbook's own steps,
 and the parameters-file step was missed; the Needs Review three stay blank by
 decision, because the registration (client id in `HANDOVER.md`) has no
-federated credential yet; the probes were retyped in the portal, and the
+federated credential yet (both resolved 2026-11-30, see *Needs Review*
+below); the probes were retyped in the portal, and the
 route is on `main`, in the live image and answered 200 live. **A by-hand
 change to the container app is drift until the parameters file says the same
 thing.** Also found: the owner's parameters file carried a stale
@@ -1325,6 +1328,12 @@ folder on 2026-10-21 held 14 notes and ONE item folder - ten notes have no
 item folder anywhere, which is why the email comes from the mailbox and why
 "has an item folder" is shown as a fact rather than assumed.
 `WHY-ITS-BUILT-THIS-WAY.md` § 69; `runbook.md` → *Needs Review*.
+**Request 5 complete, 2026-11-30:** the federated credential (added
+2026-11-19, subject `phbplat-prod-identity`) and the folder grant are both
+confirmed live - as the app, read 200, write 403, parent 404 - and the three
+template parameters are in the owner's parameters file, **not yet
+deployed**; the tab goes live at the next template deployment.
+`docs/needs-review-verification.md`.
 **The two secure template parameters are optional, and omitted means unchanged
 (2026-10-21).** `postgresAdminPassword` and `authSecret` in `infra/main.bicep`
 default to empty; empty or whitespace leaves the server's administrator
@@ -2088,6 +2097,65 @@ is never a copy of AHU_7's: equipment must match. Audit rows carry `rule` and
 `test`. `WHY-ITS-BUILT-THIS-WAY.md` § 97; `runbook.md` → *A point was hidden
 automatically as a duplicate copy*.
 
+**"Explain this trend" reads the equipment, not the chart (2026-11-30).**
+The Point Explorer card answers how the equipment is running, whether to be
+concerned and what to check next: an assessment (*Normal*, *Worth a look*,
+*Concerning*, *Inconclusive*), a headline, findings, causes each labelled
+*Observed* / *Likely* / *Possible* / *Cannot tell*, checks naming real points,
+limitations, and *Based on* with *+ chart* per related point. **Code detects,
+the model interprets**: `lib/modules/bas/trend-summary/facts.ts` computes the
+packet - data quality first, time at full or closed, state changes and Q15
+starts, reversals, the previous period, and per related point setpoint
+tracking, command against status, output at full while off setpoint, heating
+and cooling together - with **every threshold imported from the reports
+engine**, none written here. **Related points by rule** (`related.ts`,
+`RELATED_ROLES`): vocabulary partners, then relevant roles on the equipment,
+its parent and outdoor air, at most six, hidden and inactive never; a missing
+role is "not trended" only if that kind of unit could have it. Occupied
+against unoccupied only when `bas_site_occupancy` has rows; otherwise a word
+check withholds any schedule talk. Numbers and point names in the reply are
+checked as before; *Normal* is the headline alone; poor data is never
+*Normal*. The cache key adds a signature (prompt version, role, schedule,
+related ids) in the row's `stats` JSON - **no migration**; older rows are
+never served. Coverage uses the page's interval rule, not `computeCoverage`,
+so an unmeasured CEI point is not "100% covered" across a hole. About twice
+the old cost per summary at medium effort (measured; low effort missed a
+cause). `WHY-ITS-BUILT-THIS-WAY.md` § 98; `runbook.md` → *"Explain this
+trend" says not configured, withheld, over the ceiling, or six a minute*.
+**Needs Review, Phase 2 - replies and a lifecycle, all platform-side
+(2026-12-01).** The note's email, already rendered by the Mailbox tab's pane,
+gained *Reply*, *Reply all* and *Forward*: the mailbox's own respond route,
+told which note it came from and checking it against the folder BEFORE
+Exchange creates the draft, then the Phase 6 editor and send route - one
+editing surface, one send path, no Move or Delete for the email here. A note
+can be trashed or marked done from the pane (top right) or a selection in the
+list; it leaves the main list and the tab's count for ONE Trash view, labelled
+*Trashed*, *Done (no action needed)* or *Replied*, with days left and
+*Restore*. A sent reply or reply-all moves its note to Trash as `replied`,
+AFTER the send and its `mail.sent` row and never able to fail the send's
+answer (`review.reply_settle_failed` if it does); a forward leaves the note,
+by decision (`MODES_THAT_MARK_REPLIED`). **SharePoint is still only read**:
+two new tables, `co_review_note_states` and `co_review_reply_drafts`, keyed by
+the note's drive item id, holding an id, a reason, who and when - never note
+text; the one POST route (`/review/lifecycle`) asks SharePoint only which notes
+exist; `replied` cannot be claimed by a caller. **Purge**: fifteen days after a
+note entered Trash its entry is cleared to an id-only row (CHECK-held) that
+keeps the note out of both lists for good, because the note is still in the
+folder; it runs at the start of every Needs Review request and every read
+applies the cut-off, with no job. Audited as `review.note_set_aside` /
+`review.note_restored`. The tab's blurb now says replies are real email.
+Same branch: **the reading pane keeps what Outlook draws** - borders in any
+part order, Outlook's length spellings, `background` as a lone colour,
+`<font>` / `<center>` and checked table attributes, and the message's own
+simple stylesheet rules applied as inline style through the same allowlist
+(`mail/message-styles.ts`); `opacity`, positioning and anything that can name a
+URL still refused. Measured on 135 real messages; the Bulletin 18 thread the
+request named does not exist in `changeorder@` (newest message 2026-11-18),
+so RFI 267.1 of 29 October stood in. `WHY-ITS-BUILT-THIS-WAY.md` §§ 99-100;
+`runbook.md` -> *A note disappeared from the Needs Review list*, *A reply was
+sent from a note and the note did not move to Trash*, *A message looks
+different in the pane than in Outlook*.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---
@@ -2199,6 +2267,7 @@ either anywhere else — point at them.
 | `docs/KB-P0-P1.md` | **Knowledge Base: decisions, scope, the index schema, the phase plan** and the access still to request |
 | `docs/12-ai-layer-inventory.md` | **Phase 12: what the change-order engine reads, writes and decides.** The input to every later part |
 | `docs/13-needs-review.md` | **The `_needs_review` folder, in plain language:** what a note is, why items land there, the routine for working one, and the 2026-10-21 flow fix. The reference the Needs Review tab is built against |
+| `docs/needs-review-verification.md` | **The Needs Review tab's access, checked live:** the federated credential read from Entra, the folder grant proven as the app on 2026-11-30 (read 200, write 403, parent 404, with request ids), the parameter values, and what is left to check after the deployment |
 | `docs/DESIGN-BRIEF.md` | The redesign brief as issued, plus what the build actually chose where the two differ |
 | `docs/phase-1-verification.md` | Manual verification record |
 | `docs/phase-8-verification.md` | What Exchange actually did for the email actions |

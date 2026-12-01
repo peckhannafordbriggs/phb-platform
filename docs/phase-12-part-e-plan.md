@@ -202,6 +202,22 @@ disturb (prohibition 4; `docs/02-existing-co-system.md` → *Excel rules*). So:
    made **only if that first read changes anything**, and it is a one-line
    change to `CLAUDE.md`'s prohibition 4 wording, made in the open, not a
    quiet one.
+   **[decision, 2026-11-30 - the switch is made]** for a reason the
+   decision above did not foresee: the first read could not change
+   anything because it read nothing. Run as the reader app from inside
+   Azure (a one-off job on the feed's own `LiveReader`), it was refused on
+   the first workbook-API call for both trackers with `403 AccessDenied`,
+   *Could not obtain a WAC access token*; the four fields were unchanged
+   straight after and eight minutes after. Excel for the web would not act
+   on the reader's folder-scoped, app-only grant, while the reader probe of
+   the same day downloaded files under it. So the reader downloads each
+   tracker (`GET /content`, after its metadata) and reads the tables in
+   memory with `tables_from_xlsx` - D0's capture shape exactly, writing
+   nothing, opening no workbook session - and `recheck()` still measures
+   every run. Prohibition 4 and `docs/02` were reworded the same day, in
+   the open. Step 1's rehearsal on a renamed copy is moot for the reader;
+   the cutover's `GraphWorkbookTrackers`, the engine app's path, takes the
+   same change on the cutover branch (`docs/PHASE-14.md`).
 
 Two facts about the workbook API to carry: list operations are not
 paginated and cap around 256 rows (`docs/02`); `COTracker` is 32 rows plus
@@ -696,7 +712,8 @@ started the same day.
    `CO Managment Process` (§ 2a as written).
 2. **Bid Tracker:** the workbook API, measured on the first read; switch
    to download-and-read-in-memory **only if that read changes anything**
-   (§ 2c step 3).
+   (§ 2c step 3). **Superseded 2026-11-30:** the switch is made - the
+   workbook API refused the reader's first read outright (§ 2c step 3).
 3. **Scope:** both halves (§ 4).
 4. **Jobs:** in the Bicep behind `enableCoShadow` (§ 5).
 5. **Synthetic:** *exercised synthetically* accepted, recorded honestly;

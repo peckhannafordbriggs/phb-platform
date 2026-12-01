@@ -199,6 +199,7 @@ most likely to be reported as bugs.
 | **"That message is no longer here"** | The message was moved or sent between the list being drawn and the row being clicked. Power Automate moves messages constantly. | Nothing. The list refreshes itself. It is a normal event, not an error. |
 | **"N inline images are referenced by this message but not attached to it"** | The body names a `cid:` image that no attachment on the message carries. Every inline image the message does carry is simply shown; this note is only for the ones it does not. | Nothing. Outlook has no bytes to draw either. See *Images in a message body* below. |
 | **A message opens on a blank area, or shows dashed boxes where pictures should be** | Two different causes, fixed together on 2026-11-12: a hidden preheader whose hiding styles were stripped, and `cid:` images that were never fetched. On a build from before that date both are expected. | Confirm the build date. See *Images in a message body* and *A message opens on a blank screen* below. |
+| **A message looks different from the same message in Outlook** - missing divider lines between quoted replies, double-spaced paragraphs, a plain table where Outlook shows a grey header row | Before 2026-12-01 the sanitizer dropped Outlook's own spellings of borders and lengths and the message's own stylesheet. | Confirm the build date. See *A message looks different in the pane than in Outlook* below. |
 | **"N remote images were blocked"** with a *Show images* button | Genuinely remote images. Loading one tells the sender the message was opened, by whom and when, so it is a per-message decision. | Nothing. Click it if the images matter. |
 | **"N subject matches, newest first. Search does not look inside messages."** | Search matches the subject only, by design — `$search` returns ids that go stale on a move, so it is not used. Results are sorted by the service, because Graph will not sort a filtered collection. | Nothing. To find text inside a message, use Outlook. See *Folder search* below. |
 | **"Showing the first N subject matches — there are more"** | The search hit its 500-match cap. | Narrow the term. The cap and why it is reported are under *Folder search* below. |
@@ -525,6 +526,33 @@ and pushed everything down by its own length. Josh Bittner's reply of
 built on intact — none can name a URL or position anything. `opacity` is still
 out, on purpose: a zero-opacity link is invisible and still takes a click.
 `tests/mailbox-body-render.test.ts` renders the preheader as it arrived.
+
+## A message looks different in the pane than in Outlook
+
+**Symptom.** A thread in the Mailbox pane or on Needs Review lacks the thin
+line above each quoted *From / Sent / To / Subject* block, reads
+double-spaced, or shows a plain table where Outlook shows a grey header row.
+
+**Cause.** Up to 2026-12-01 the sanitizer refused Outlook's own spellings:
+borders written style-colour-width (`border-top:solid #E1E1E1 1.0pt`, the
+divider above every quoted header), lengths with a leading dot or four
+decimals (`.5in`, `14.6667px`), and `background:#D9D9D9`; and it discarded
+each message's `<style>`, which is where `p.MsoNormal {margin:0}` lives.
+`WHY-ITS-BUILT-THIS-WAY.md` § 100 has the measurement.
+
+**Fix.** On a build from 2026-12-01 those survive: the message's simplest
+stylesheet rules are applied as inline style
+(`lib/modules/change-orders/mail/message-styles.ts`) and the allowlist in
+`sanitize.ts` takes Outlook's spellings. What is STILL refused, on purpose:
+`opacity`, anything that positions (`position`, `top`, `float`, ...), any
+property that can name a URL (`background-image`, the `background` shorthand
+with anything but a colour, `border-image`, `cursor`, ...), complex
+selectors and every `@` rule. A message whose look depends on those will
+differ, and should. Remote images stay behind *Show images*. To see what a
+given message loses, read the declaration it carries and test it against
+`ALLOWED_STYLES` in `sanitize.ts`; add a spelling only with a test in
+`tests/mail-sanitize-outlook.test.ts`, written as synthetic markup - never a
+real message (CLAUDE.md prohibition 8).
 
 ---
 
@@ -1919,9 +1947,13 @@ The second Change Orders tab (2026-10-21): the notes the change-order
 classifier writes into the SharePoint folder `_needs_review` when it declines
 to decide, with the email behind each note read from the mailbox.
 `docs/13-needs-review.md` is what the folder is; `WHY-ITS-BUILT-THIS-WAY.md`
-§ 69 is why the tab is shaped this way. **Nothing on this tab writes
-anywhere.** A handled note is moved to `_archive/` by a person in SharePoint,
-and the tab notices within 20 seconds.
+§ 69 is why the tab is shaped this way. **Nothing on this tab writes to
+SharePoint.** Since 2026-12-01 a person can trash a note, mark it done or
+reply to its email from the tab; the first two change only the platform's own
+record (`co_review_note_states`), and a reply is a real email sent through
+the Mailbox tab's own draft editor and send route (`WHY-ITS-BUILT-THIS-WAY.md`
+§ 99). A handled note can still be moved to `_archive/` by a person in
+SharePoint, and the tab notices within 20 seconds.
 
 ### Needs Review says it is not connected
 
@@ -1932,14 +1964,17 @@ label carries no count, and every review route answers
 **Cause.** One or more of the four variables is blank:
 `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID`,
 `CO_REVIEW_SHAREPOINT_FOLDER`, and outside production
-`PHB_PLATFORM_CO_REVIEW_APP_SECRET`. This is the expected state until Request
-5 is fulfilled, and it is a state rather than a fault: the folder is still
-readable in SharePoint and nothing about the automation changes. In
-production this is the state on 2026-11-11, by decision: the three template
-parameters are blank because the registration has no federated identity
-credential yet (*What to ask IT for* → *Request 5 status*), and a template
-deployment that carries them blank changes nothing - the reader treats blank
-as absent, held by `tests/deploy-guards.test.ts`.
+`PHB_PLATFORM_CO_REVIEW_APP_SECRET`. It is a state rather than a fault: the
+folder is still readable in SharePoint and nothing about the automation
+changes, and a template deployment that carries the three blank changes
+nothing - the reader treats blank as absent, held by
+`tests/deploy-guards.test.ts`. In production this was the state by decision
+from 2026-10-21 until the credential and the folder grant were both
+confirmed; both were on 2026-11-30 and the three values went into the
+owner's parameters file that day (*What to ask IT for* → *Request 5 status*,
+`docs/needs-review-verification.md`). If production still says *not
+connected* after a template deployment, the deployment ran from a
+parameters file without them.
 
 **Fix.** Set them. The two IDs come with the app registration. The folder value
 is the folder's browser URL (open `_needs_review` in SharePoint, copy the
@@ -1971,7 +2006,10 @@ above: 403 there is the grant, 200 means the grant is fine and the value in
 
 **Symptom.** SharePoint shows more items in `_needs_review` than the tab counts.
 
-**Cause.** The count is the number of files named `NEEDS REVIEW - ... .txt`.
+**Cause.** The count is the main list's: notes in the folder that nobody has
+trashed, marked done or replied to on the tab (since 2026-12-01). Those are
+in the tab's Trash view and still in the folder. Beyond that, the count is
+the number of files named `NEEDS REVIEW - ... .txt`.
 `.keep.txt` is not a note, and the item folders beside the notes are not
 notes - since the 2026-10-21 flow fix every new item arrives as a note AND a
 folder, so SharePoint's item count runs at up to twice the tab's. A file a
@@ -2025,13 +2063,83 @@ now the norm, extend `parseNote` with a test in `tests/co-review-notes.test.ts`.
 ### Who moves a note out of `_needs_review`, and who must not
 
 A person, in SharePoint, into `_archive/` - `docs/13-needs-review.md` section 9.
-The platform does not: the review service has no write, every review route is
-GET, and `tests/co-review-read-only.test.ts` fails the build on either.
-Resolving from the platform is Phase 2 and needs, before anything else, the
-flow owner's confirmation that no flow watches `_needs_review` - asked, not
-found by exporting a flow (CLAUDE.md prohibition 2). Do not move an item back
+The platform does not: the review service has no write, every review route
+but one is GET, and the one that is not (`/review/lifecycle`, Trash / Done /
+Restore) writes the platform's own database and asks SharePoint only which
+notes exist. `tests/co-review-read-only.test.ts` fails the build on any of
+it. Trash and Done on the tab are the platform's record of a decision; they
+do not archive the note. Moving notes from the platform would need, before
+anything else, the flow owner's confirmation that no flow watches
+`_needs_review` - asked, not found by exporting a flow (CLAUDE.md
+prohibition 2). Do not move an item back
 into `_to_classify`: its `classification_result.json` is already there and the
 classifier will skip it, but Flow 2's trigger will not.
+
+### A note disappeared from the Needs Review list
+
+**Symptom.** A note somebody expected is not in the list, and SharePoint
+still shows it in `_needs_review`.
+
+**Cause.** Somebody trashed it, marked it done, or sent a reply from it. All
+three move it to the tab's **Trash** view, labelled *Trashed*, *Done (no
+action needed)* or *Replied*, with the person and the day. Fifteen days later
+the Trash entry is purged and the note stays out of both lists for good,
+although it is still in the folder.
+
+**Fix.** Open *Trash* and *Restore* it. If it is not in Trash either, its
+fifteen days are up. Who did it is in the audit log:
+`select occurred_at, actor_employee_id, action, metadata from audit_events
+where action in ('review.note_set_aside','review.note_restored') and
+metadata->>'noteId' = '<drive item id>' order by occurred_at;` -
+`metadata->>'itemId'` is the automation's item id, which is the note's file
+name without `NEEDS REVIEW - ` and `.txt`. To bring a PURGED note back into
+the list, delete its row by hand (`delete from co_review_note_states where
+note_id = '<drive item id>' and purged_at is not null;`); there is no screen
+for it, by design.
+
+### A reply was sent from a note and the note did not move to Trash
+
+**Symptom.** *Sent* appears, and the note is still in the main list; or the
+sent confirmation says *could not be moved to Trash*.
+
+**Cause.** One of four. (1) It was a **Forward**: by decision a forward
+leaves the note where it is (`MODES_THAT_MARK_REPLIED`,
+`lib/modules/change-orders/review-lifecycle/rules.ts`). (2) The draft was sent
+from **Outlook**, not the platform: only the platform's send route settles
+the note. (3) The draft was started more than 30 days before it was sent:
+the link from draft to note is deleted after 30 days. (4) The send went and
+recording it failed: the log has `review.reply_settle_failed` with the draft
+id, and the screen said so. The email went in every case.
+
+**Fix.** Trash or mark the note done by hand. For (4), read the error in the
+log line; the send itself needs nothing.
+
+### Starting a reply from a note is refused
+
+**Symptom.** *Reply*, *Reply all* or *Forward* on the Needs Review tab
+answers *Needs Review is not connected yet* or *That note is no longer in the
+review folder*, and no draft appears in Drafts.
+
+**Cause.** A reply from a note checks the note against the folder before
+Exchange is asked for a draft, so the review folder must be readable at that
+moment, and the note still in it. Outside production the ZZTEST fence also
+applies: a reply to a real change order is refused as on the Mailbox tab.
+
+**Fix.** Refresh the tab. If the note has gone from the folder, reply from
+the Mailbox tab, where no note is involved.
+
+### Trash says a note has "1 day left", or a Trash entry vanished early
+
+**Cause.** Days left are rounded up, so an entry with an hour to go reads
+*1 day left*; it is purged at exactly fifteen days after it was set aside.
+The purge runs at the start of every Needs Review request (the tab bar polls
+the count every 20 seconds while a Change Orders screen is open), and every
+read applies the cut-off itself, so an expired entry is never shown or
+restorable even before the purge has reached it. A reply sent from a note
+already in Trash relabels it *Replied* and starts its fifteen days again.
+
+**Fix.** None; this is the rule. `WHY-ITS-BUILT-THIS-WAY.md` § 99 has why a
+purged note is kept out of the list rather than returned to it.
 
 ## What to ask IT for, and when
 
@@ -2503,6 +2611,22 @@ the file carries, `coReviewAppClientId` =
 folder's browser URL from `docs/13-needs-review.md` (`parseFolderSpec` takes
 the URL or `ids:<driveId>/<itemId>`).
 
+**Request 5 status, verified live on 2026-11-30: complete.** The federated
+credential exists - added 2026-11-19 by the owner's account, named
+`phb-platform-co-review`, audience `api://AzureADTokenExchange`, subject
+`282bcb43-60e4-4d90-aa62-cea74fd719ae`, which is `phbplat-prod-identity` and
+the same subject the mail and SSO apps' credentials carry. The folder grant
+landed the same day (Jeremy, 201) and was proven as the app, app-only:
+**read 200** (the folder's children, and the browser URL through `/shares`
+exactly as the service resolves it), **write 403** (an upload session with
+`conflictBehavior: fail` refused, nothing created), **parent 404** (the app
+cannot see `Change Order Step 2`). Before the grant the same read was 403.
+The three values above are in the owner's parameters file as of 2026-11-30
+and reach production at the next template deployment; its what-if shows the
+web app's three variables going from blank to these values, which is
+expected. The record, with request ids and what it does not prove:
+`docs/needs-review-verification.md`.
+
 **Request 4 status, read live from Entra on 2026-10-14.** `phb-co-engine`
 exists (client id `85ca496d-3af9-4c3a-aa11-a6b7fd51105d`), `Sites.Selected`
 is consented, delegated `Files.ReadWrite.All` is consented for all users, and
@@ -2638,7 +2762,8 @@ dependency of Part E; the window's start date is the day after this lands.
 Explorer as the app, `GET /drives/{drive id}/root:/CO Managment Process:/children`
 answers 200 and a `PUT` of any name under it answers 403 — the grant is Read
 and the refusal is the fence. Then the first hand-run read of the live Bid
-Tracker through the workbook API with its `eTag`, `cTag` and
+Tracker - downloaded and read in memory since 2026-11-30, when the
+workbook API refused this app - with its `eTag`, `cTag` and
 `lastModifiedDateTime` recorded before and after (plan § 2c step 2), and
 Phase 11's table-binding check repeated the same day.
 
@@ -3780,7 +3905,7 @@ and none that mattered on the Cost Intelligence worker job:
 | What-if showed | What it was | Settled by |
 |---|---|---|
 | Secret `fp-anthropic-api-key` → `FP-ANTHROPIC-API-KEY` and env `FP_ANTHROPIC_API_KEY` (secretRef) as *Delete* | The Freeze Protection key, wired on the live app by hand under *The import says "Schedule import is not set up"* steps 1-3: by Karthik on 2026-11-04 at 17:32 and 17:36 UTC (as `anthropic-api-key-cip` / `CIP_ANTHROPIC_API_KEY`, the names PR #108 used that day), renamed to the FP names by the owner on 2026-11-05 at 16:37 and 16:40 UTC, the same hour as commit `d8e28e7`. The activity log shows these as the only writes to the app by a person since 22 October; everything else is the deploy workflow's identity. Step 4 - `fpAnthropicApiKeyInKeyVault: true` in the parameters file - was not done, so the flag held its default and the template, which has carried a reference for this key since 2026-11-04 (under the FP names since the 5th), left it out | `"fpAnthropicApiKeyInKeyVault": { "value": true }` in `infra/main.parameters.json`. Run again with the flag on: the secret list is the same six on both sides and no env entry is deleted |
-| `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `CO_REVIEW_SHAREPOINT_FOLDER` as *Create*, value `''` | Needs Review's three plain parameters, in the template since 2026-10-21, not in the file, never on the live app | Left blank, deliberately: the registration has no federated identity credential yet (*Request 5 status* under *What to ask IT for*), so a value would turn the tab's "not connected" into `review_auth_failed`. Blank is the expected production state, and the reader's blank-is-absent rule is held by a test |
+| `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `CO_REVIEW_SHAREPOINT_FOLDER` as *Create*, value `''` | Needs Review's three plain parameters, in the template since 2026-10-21, not in the file, never on the live app | Left blank, deliberately: the registration has no federated identity credential yet (*Request 5 status* under *What to ask IT for*), so a value would turn the tab's "not connected" into `review_auth_failed`. Blank is the expected production state, and the reader's blank-is-absent rule is held by a test. **Superseded 2026-11-30:** credential and grant both confirmed, the three values are in the parameters file, and a what-if from then shows them as values, expected (*Request 5 status*) |
 | Both probes `tcpSocket: 3000` → `httpGet /api/health` | A by-hand edit. Every revision Azure still holds up to `0000019` (22 September) probes `/api/health`; the template has never said anything else; the only writes by a person since the 22 October template deployment are the four above, and the portal's *Edit and deploy* dialog is where a probe gets retyped | Nothing to change. `/api/health` is on `main` since commit `20d5efa`, in the live image (`phb-platform:9e4adb5…`, the current `main`), and answered 200 at `https://platform.phb1899.com/api/health` on 2026-11-11 - 24 s on a cold start from zero replicas, 0.15 s warm |
 | (worker job) nothing real | `phbplat-prod-cip-worker` matched the template on every secret, env entry, trigger, timeout and resource | The image on the command line was the running one |
 
@@ -10921,29 +11046,73 @@ on a schema without them.
 
 ## "Explain this trend" says not configured, withheld, over the ceiling, or six a minute
 
-**What it is.** The *Trend summary* card between the tiles and the chart on
-Point Explorer. Collapsed until pressed; then 3-5 sentences the model wrote
-from numbers the page computed (the extremes, the daily pattern by hour,
-occupied against unoccupied where occupancy is known, the breaks, the flags,
-the largest rise and fall). Any module user can ask. Every call is a row in
-`bas_trend_summaries` with its tokens and cost, summed on **Reports → Usage**
-(and Settings → Usage) under *Trend summaries*. The same point, range and
-newest reading are served from that table for nothing; **Refresh** writes a
-new one.
+**What it is (2026-11-20; a diagnostic read since 2026-11-30).** The *Trend
+summary* card between the tiles and the chart on Point Explorer. Collapsed
+until pressed. It answers *what does this trend say about how the equipment
+is running, should anyone be concerned, and what should they look at next* -
+for controls engineers, technicians and site engineers - in this order:
+code's own line on the data when it is poor or has gaps; an assessment
+(*Normal*, *Worth a look*, *Concerning*, *Inconclusive*); a one-sentence
+headline; what was seen and what it means; possible causes, each labelled
+*Observed*, *Likely*, *Possible* or *Cannot tell*; what to check; what the
+data cannot show; the numbers behind it (folded); and **Based on** - the
+related points it read, each with *+ chart* to add it to the chart. A normal
+point is its label and one sentence. Any module user can ask. Every call is a
+row in `bas_trend_summaries` with its tokens and cost, summed on **Reports →
+Usage** (and Settings → Usage) under *Trend summaries*. **Refresh** writes a
+new one. With more than one line on the chart a summary already written stays
+and says which line it describes; a new one needs one line.
+
+**How it is built** (`lib/modules/bas/trend-summary/`): code computes a facts
+packet (`facts.ts`) over the point and up to six **related points chosen by
+rule** (`related.ts`, the `RELATED_ROLES` table: the setpoint partner and the
+command/status partner from the role vocabulary, then relevant roles on the
+same equipment, on the parent equipment, and outdoor air) for this period and
+the one before it. The model is given only that packet and interprets it. Every
+judgement threshold is the reports engine's, imported (comfort band, discharge
+air band, static tolerance, airflow fraction, at-full and closed lines, the
+short-cycling limit, the persistence rule, the 80% coverage floor). Occupied
+against unoccupied is computed only when the building has occupied hours in
+Settings. A point with no role is described, never diagnosed.
 
 | The card says | Cause | Fix |
 |---|---|---|
 | *not configured* | `ANTHROPIC_API_KEY` (the BAS module's key, the Analyze tab's) is not set in the container | As for Analyze: *Secrets set by hand in Key Vault*. |
-| *withheld: it used numbers that are not in the data (…)* | The model wrote a number twice that is not in the stats it was given. The reply is refused, never shown; both calls are metered | Refresh once. If it keeps happening on one point, the stats are probably too thin to describe - read the chart. |
-| *could cost about $…, over the module's safety ceiling* | The estimate (two calls at most) is over the dollars of the Reports safety ceiling | Reports → Usage → Safety ceiling (module admins). |
+| *withheld: it used numbers that are not in the data (…)* | The model wrote, twice, a number that is not in the facts it was given. Never shown; both calls metered | Refresh once. If it keeps happening on one point, read the chart and the related points directly. |
+| *withheld: it used points that are not in the data (…)* | A check named a point that is not the point, a related point, or one trended and not used | Refresh once. |
+| *withheld: it used statements about a schedule this building does not have set* | The building has no rows in `bas_site_occupancy`, so nothing may be said about occupied or unoccupied hours, schedules, setback or weekends - and the model said it twice. Point names are exempt (the office's `Occupied` point) | If the building has a schedule, enter its hours (Settings → General → the building's row → *Occupied hours*); the occupied/unoccupied split is then computed. Otherwise Refresh. |
+| *Data quality is poor* first, then *Inconclusive* | Readings cover less than the reports' 80% of the period (an interval trend by the page's own missing share; a change-of-value trend by the collector's recorded gaps), or the value is stuck, or a reading is outside physical range. A gap is the collector receiving nothing, never the equipment stopping, and poor data is never called *Normal* | Collection Health and the breaks list under the chart; ask for a period with readings. |
+| *Based on this point alone.* | The point has no role, or nothing on its equipment, its parent or the building carries a relevant role and is shown and collected | Settings → Points: give the point a role and equipment, and the related points theirs. |
+| A point you expected under *Based on* is not there | It is hidden, not collected, has no role, is on other equipment, or the cap of six took it (it is then in the facts as trended and not used, and the summary may suggest plotting it) | Settings → Points; the rules are `RELATED_ROLES` in `related.ts`. |
+| The summary says a role *is not trended* that is | That point is hidden, not collected, or not on the equipment (or its parent) with that role - the rules see only shown, collected points with a role | Settings → Points. |
+| *No serving unit is recorded for …* | The equipment has no parent, so the serving unit's roles were not looked for | Settings → Points → the equipment panel: set the parent. |
+| *+ chart* is missing beside a related point | It is already on the chart, or the chart has six lines | — |
+| *could cost about $…, over the module's safety ceiling* | The estimate (two calls at most, each at the reply ceiling) is over the dollars of the Reports safety ceiling | Reports → Usage → Safety ceiling (module admins). |
 | *Six summaries a minute is the limit* | Per person, in memory, like Analyze. A cached summary does not count | Wait the seconds it names. |
 | *A text point has no trend to summarise* | The point's readings are strings | — |
 | *The model service …* | Rate limited, unreachable, key rejected | As for Analyze. |
 
-**The number check.** The model may use only numbers that appear in the stats
-(or the same numbers rounded); `inventedNumbers` in
-`lib/modules/bas/trend-summary/narrator.ts` checks every reply. A reply that
-fails is sent back once naming the numbers, then withheld.
+**The checks.** Every text field of a reply is checked before it is shown
+(`violationsIn` in `narrator.ts`): numbers must appear in the facts (or the
+same numbers rounded), a check's point must be one in the facts, and with no
+occupied hours set nothing may speak of a schedule. A reply that fails is sent
+back once naming what is wrong, then withheld. What passes is normalised:
+*Normal* keeps its headline and nothing else, poor data cannot be *Normal*, a
+point with no role gets no causes, and each list is capped.
+
+**The cache.** A stored summary is served for the same point, range and newest
+reading only when its **signature** matches - the prompt version
+(`TREND_SUMMARY_VERSION`), the point's role, whether occupied hours are set,
+and the related points by id. It rides in the row's `stats` JSON, beside the
+facts as sent. A summary written before 2026-11-30 has no signature and is
+never served. A new reading on a related point does not make the summary stale
+(the point's own newest reading does); Refresh does.
+
+**What one costs** (measured 2026-11-30 on fixtures, `claude-opus-5-5`, medium
+effort): about $0.02 for a normal point and $0.035-0.045 when there are
+findings, against $0.012-0.020 for the descriptive summary it replaced - about
+twice. Low effort measured $0.022-0.028 with findings but missed a cause the
+related points showed, so it is not used. `WHY-ITS-BUILT-THIS-WAY.md` § 98.
 
 ---
 
@@ -10994,7 +11163,7 @@ as it always did. `lib/modules/bas/chart-lines.ts` is every rule below.
 | *One chart holds 6 lines; the rest of the link's points were left off.* | A hand-edited URL with more than five `compare` entries | — |
 | *Averaged to one point per … With N lines on the chart, each is drawn reading by reading up to … readings* | **The draw budget is the chart's, shared.** The raw cap (10,000, `range.ts`) was measured for one line; six lines each held to it would put 60,000 points on one chart, where the measurement found a 2.7 s hang. Each line is raw up to 10,000 / lines and bucketed past it. The legend says *… averages* on any other line that was bucketed; only the first line draws its lowest-to-highest band | Fewer lines, or a shorter range, for every reading |
 | The tiles, Data health, the breaks and the gaps table do not change when a line is added | By design. They describe the first line and say so (*The tiles are showing …*, *showing …* under the breaks, *Known data gaps for …*) | Remove the first line from the legend to make the next one the tiles' line |
-| *Explain this trend* is greyed with several lines | A summary is written from one point's numbers | Plot one point |
+| *Explain this trend* is greyed with several lines | A summary is written from one point's numbers. One already written stays, and says it describes the first line - so *+ chart* on its *Based on* line does not take it away | Plot one point for a new one |
 | The line colours | Slot 0 is the module's cyan, slot 1 compare mode's purple, then pink, gold, teal and the neutral ink - the decorative inks, never red (an alarm) or maroon (the gap bands). No four brand inks clear the colour-blind separation floor beside cyan and purple, so every line past the second is **also dashed** in its own pattern. A colour follows its line: removing a line leaves its slot empty and nobody else changes colour. Removing the *first* line moves the next one into slot 0, and that one line becomes cyan | — |
 | *The lines come from N JACEs, and each is stamped by its own station's clock* | Lines from different stations. Nothing corrects for a station's clock offset (*A BAS station's clock is wrong*); the PHBoffice JACE is about 22 minutes ahead, so its events sit that far right of another station's | Read across stations with that in mind |
 
@@ -14627,7 +14796,7 @@ pattern of the nightly backup job:
 
 | Job | Trigger (UTC) | Does | Identity it reads live with | Identity it writes the copy with | Secret |
 |---|---|---|---|---|---|
-| `<baseName>-co-shadow-feed` | `45 11-22 * * 1-5` | captures new items and intake COs from the live tree; at 12:45 and 17:45 takes the state snapshot (trackers through the workbook API, index, logs, intake state, the spec's hash); builds a batch; runs the classifier's pass on it; rechecks every live item it touched | `phb-co-engine-reader` (Read only, GET only) | `phb-co-engine` (Write on the scratch root; the live folder refused by name) | `CO-ANTHROPIC-API-KEY` by reference |
+| `<baseName>-co-shadow-feed` | `45 11-22 * * 1-5` | captures new items and intake COs from the live tree; at 12:45 and 17:45 takes the state snapshot (trackers downloaded and read in memory, index, logs, intake state, the spec's hash); builds a batch; runs the classifier's pass on it; rechecks every live item it touched | `phb-co-engine-reader` (Read only, GET only) | `phb-co-engine` (Write on the scratch root; the live folder refused by name) | `CO-ANTHROPIC-API-KEY` by reference |
 | `<baseName>-co-shadow-collect` | `0 16,21,23 * * 1-5` | collects the laptop's answers wherever Response 2 moved the folders; replays every captured intake attempt and diffs it; scores every item with both sides; writes the report and `reports/WINDOW.md`; writes `STOP` on the one row that stops the window | the same | the same | none |
 | `<baseName>-co-classify` | manual | the Part D job, for one batch by hand during an investigation | - | the engine app | the key, by reference |
 
@@ -14663,12 +14832,18 @@ of order as Log Analytics returns them; the file in the copy is the record.
 1. Request 6 has landed (*What to ask IT for*). Check as the app in Graph
    Explorer: a `GET` of the live folder's children answers 200, a `PUT` of
    any name under it answers 403.
-2. The first read of the live Bid Tracker through the workbook API, by hand,
-   with `eTag`, `cTag` and `lastModifiedDateTime` recorded before and after,
-   and Phase 11's table-binding check repeated the same day (plan § 2c). If
-   that read changed anything, stop here: the owner's decision 2 (plan
-   § 14) is to switch the tracker read to download-and-parse, and that is a
-   code change first.
+2. The first read of the live trackers, by hand, as the reader app from
+   inside Azure - each downloaded and its tables read in memory, through
+   the feed's own `LiveReader.tables` - with `eTag`, `cTag`,
+   `lastModifiedDateTime` and `size` recorded before, straight after and
+   eight minutes after, and Phase 11's table-binding check repeated the
+   same day (plan § 2c). If that read changed anything, stop here and find
+   what wrote the file: a download cannot. **It is not the workbook API**:
+   on 2026-11-30 Graph refused that to the reader on its first call
+   (`403 AccessDenied`, *Could not obtain a WAC access token*), and the
+   owner switched the read to a download the same day (plan § 2c step 3).
+   An image built before that change still asks the workbook API - see
+   the symptom below.
 3. Build the image into the registry from the `phb-co-engine` checkout:
    `az acr build --registry <registry> --image phb-co-engine:<tag> --build-arg INCLUDE_LIBREOFFICE=false .`
    The tag goes into `coEngineImage` in the gitignored parameters file as
@@ -14713,6 +14888,28 @@ redeploy with the flag off). After cutover the same flag will govern the
 live schedule, and pausing it then stops the pipeline (`docs/PHASE-14.md`
 3.2).
 
+### Symptom: the feed fails at the snapshot with `403 AccessDenied` - *Could not obtain a WAC access token*
+
+The log shows `CAPTURED` and then a traceback ending in `list tables of
+'.../Bid Tracker.xlsx': HTTP 403 AccessDenied 'Could not obtain a WAC access
+token.'`; no `SNAPSHOT` line, no batch, the execution Failed. Every hourly
+run fails the same way, because with no snapshot yet every run tries to
+take one.
+
+**Cause.** The image predates the change of 2026-11-30 and reads the
+trackers through the Graph workbook API. The reader's grant is Read on one
+folder, and Excel for the web will not act on a folder-scoped app-only
+grant - the first deliberate read was refused exactly this way on both
+trackers (plan § 2c step 3). Nothing was read and nothing changed.
+
+**Fix.** Build the image from `phb-co-engine` `main` at or after the
+change (the reader's `tables` downloads the workbook and calls
+`tables_from_xlsx`; `tests/test_tracker_tables.py` exists), put the new
+tag in `coEngineImage`, and deploy with the routine command. Do not ask
+IT for a site-wide grant to make the workbook API work: that widens the
+reader from one folder to the whole site, and the download needs
+nothing more than the grant it has.
+
 ### Symptom: a job execution fails at once with `sh: /app/infra/<script>: not found`
 
 The image the job names predates the fix of 2026-11-02: the Dockerfile
@@ -14754,19 +14951,33 @@ count restarts for that judgment.
 
 ### Symptom: a report says `live items changed during the read`, and STOP was written
 
-The reader recorded every live item's `eTag`, `cTag` and
-`lastModifiedDateTime` when it first saw it and read them all again at the
-end of the run; one differed. The reader cannot write - its grant is Read
-and its session has no verb but GET - so something else changed the item
-during the run, and the manifest (`captures/<run>.json`) names it with both
-fingerprints. A `classify_request.json` or a queue folder changing is the
-laptop or a flow at work in the same minute: compare the times, record it,
-remove `STOP`. **The live Bid Tracker's fingerprint changing on a snapshot
-run, with nothing else writing it, is the case plan § 2c predicted would
-not happen**: stop the schedule (the flag off), repeat the hand-run read
-with the fields recorded, and take the owner's decision 2 - the switch to
-downloading the bytes and reading the tables in memory - as a code change
-before the next run.
+The reader recorded every live item's `eTag`, `cTag`,
+`lastModifiedDateTime` and size when it first saw it and read them all
+again at the end of the run; one differed. The reader cannot write - its
+grant is Read and its session has no verb but GET - so something other than
+the reader changed the item during the run, and the manifest
+(`captures/<run>.json`) names it with both fingerprints. A
+`classify_request.json` or a queue folder changing is the laptop or a flow
+at work in the same minute: compare the times, record it, remove `STOP`.
+
+**`eTag` and `cTag` moved by exactly one, with `lastModifiedDateTime` and
+size unchanged** is most likely SharePoint itself: the first time an
+Office file's content is served, SharePoint processes it and moves both
+tags without a save. Seen once, on 2026-11-30, on the master tracker's
+first download (`docs/phase-12-part-e-verification.md` → *Day one*); a
+second download moved nothing. Read the item's version history (`GET
+/drives/<drive>/items/<id>/versions`, metadata only): no new version and
+no new modified time means nobody saved it. Record it, remove `STOP`, and
+let the next run read the item again. If the same item moves a second
+time, it is not this.
+
+**A tracker's fingerprint changing any other way on a snapshot run, with
+nothing else writing it** - a new version, a new modified time, or the
+tags moving on every read - is what a download cannot cause: stop the
+schedule (the flag off), repeat the hand-run read with the fields
+recorded, and find the writer before the next run. The read has been a
+download since 2026-11-30 (plan § 2c step 3); there is no other read
+path to switch to.
 
 ### Symptom: the feed's log reads `READER APP PRESENT:` with nothing after it, or every read answers 403
 

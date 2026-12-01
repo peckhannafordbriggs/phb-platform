@@ -561,7 +561,7 @@ param coShadowDriveId string = ''
 @description('Drive-relative root of the shadow copy, a sibling top-level folder outside every watched folder; must contain "scratch", e.g. /phb-co-engine scratch/part-e-shadow-2026-11-09.')
 param coShadowRoot string = ''
 
-@description('Drive-relative path of the live bid tracker workbook, read through the Graph workbook API by the reader app at each snapshot. Configuration on the job, never spelled in code.')
+@description('Drive-relative path of the live bid tracker workbook, downloaded by the reader app at each snapshot and its tables read in memory (never the Graph workbook API, which refused the reader on 2026-11-30). Configuration on the job, never spelled in code.')
 param coShadowBidTrackerPath string = ''
 
 @description('Drive-relative path of the live master tracker workbook, read the same way.')
