@@ -1,4 +1,5 @@
 import { ModuleHeader } from "@/components/module-header";
+import { PageFrame } from "@/components/ui";
 import { moduleAccentStyle } from "@/lib/module-accent";
 import {
   FREEZE_PROTECTION_MODULE_KEY,
@@ -20,12 +21,14 @@ export function FpShell({
 }) {
   return (
     // One screen tall: the header stays put and only the content scrolls (the CIP shape).
+    // The frame is the kit's PageFrame (2026-12-01), lifted from this shell with its
+    // values unchanged; the page renders pixel for pixel as it did.
     // No focus outline inside the module, matching Cost Intelligence, by decision (2026-10-21).
-    <div
-      className="dashboard-ground -mx-8 -my-8 flex h-dvh flex-col [&_:focus-visible]:outline-none!"
+    <PageFrame
+      scroll="body"
+      className="dashboard-ground [&_:focus-visible]:outline-none!"
       style={moduleAccentStyle(FREEZE_PROTECTION_MODULE_KEY)}
-    >
-      <div className="relative mx-auto w-full max-w-[88rem] shrink-0 px-8 pt-8">
+      header={
         <ModuleHeader
           moduleKey={FREEZE_PROTECTION_MODULE_KEY}
           title={FREEZE_PROTECTION_MODULE_NAME}
@@ -33,11 +36,10 @@ export function FpShell({
         >
           <FpNav tabs={tabs(projectId)} actions={actions} />
         </ModuleHeader>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-6">
-        <div className="mx-auto flex min-h-full max-w-[88rem] flex-col">{children}</div>
-      </div>
-    </div>
+      }
+    >
+      {children}
+    </PageFrame>
   );
 }
 

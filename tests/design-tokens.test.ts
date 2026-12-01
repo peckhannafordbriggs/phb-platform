@@ -234,9 +234,7 @@ describe("the dashboard ground stays readable", () => {
     expect(appShell).toMatch(/<main className="min-w-0 flex-1 px-8 py-8">/);
     // Every ground element bleeds into that padding and sets no height of its own.
     const shells = [
-      "app/(modules)/bas/bas-shell.tsx",
       "app/(modules)/cost-intelligence/cip-shell.tsx",
-      "app/(modules)/freeze-protection/fp-shell.tsx",
       "app/(platform)/page.tsx",
       "components/module-placeholder.tsx",
     ];
@@ -246,6 +244,20 @@ describe("the dashboard ground stays readable", () => {
       expect(line, file).toContain("-mx-8 -my-8");
       expect(line, file).not.toMatch(/min-h-screen|min-h-\[|\b100vh\b/);
       expect(source, file).not.toMatch(/minHeight:\s*"100vh"/);
+    }
+    // Since 2026-12-01 two shells draw the ground through the kit's PageFrame:
+    // they hand it the class, and the frame's outer element does the bleed.
+    for (const file of ["app/(modules)/bas/bas-shell.tsx", "app/(modules)/freeze-protection/fp-shell.tsx"]) {
+      const source = await readFile(file, "utf8");
+      expect(source, file).toMatch(/<PageFrame[^>]*className="dashboard-ground[^"]*"/);
+      expect(source, file).not.toMatch(/min-h-screen|min-h-\[|\b100vh\b|minHeight:\s*"100vh"/);
+    }
+    const frame = await readFile("components/ui/PageFrame.tsx", "utf8");
+    const outers = [...frame.matchAll(/outer\("([^"]*)"\)/g)].map((m) => m[1]!);
+    expect(outers).toHaveLength(2);
+    for (const outer of outers) {
+      expect(outer).toContain("-mx-8 -my-8");
+      expect(outer).not.toMatch(/min-h-screen|min-h-\[|\b100vh\b/);
     }
   });
 
