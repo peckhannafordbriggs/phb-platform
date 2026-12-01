@@ -18,6 +18,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CoShell } from "@/app/(modules)/change-orders/co-shell";
 import {
+  BLURB_MAX_CHARS,
   CO_TABS,
   MAILBOX_TAB_HREF,
   REVIEW_TAB_HREF,
@@ -35,15 +36,29 @@ describe("the tabs are real routes", () => {
     expect(coTab("/change-orders").label).toBe("Mailbox");
   });
 
-  it("says in the Needs Review blurb where the notes come from, that SharePoint is only read, and that replies are real email", () => {
+  it("says in the Needs Review blurb that replies are real email and that Trash and Done leave SharePoint alone", () => {
     const blurb = coTab(REVIEW_TAB_HREF).blurb;
-    expect(blurb).toContain("_needs_review");
-    expect(blurb).toMatch(/never changed there/i);
-    expect(blurb).toMatch(/Trash and Done only change this list/);
+    expect(blurb).toMatch(/Replies sent here are real email/);
+    expect(blurb).toMatch(/Trash and Done change only this list, not SharePoint/);
     // The sentence the 2026-12-01 change made false must not come back: a
     // reply sent from this tab is a real email.
     expect(blurb).not.toMatch(/nothing here moves or changes anything/i);
-    expect(blurb).toMatch(/Replies sent from here are real email from changeorder@phb1899\.com/);
+  });
+
+  it("puts the warning before the reassurance, so a narrow window cuts the reassurance", () => {
+    // The compact header cuts the line where the window ends (about 83
+    // characters at 1024 wide, measured 2026-12-01); what is cut is what
+    // comes last.
+    const blurb = coTab(REVIEW_TAB_HREF).blurb;
+    expect(blurb.indexOf("real email")).toBeGreaterThan(-1);
+    expect(blurb.indexOf("real email")).toBeLessThan(blurb.indexOf("Trash and Done"));
+    expect(blurb.indexOf("real email") + "real email".length).toBeLessThanOrEqual(83);
+  });
+
+  it("keeps every blurb to the compact header's one line at a 1366-wide laptop", () => {
+    for (const tab of CO_TABS) {
+      expect(tab.blurb.length, tab.label).toBeLessThanOrEqual(BLURB_MAX_CHARS);
+    }
   });
 
   it("throws on an unregistered href rather than returning a blank tab", () => {
@@ -76,5 +91,27 @@ describe("the rendered tab bar", () => {
   it("marks the current tab, and only the current tab, with aria-current", () => {
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-current="page"[^>]*>Needs Review</);
+  });
+});
+
+describe("the header is compact (2026-12-01)", () => {
+  // Measured in Chromium at 1366x657: the tabs' bottom edge moved from 188 px
+  // to 106 px on Needs Review, and the reading pane grew by 82 px.
+  const blurb = coTab(REVIEW_TAB_HREF).blurb;
+  const html = renderToStaticMarkup(createElement(CoShell, { blurb }));
+
+  it("puts the tab's blurb on the title's row, whole in its title attribute", () => {
+    const line = /<p data-testid="module-blurb" class="([^"]*)" title="([^"]*)">([^<]*)<\/p>/.exec(html);
+    expect(line).not.toBeNull();
+    expect(line![1]).toMatch(/\btruncate\b/);
+    expect(line![2]).toBe(blurb);
+    expect(line![3]).toBe(blurb);
+    // On the row with the title, not under the hairline.
+    expect(html).toMatch(/>Change Orders<\/h1><p data-testid="module-blurb"/);
+    expect(html).not.toContain("max-w-3xl");
+  });
+
+  it("draws the tab bar close under the hairline", () => {
+    expect(html).toContain('<nav aria-label="Change Orders sections" class="mt-1 ');
   });
 });
