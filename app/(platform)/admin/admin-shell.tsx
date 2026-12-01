@@ -19,23 +19,13 @@ import { InviteEmailButton } from "./invite-email-button";
  * section in the chrome's colours for the same reason.
  *
  * The audit log and the lists keep their own pages and their own chrome;
- * the two buttons are the way there. Usage (2026-12-01) is a second tab on
- * this shell: what each module spends on AI, for platform admins only.
+ * this shell is the Employees screen's, and the two buttons are the way
+ * there.
  */
-export type AdminTab = "employees" | "usage";
-
-const ADMIN_BLURBS: Record<AdminTab, string> = {
-  employees:
-    "Everyone who has ever signed in appears here. Granting a module is what gives access; there is no way to create an employee.",
-  usage: "What each module spends on AI, recorded by the platform at each call.",
-};
-
 export function AdminShell({
-  active = "employees",
   actions,
   children,
 }: {
-  active?: AdminTab;
   /** Right-aligned controls on the tab row. */
   actions?: React.ReactNode;
   children: React.ReactNode;
@@ -47,16 +37,9 @@ export function AdminShell({
           moduleKey="admin"
           accent="var(--accent)"
           title="Admin"
-          blurb={ADMIN_BLURBS[active]}
+          blurb="Everyone who has ever signed in appears here. Granting a module is what gives access; there is no way to create an employee."
         >
-          <TabBar
-            label="Admin sections"
-            tabs={[
-              { href: "/admin", label: "Employees", active: active === "employees" },
-              { href: "/admin/usage", label: "Usage", active: active === "usage" },
-            ]}
-            actions={actions}
-          />
+          <TabBar label="Admin sections" tabs={[{ href: "/admin", label: "Employees", active: true }]} actions={actions} />
         </ModuleHeader>
 
         <div className="mt-6">{children}</div>

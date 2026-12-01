@@ -27,14 +27,14 @@ const WHEN = new Intl.DateTimeFormat("en-US", {
 
 /**
  * One module's AI spend: the shared usage kit (components/ui/Usage.tsx, the
- * Cost Intelligence pattern) over the calls the platform recorded. A call is
- * one model request, so the count reads "Calls", not "Runs".
+ * Cost Intelligence pattern). What a tab counts is the module's own unit
+ * (`usage.unit`): a call, a run, a request.
  */
 export function UsageModuleView({ usage }: { usage: ModuleUsage }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [breakdown, setBreakdown] = useState<Breakdown>("byFeature");
-  const { totals } = usage;
+  const { totals, unit } = usage;
 
   return (
     <div className={"flex flex-col gap-5 " + (pending ? "opacity-60" : "")}>
@@ -46,21 +46,22 @@ export function UsageModuleView({ usage }: { usage: ModuleUsage }) {
           onChange={(range) => startTransition(() => router.push(`?module=${usage.moduleKey}&range=${range}`))}
         />
         <span className="text-[0.8125rem] text-[var(--muted)]">
-          Recorded by the platform at each call. The hard limit is the Anthropic Console spend limit.
+          The hard limit is the Anthropic Console spend limit; this page only reports.
         </span>
       </div>
 
       <div className="grid grid-cols-2 gap-5 lg:grid-cols-5">
         <UsageStat label="Spend" value={formatMoney(totals.spend)} />
-        <UsageStat label="Calls" value={totals.calls.toLocaleString("en-US")} />
-        <UsageStat label="Average per call" value={formatMoney(totals.spend / Math.max(totals.calls, 1))} />
+        <UsageStat label={unit.plural} value={totals.calls.toLocaleString("en-US")} />
+        <UsageStat label={`Average per ${unit.one}`} value={formatMoney(totals.spend / Math.max(totals.calls, 1))} />
         <UsageStat label="Tokens" value={formatTokens(totals.tokens)} />
         <UsageStat label={`${usage.thisMonth.label} so far`} value={formatMoney(usage.thisMonth.spend)} />
       </div>
 
       {usage.unpriced > 0 && (
         <p className="text-[0.8125rem] text-[var(--warning)]">
-          {usage.unpriced.toLocaleString("en-US")} call{usage.unpriced === 1 ? "" : "s"} used a model with no price in
+          {usage.unpriced.toLocaleString("en-US")} {unit.one}
+          {usage.unpriced === 1 ? "" : "s"} used a model with no price in
           the platform&apos;s table, so {usage.unpriced === 1 ? "it is" : "they are"} counted without dollars.
         </p>
       )}
@@ -71,13 +72,15 @@ export function UsageModuleView({ usage }: { usage: ModuleUsage }) {
         <div className="border-b border-[var(--divider-soft)] px-5 py-3">
           <Segmented label="Breakdown" tone="light" options={BREAKDOWNS} value={breakdown} onChange={setBreakdown} />
         </div>
-        <UsageBreakdownTable rows={usage[breakdown]} unit={{ plural: "Calls", per: "Per call" }} />
+        <UsageBreakdownTable rows={usage[breakdown]} unit={{ plural: unit.plural, per: unit.per }} />
       </Card>
 
       <Card>
-        <Label>Most expensive calls</Label>
+        <Label>Most expensive {unit.plural.toLowerCase()}</Label>
         {usage.topCalls.length === 0 ? (
-          <p className="py-6 text-center text-[0.8125rem] text-[var(--muted)]">No calls in this range.</p>
+          <p className="py-6 text-center text-[0.8125rem] text-[var(--muted)]">
+            No {unit.plural.toLowerCase()} in this range.
+          </p>
         ) : (
           <Table
             headers={["When", "Feature", "Person", "Project", "Tokens", "Spend"]}

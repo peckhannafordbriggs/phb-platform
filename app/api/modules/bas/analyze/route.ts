@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { fail } from "@/lib/api/response";
 import { readAnalyzeEnv } from "@/lib/modules/bas/analyze/env";
@@ -18,6 +19,8 @@ import {
   type PriorTurn,
 } from "@/lib/modules/bas/analyze/types";
 import { ok, withBas } from "@/lib/modules/bas/route-helpers";
+import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
+import { recordAiUsage, withUsageContext } from "@/lib/usage/record";
 
 // The analyze pool is `pg`, the audit row is Prisma, the planner is the SDK.
 // All three need Node.
@@ -102,11 +105,15 @@ export async function POST(request: Request) {
       }
 
       try {
-        const result = await analyzeQuestion(
-          viewer,
-          input.question,
-          { planner: createAnthropicPlanner(env.values.apiKey) },
-          input.priorTurns,
+        // Every call this question makes - the plan and the summary, a retry
+        // included - is one Admin -> Usage request, by its shared ref.
+        const ref = randomUUID();
+        const planner = createAnthropicPlanner(env.values.apiKey, {
+          onUsage: ({ model, ...tokens }) =>
+            void recordAiUsage({ moduleKey: BAS_MODULE_KEY, feature: "bas.analyze", model, tokens, ref }),
+        });
+        const result = await withUsageContext({ employeeId: viewer.id }, () =>
+          analyzeQuestion(viewer, input.question, { planner }, input.priorTurns),
         );
         return ok(result);
       } catch (error) {
