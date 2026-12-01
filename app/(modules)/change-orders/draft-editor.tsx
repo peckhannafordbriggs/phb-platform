@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AttachmentSummary } from "@/lib/modules/change-orders/mail/types";
+import {
+  describeReplySettlement,
+  type ReplySettlement,
+} from "@/lib/modules/change-orders/review-lifecycle/rules";
 import { ApiError, describeUnexpected } from "./mailbox-client";
 import { BodyEditor, BodySourceEditor } from "./body-editor";
 import { DraftAttachments } from "./attachments";
@@ -30,6 +34,13 @@ import { MailErrorState, PaneMessage, ReadingPaneSkeleton } from "./states";
  * Every rule that matters is enforced in the service, not here. This makes the
  * safe path obvious; it is not what makes the unsafe path impossible.
  */
+
+/** What a sent draft reports to the screen that opened the editor. */
+export interface SentSummary {
+  subject: string | null;
+  recipients: string[];
+  reviewNote: ReplySettlement | null;
+}
 
 /** Long enough not to write on every keystroke, short enough to feel saved. */
 const AUTOSAVE_DEBOUNCE_MS = 1_200;
@@ -81,7 +92,12 @@ export function DraftEditor({
    * no way to reach Move or Delete for a draft somebody decided not to send.
    */
   onClose: () => void;
-  onSent: (summary: { subject: string | null; recipients: string[] }) => void;
+  /**
+   * The message went. `reviewNote` is what happened to the Needs Review note
+   * the draft was started from, or null - the Needs Review tab says it, the
+   * Mailbox tab has no note to speak of.
+   */
+  onSent: (summary: SentSummary) => void;
   onGone: () => void;
 }) {
   const [loaded, setLoaded] = useState<DraftResult | null>(null);
@@ -599,6 +615,7 @@ export function DraftEditor({
       callbacks.current.onSent({
         subject: result.subject,
         recipients: [...result.to, ...result.cc].map((a) => a.address),
+        reviewNote: result.reviewNote ?? null,
       });
     } catch (error) {
       if (error instanceof ApiError) {
@@ -987,13 +1004,14 @@ export function SentConfirmation({
   summary,
   onDismiss,
 }: {
-  summary: { subject: string | null; recipients: string[] };
+  summary: Pick<SentSummary, "subject" | "recipients"> & Partial<Pick<SentSummary, "reviewNote">>;
   onDismiss: () => void;
 }) {
+  const noteLine = describeReplySettlement(summary.reviewNote);
   return (
     <PaneMessage
       title="Sent"
-      detail={`“${summary.subject ?? "(no subject)"}” went to ${summary.recipients.join(", ")}. It is now in changeorder@phb1899.com Sent Items.`}
+      detail={`“${summary.subject ?? "(no subject)"}” went to ${summary.recipients.join(", ")}. It is now in changeorder@phb1899.com Sent Items.${noteLine === null ? "" : ` ${noteLine}`}`}
       action={
         <button
           type="button"

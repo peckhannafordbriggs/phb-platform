@@ -35,10 +35,15 @@ describe("the tabs are real routes", () => {
     expect(coTab("/change-orders").label).toBe("Mailbox");
   });
 
-  it("says in the Needs Review blurb where the notes come from and that nothing is changed", () => {
+  it("says in the Needs Review blurb where the notes come from, that SharePoint is only read, and that replies are real email", () => {
     const blurb = coTab(REVIEW_TAB_HREF).blurb;
     expect(blurb).toContain("_needs_review");
-    expect(blurb).toMatch(/nothing here moves or changes anything/i);
+    expect(blurb).toMatch(/never changed there/i);
+    expect(blurb).toMatch(/Trash and Done only change this list/);
+    // The sentence the 2026-12-01 change made false must not come back: a
+    // reply sent from this tab is a real email.
+    expect(blurb).not.toMatch(/nothing here moves or changes anything/i);
+    expect(blurb).toMatch(/Replies sent from here are real email from changeorder@phb1899\.com/);
   });
 
   it("throws on an unregistered href rather than returning a blank tab", () => {

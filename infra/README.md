@@ -270,8 +270,10 @@ failure modes.
 - Three plain values for the Needs Review tab (`coReviewAppTenantId`,
   `coReviewAppClientId`, `coReviewSharePointFolder`; blank by default, and blank
   leaves the tab "not connected"; see `runbook.md`, "Needs Review". Blank in
-  production on 2026-11-11 by decision: the registration exists with consent and
-  no federated credential yet - `runbook.md`, "Request 5 status")
+  production until 2026-11-30, by decision, while the registration had no
+  federated credential; the credential and the folder grant were both
+  confirmed that day and the three went into the parameters file -
+  `runbook.md`, "Request 5 status", and `docs/needs-review-verification.md`)
 - Optionally the Phase 12 Part E shadow run (`enableCoShadow`, off by default;
   see `docs/phase-12-part-e-plan.md` and `runbook.md`, "The change-order shadow
   run"): three Container Apps Jobs from the `phb-co-engine` image

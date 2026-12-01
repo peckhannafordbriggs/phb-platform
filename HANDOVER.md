@@ -200,7 +200,7 @@ names them):
 |---|---|---|
 | SSO | Employee sign-in | Client ID `220921c1-f23e-4d01-b354-736884ba3d00`. Client secret expires **13 August 2028** |
 | Change Order Mail | Graph access to the mailbox | Client ID `d1795907-d017-4a5e-9da3-033c4bee4ec1`. Scoped by Exchange policy to that one mailbox. **No SharePoint access, by design** |
-| phb-platform-co-review | Read-only Graph access to ONE SharePoint folder, `_needs_review`, for the Needs Review tab | Client ID `b9e81eed-5153-4d73-a72a-1f729e37ad21`, created 2026-10-21. `Files.SelectedOperations.Selected` consented, to be granted Read on that folder only. **As of 2026-11-11 it has no federated identity credential**, so production cannot sign in as it, the three template parameters stay blank and the tab says "not connected"; the folder grant is unconfirmed. It will sign in with the managed identity; no secret. `runbook.md` → *What to ask IT for* → *Request 5 status* |
+| phb-platform-co-review | Read-only Graph access to ONE SharePoint folder, `_needs_review`, for the Needs Review tab | Client ID `b9e81eed-5153-4d73-a72a-1f729e37ad21`, created 2026-10-21. `Files.SelectedOperations.Selected` consented and granted Read on that folder only - proven as the app on 2026-11-30: read 200, write 403, the parent folder 404. Signs in with the managed identity through a federated identity credential (added 2026-11-19); no secret. The three template parameters are in the parameters file from 2026-11-30, so the tab goes live at the next template deployment. `runbook.md` → *What to ask IT for* → *Request 5 status*; `docs/needs-review-verification.md` |
 | phb-platform-bas-mail | Sends BAS report email from `controlls@phb1899.com` | **Requested, not confirmed** (Request 7). `Mail.Send` only, fenced by its own Exchange policy to that one mailbox, managed identity and no secret. Until it exists, and `BAS_REPORTS_ALLOW_SEND` is opened (§ 8), report email does not go and each delivery says why. `runbook.md` → *Turning report email on* |
 
 The change-order engine's registrations, including the read-only reader the shadow run is
@@ -402,8 +402,11 @@ laptop's classifier into tested code with four model judgments, each of which ma
 to a person, and replayed it against the laptop's own live answers
 (`docs/phase-12-part-d-verification.md`). Part E, the shadow run beside the laptop, is
 built; it waits on a read-only app registration requested on 29 October (Request 6), and
-its window — at least ten laptop weekdays — starts the business day after that lands
-(`docs/phase-12-part-e-verification.md`).
+its window — at least five laptop weekdays, and longer until every exit condition holds —
+starts the business day after that lands (`docs/phase-12-part-e-verification.md`). The
+floor was ten until the owner cut it to five on 2026-11-30, because the grant has consumed
+the calendar and Part C already proved equivalence eight for eight
+(`docs/phase-12-part-e-plan.md` § 14a).
 
 It's the only work in this project that can break a pipeline the business depends on daily,
 so the sequence matters: extract a file-access layer from a ~196 KB Python script,
@@ -488,7 +491,9 @@ no error. Never write these names.
 
 **`Bid Tracker.xlsx` must never be written by a script.** Power Automate binds to the Excel
 table; a library rewrite regenerates internal IDs and the flow silently stops resolving it.
-Read it through the Graph workbook API only.
+Read it only by downloading its bytes and reading its tables in memory - never saved back.
+(Until 2026-11-30 the rule said "through the Graph workbook API only"; the workbook API
+refused the shadow reader's folder-scoped read, and a download writes nothing.)
 
 **`PHB_ALLOW_SEND` gates every send.** It must be `false` outside production. It exists
 because development runs against the live mailbox — there is no test mailbox. In

@@ -441,7 +441,18 @@ export type AuditAction =
   | "mail.draft_created"
   /** Attachment metadata only - the name and size, never the content. */
   | "mail.attachment_added"
-  | "mail.attachment_removed";
+  | "mail.attachment_removed"
+  /**
+   * Needs Review (2026-12-01). A note left the tab's main list for Trash -
+   * `reason` is `trashed`, `done` or `replied` - or came back out of it. One
+   * row per note, with `viaBulk` and `selectionSize` for a selection. The
+   * metadata names the note by its SharePoint drive item id and the
+   * automation's item id, never by its text. Platform state only: no row here
+   * means anything was written to SharePoint, because nothing ever is. The
+   * fifteen-day purge is logged and not audited, as a report run's is.
+   */
+  | "review.note_set_aside"
+  | "review.note_restored";
 
 export interface AuditEventInput {
   action: AuditAction;

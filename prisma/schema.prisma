@@ -66,6 +66,9 @@ model Employee {
 
   draftLocks DraftLock[]
 
+  coReviewNotesSetAside CoReviewNoteState[]  @relation("CoReviewNoteSetAsideBy")
+  coReviewReplyDrafts   CoReviewReplyDraft[] @relation("CoReviewReplyDraftCreatedBy")
+
   basCredentialsUpdated BasStationCredential[] @relation("BasCredentialUpdatedBy")
 
   syncsTriggered        CipSkillSync[]
@@ -177,6 +180,56 @@ model DraftLock {
   @@index([expiresAt])
   @@index([heldById])
   @@map("draft_locks")
+}
+
+/// Needs Review (2026-12-01): a note a person took out of the main list -
+/// trashed, marked done, or replied to - keyed by the note's SharePoint drive
+/// item id. PLATFORM STATE ONLY: the note in `_needs_review` is never written,
+/// moved or deleted, and this row holds no note text and no subject - an id,
+/// a reason, who and when.
+///
+/// Two shapes, held apart by a CHECK. In Trash: `reason`, `set_aside_at` set,
+/// `purged_at` null. Purged, fifteen days after `set_aside_at`: `reason`,
+/// `set_aside_at` and `set_aside_by_id` cleared and `purged_at` set - the
+/// entry is gone and cannot be restored, and the row that remains keeps the
+/// note out of the list for good. A restore deletes the row.
+model CoReviewNoteState {
+  noteId String @id @map("note_id")
+
+  /// `trashed`, `done` or `replied` while in Trash; null once purged.
+  reason     String?
+  setAsideAt DateTime? @map("set_aside_at") @db.Timestamptz(3)
+
+  setAsideById String?   @map("set_aside_by_id") @db.Uuid
+  setAsideBy   Employee? @relation("CoReviewNoteSetAsideBy", fields: [setAsideById], references: [id], onDelete: SetNull)
+
+  purgedAt DateTime? @map("purged_at") @db.Timestamptz(3)
+
+  @@index([setAsideAt])
+  @@map("co_review_note_states")
+}
+
+/// A reply or reply-all draft created from a Needs Review note (2026-12-01),
+/// so that when that draft is SENT - from the note, or later from the
+/// Mailbox tab - the send route moves the note to Trash as `replied`. The
+/// draft's Exchange id and the note's SharePoint id, and nothing else of
+/// either. Consumed by the send; one never sent is deleted 30 days on.
+model CoReviewReplyDraft {
+  draftMessageId String @id @map("draft_message_id")
+  noteId         String @map("note_id")
+  /// The respond mode. Only the modes in MODES_THAT_MARK_REPLIED are recorded
+  /// (today `reply` and `replyAll`); the CHECK admits `forward` too, so that
+  /// decision is a code change and not a migration.
+  mode           String
+
+  createdById String   @map("created_by_id") @db.Uuid
+  createdBy   Employee @relation("CoReviewReplyDraftCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([noteId])
+  @@index([createdAt])
+  @@map("co_review_reply_drafts")
 }
 
 /// Append-only record of who did what, enforced by a database trigger.
@@ -1641,6 +1694,36 @@ model KbSyncRun {
 
   @@index([startedAt(sort: Desc)])
   @@map("kb_sync_runs")
+}
+
+/// The daily SharePoint change check (2026-11-30): files added, changed or removed in the indexed project folders since the index last saw them, and project folders new in the library. Lists only; reads no file. The latest finished one lights the marker beside "Admin" until a sync starts after it. One queued or running at a time (kb_source_checks_one_active_key); whether one is due is the SQL function kb_source_check_due().
+model KbSourceCheck {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// CHECK: 'manual' (Check now) or 'scheduled' (the daily one).
+  trigger String
+  /// CHECK: 'queued', 'running', 'ok', 'partial' (some project folders unreadable), 'failed'.
+  status  String
+
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt  DateTime? @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  filesSeen    Int @default(0) @map("files_seen")
+  filesAdded   Int @default(0) @map("files_added")
+  filesChanged Int @default(0) @map("files_changed")
+  filesRemoved Int @default(0) @map("files_removed")
+  /// Project folders new at the top of the library and not indexed: counted, never walked.
+  newProjects  Int @default(0) @map("new_projects")
+  /// Every project with a change and its totals: [{ project, added, changed, removed, newFolder }].
+  projects Json @default("[]")
+  /// The first KB_CHECK_LISTED changed files: [{ kind, project, path }].
+  changes Json @default("[]")
+
+  error String?
+
+  @@index([createdAt(sort: Desc)])
+  @@map("kb_source_checks")
 }
 
 /// A thread of questions and follow-ups by one employee. History is compact:

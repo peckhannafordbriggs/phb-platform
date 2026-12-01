@@ -118,6 +118,14 @@ export type NewDraftInputParsed = z.infer<typeof newDraftSchema>;
  */
 export const derivedDraftSchema = z.strictObject({
   mode: z.enum(["reply", "replyAll", "forward"]),
+  /**
+   * The Needs Review note the reply is started from (2026-12-01), when it is.
+   * It changes nothing about the draft - Exchange builds the same reply
+   * either way - and nothing about the send. It lets the send route move that
+   * note to Trash as `replied` once the reply has gone. An opaque SharePoint
+   * id, checked against the review folder before the draft is created.
+   */
+  reviewNoteId: z.string().trim().min(1).max(512).optional(),
 });
 
 export type DerivedDraftInput = z.infer<typeof derivedDraftSchema>;

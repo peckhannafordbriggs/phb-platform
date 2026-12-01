@@ -33,7 +33,7 @@ const FILES: Record<string, string> = {
   "10 - CHANGE ORDERS/+ATTENTION_CO_LOG_MISMATCH.txt": "g",
   "1 - DWGS AND SPECS/1A - MECHANICAL DRAWINGS/224070_DWGS_M_IFC_20231101.pdf": "h",
   "8 - FINANCIAL PERFORMANCE/8B - MARGIN OUTCOME SUMMARY/x.xlsx": "i",
-  "12 - CORRESPONDENCE AND RFIS/224070_CORR_note.msg": "j",
+  "12 - CORRESPONDENCE AND RFIS/224070_CORR_bundle.zip": "j",
   "224070_GAP_LOG.md": "k",
   "11 - SUBMITTALS/~$lock.docx": "litter",
 };
@@ -133,7 +133,7 @@ describe("syncKnowledgeBase", () => {
     for (const [fileName, reason] of [
       ["224070_DWGS_M_IFC_20231101.pdf", "drawings"],
       ["x.xlsx", "restricted_folder"],
-      ["224070_CORR_note.msg", "unsupported_type"],
+      ["224070_CORR_bundle.zip", "unsupported_type"],
       ["224070_GAP_LOG.md", "project_root_file"],
     ]) {
       expect(await doc(fileName!)).toMatchObject({ status: "skipped", skipReason: reason, isLatest: false });

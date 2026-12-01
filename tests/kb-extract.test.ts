@@ -238,7 +238,7 @@ describe("extractDocument", () => {
   });
 
   it("has no reader for a type scope.ts never lets through", async () => {
-    await writeFile(file("a.msg"), "x");
-    await expect(extractDocument(file("a.msg"), "msg")).rejects.toBeInstanceOf(KbUnsupportedTypeError);
+    await writeFile(file("a.dwg"), "x");
+    await expect(extractDocument(file("a.dwg"), "dwg")).rejects.toBeInstanceOf(KbUnsupportedTypeError);
   });
 });
