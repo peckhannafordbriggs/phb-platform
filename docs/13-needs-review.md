@@ -198,6 +198,13 @@ attention rather than waiting to be found. Not built as of 2026-10-21.
 
 4. When handled, move the note and the email folder into `_archive/`.
 
+> **On the platform (since 2026-12-01).** The Needs Review tab of Change Orders lists these notes with
+> the email beside each, and offers *Reply*, *Reply all* and *Forward* - real email from
+> `changeorder@`, through the same draft editor and send confirmation as the Mailbox tab - plus
+> *Trash* and *Mark as done*. A reply sent from a note moves it to the tab's Trash as *Replied*.
+> None of that touches this folder: the note stays here until a person archives it, exactly as in
+> step 4. The tab's Trash is the platform's own list, purged after 15 days.
+
 > **Don't delete the `classification_result.json` inside an item folder** unless you specifically
 > want the classifier to look at that email again from scratch. Its presence is what stops the item
 > being reprocessed every run.

@@ -4532,3 +4532,133 @@ guess from names. Write a threshold here and the card and the reports drift
 apart. Drop the schedule check and buildings with no hours set get told
 their nights are wrong. Drop the signature and summaries from the old prompt
 are served as new.
+## 99 · Needs Review notes are trashed, finished and replied to in the platform's own database; SharePoint is still only read
+
+(§ 98 is the BAS trend summary, on its own branch at the time of writing.)
+
+**Decision (2026-12-01).** The Needs Review tab gained a lifecycle. A person
+can trash a note, mark it done, or reply to its email; the note leaves the
+main list for one Trash view, labelled *Trashed*, *Done (no action needed)*
+or *Replied*, and fifteen days later its Trash entry is purged on the server.
+All of it lives in two platform tables keyed by the note's SharePoint drive
+item id - `co_review_note_states` and `co_review_reply_drafts` - and the note
+itself is never written, moved or deleted.
+
+**Why platform state and not SharePoint.** `_needs_review` is a queue folder
+Power Automate owns (docs/13 § 11), and the review app's grant is Read on
+that one folder (§ 69). Moving a note to `_archive/` from the platform would
+need a wider grant and would make the platform a writer of a folder the
+automation reads. So the platform keeps its own record of what a person
+decided, and the folder stays exactly as the automation left it. Archiving a
+note in SharePoint is still a person's job, and the tab notices.
+
+**Why a purged note leaves an id behind.** The platform never deletes the
+note, so the note is still in the folder on day sixteen. If the purge deleted
+the row outright, every note anybody had finished with would come back into
+the main list after fifteen days. The purge therefore clears who, when and
+why and stamps `purged_at`; the id-only row keeps the note out of both lists
+and cannot be restored. A CHECK holds the two shapes apart. Confirmed by
+the owner on 2026-12-01: a purged note stays hidden for good, because
+otherwise every handled note resurrects on day sixteen.
+
+**Why the purge runs on every request, not on a job.** Every Needs Review
+read - the list, the 20-second count the tab bar polls, a note, an action -
+first purges what is due, and every read applies the fifteen-day cut-off
+itself, so an entry the purge has not reached is still never listed or
+restorable. That enforces the rule on the server without new
+infrastructure. What it does not do is erase a row on day fifteen while
+nobody has a Change Orders screen open; the row then holds an id, a reason,
+an employee id and two timestamps until the next request. Confirmed by the
+owner on 2026-12-01: the tab is used daily, an expired entry is unrestorable
+either way, and a timed job is not worth new infrastructure.
+
+**Why a reply is linked at draft time and settled after the send.** The
+reply is the mailbox's own respond route - Exchange's `createReply`, threaded
+on the email's conversation so the vendor's answer comes back to the watched
+mailbox - opened in the Phase 6 editor and sent by the Phase 6 send route:
+one editing surface, one send path, one human, one draft. The respond route
+checks the note against the folder BEFORE it creates the draft, and records
+which note the draft came from; the send route, AFTER the send and its
+`mail.sent` row, moves that note to Trash as `replied` and consumes the link.
+The send's answer never depends on that bookkeeping: a failure is logged as
+`review.reply_settle_failed` and the screen says the note did not move,
+because an error after a send reads as "not sent" and invites a second one.
+Linking at draft time also means a reply started from a note and sent later
+from the Mailbox tab still moves the note. `replied` cannot be claimed by a
+caller: the lifecycle route takes Trash, Done or Restore only.
+
+**Why a forward does not count.** Reply and reply-all answer the person who
+wrote; a forward usually hands the email to a colleague, and handing it on is
+not handling it - confirmed by the owner on 2026-12-01: passing something
+along is not answering it. `MODES_THAT_MARK_REPLIED` is the one line to
+change, and the table's CHECK already admits `forward`.
+
+**What breaks if you undo it.** Write the state into SharePoint and the
+platform needs a grant the owner decided against and becomes a second writer
+of an automation queue. Delete a purged row outright and finished notes
+reappear on day sixteen. Settle before the send, or let a settle failure fail
+the response, and a note moves for a reply that never went, or a person sends
+a reply twice. Let a selection reach respond or send and the Needs Review
+list becomes a bulk sender (CLAUDE.md prohibition 1).
+`tests/co-review-read-only.test.ts` holds the SharePoint half;
+`tests/co-review-lifecycle.test.ts`, `tests/co-review-lifecycle-routes.test.ts`
+and `tests/co-review-workspace-ui.test.tsx` hold the rest.
+
+## 100 · The reading pane keeps what Outlook draws: the message's own simple stylesheet becomes inline style, and the allowlist follows Outlook's spellings
+
+**Decision (2026-12-01).** The sanitizer's allowlist was widened from
+measurement, not from a list of what might be nice, so that a thread reads in
+the Mailbox pane and on Needs Review the way it reads in Outlook. Measured on
+135 HTML messages in the change-order mailbox (June to November 2026):
+
+- `border-top:solid #E1E1E1 1.0pt`, the line above every quoted From / Sent /
+  To / Subject block from Outlook for Windows, was dropped 77 times in 80,
+  because the border pattern accepted width-style-colour only and Outlook
+  writes style-colour-width. Borders now take their parts in any order.
+- Lengths written `.5in`, `.0001pt` or `14.6667px` were refused - 92 widths,
+  84 paddings, 52 heights - so indents and cell padding vanished. A leading
+  dot and four decimals are now accepted.
+- `background:#D9D9D9`, how Outlook writes a grey header row, was dropped 158
+  times. The shorthand is accepted when its whole value is a colour.
+- Outlook on the web's reply header sits in `<font face color>`; Power
+  Automate centres with `<center>`. Both are allowed, the font tag's
+  attributes checked by value, as are `bgcolor`, a cell's `width` and
+  `height`, and `align`.
+- The look of most messages lives in their own `<style>`: `p.MsoNormal
+  {margin:0}` on 64 messages and 1,228 paragraphs, OWA's `P {margin:0}` on 62.
+  The sanitizer discarded it, so every paragraph took a 1em margin and a
+  thread read double-spaced. `message-styles.ts` now reads the sheet's
+  simplest rules - a tag, a class, or both, and `a:link` - and prepends their
+  declarations to each element's inline style, where the SAME allowlist
+  filters them. Every at-rule is skipped whole, and nothing that descends,
+  matches attributes or states is honoured.
+- The pane's own forced line height of 1.55 went to `normal`, and a
+  blockquote no longer greys its words. This applies to every message - the
+  Mailbox pane, Needs Review and the draft preview alike - as the owner
+  confirmed on 2026-12-01.
+
+On the real long thread (RFI 267.1, 29 October) the pane went from 3,545px to
+2,336px against 2,250px for the message's own HTML, with all 14 bordered
+elements present against 11.
+
+**What is still refused, and why.** `opacity` (1,417 declarations, almost all
+`1`, the default; the rest `0`, an invisible link that still takes a click).
+`position`, `top`, `left`, `z-index`, `float`, `transform`: they lay content
+over content. `background-image`, `list-style-image`, `border-image`,
+`content`, `cursor`, `filter`, and the `background` shorthand with anything
+but a colour: each can name a URL, and a URL is a read receipt. Remote images
+stay behind *Show images*. Scripts, forms, event handlers, `class` and `id`
+are dropped as before.
+
+**Why inlining is not a new hole.** A sender could always write the same
+declarations inline. The only new surface is parsing the sheet, which is
+bounded (200 KB, 2,000 rules) and linear - no regular expression walks the
+stylesheet. The sanitizer's output is display-only: nothing it returns is
+written back to Exchange, so none of this changes what a vendor receives.
+
+**What breaks if you undo it.** Drop the sheet and Outlook threads read
+double-spaced again; restore the ordered border pattern and the dividers
+between messages vanish; admit `opacity` or a `background` with a URL and
+the pane gains an invisible link and a read receipt.
+`tests/mail-sanitize-outlook.test.ts` holds both halves with synthetic
+Outlook-shaped markup - never real mail.

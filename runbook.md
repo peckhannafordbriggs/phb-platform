@@ -199,6 +199,7 @@ most likely to be reported as bugs.
 | **"That message is no longer here"** | The message was moved or sent between the list being drawn and the row being clicked. Power Automate moves messages constantly. | Nothing. The list refreshes itself. It is a normal event, not an error. |
 | **"N inline images are referenced by this message but not attached to it"** | The body names a `cid:` image that no attachment on the message carries. Every inline image the message does carry is simply shown; this note is only for the ones it does not. | Nothing. Outlook has no bytes to draw either. See *Images in a message body* below. |
 | **A message opens on a blank area, or shows dashed boxes where pictures should be** | Two different causes, fixed together on 2026-11-12: a hidden preheader whose hiding styles were stripped, and `cid:` images that were never fetched. On a build from before that date both are expected. | Confirm the build date. See *Images in a message body* and *A message opens on a blank screen* below. |
+| **A message looks different from the same message in Outlook** - missing divider lines between quoted replies, double-spaced paragraphs, a plain table where Outlook shows a grey header row | Before 2026-12-01 the sanitizer dropped Outlook's own spellings of borders and lengths and the message's own stylesheet. | Confirm the build date. See *A message looks different in the pane than in Outlook* below. |
 | **"N remote images were blocked"** with a *Show images* button | Genuinely remote images. Loading one tells the sender the message was opened, by whom and when, so it is a per-message decision. | Nothing. Click it if the images matter. |
 | **"N subject matches, newest first. Search does not look inside messages."** | Search matches the subject only, by design — `$search` returns ids that go stale on a move, so it is not used. Results are sorted by the service, because Graph will not sort a filtered collection. | Nothing. To find text inside a message, use Outlook. See *Folder search* below. |
 | **"Showing the first N subject matches — there are more"** | The search hit its 500-match cap. | Narrow the term. The cap and why it is reported are under *Folder search* below. |
@@ -525,6 +526,33 @@ and pushed everything down by its own length. Josh Bittner's reply of
 built on intact — none can name a URL or position anything. `opacity` is still
 out, on purpose: a zero-opacity link is invisible and still takes a click.
 `tests/mailbox-body-render.test.ts` renders the preheader as it arrived.
+
+## A message looks different in the pane than in Outlook
+
+**Symptom.** A thread in the Mailbox pane or on Needs Review lacks the thin
+line above each quoted *From / Sent / To / Subject* block, reads
+double-spaced, or shows a plain table where Outlook shows a grey header row.
+
+**Cause.** Up to 2026-12-01 the sanitizer refused Outlook's own spellings:
+borders written style-colour-width (`border-top:solid #E1E1E1 1.0pt`, the
+divider above every quoted header), lengths with a leading dot or four
+decimals (`.5in`, `14.6667px`), and `background:#D9D9D9`; and it discarded
+each message's `<style>`, which is where `p.MsoNormal {margin:0}` lives.
+`WHY-ITS-BUILT-THIS-WAY.md` § 100 has the measurement.
+
+**Fix.** On a build from 2026-12-01 those survive: the message's simplest
+stylesheet rules are applied as inline style
+(`lib/modules/change-orders/mail/message-styles.ts`) and the allowlist in
+`sanitize.ts` takes Outlook's spellings. What is STILL refused, on purpose:
+`opacity`, anything that positions (`position`, `top`, `float`, ...), any
+property that can name a URL (`background-image`, the `background` shorthand
+with anything but a colour, `border-image`, `cursor`, ...), complex
+selectors and every `@` rule. A message whose look depends on those will
+differ, and should. Remote images stay behind *Show images*. To see what a
+given message loses, read the declaration it carries and test it against
+`ALLOWED_STYLES` in `sanitize.ts`; add a spelling only with a test in
+`tests/mail-sanitize-outlook.test.ts`, written as synthetic markup - never a
+real message (CLAUDE.md prohibition 8).
 
 ---
 
@@ -1919,9 +1947,13 @@ The second Change Orders tab (2026-10-21): the notes the change-order
 classifier writes into the SharePoint folder `_needs_review` when it declines
 to decide, with the email behind each note read from the mailbox.
 `docs/13-needs-review.md` is what the folder is; `WHY-ITS-BUILT-THIS-WAY.md`
-§ 69 is why the tab is shaped this way. **Nothing on this tab writes
-anywhere.** A handled note is moved to `_archive/` by a person in SharePoint,
-and the tab notices within 20 seconds.
+§ 69 is why the tab is shaped this way. **Nothing on this tab writes to
+SharePoint.** Since 2026-12-01 a person can trash a note, mark it done or
+reply to its email from the tab; the first two change only the platform's own
+record (`co_review_note_states`), and a reply is a real email sent through
+the Mailbox tab's own draft editor and send route (`WHY-ITS-BUILT-THIS-WAY.md`
+§ 99). A handled note can still be moved to `_archive/` by a person in
+SharePoint, and the tab notices within 20 seconds.
 
 ### Needs Review says it is not connected
 
@@ -1932,14 +1964,17 @@ label carries no count, and every review route answers
 **Cause.** One or more of the four variables is blank:
 `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID`,
 `CO_REVIEW_SHAREPOINT_FOLDER`, and outside production
-`PHB_PLATFORM_CO_REVIEW_APP_SECRET`. This is the expected state until Request
-5 is fulfilled, and it is a state rather than a fault: the folder is still
-readable in SharePoint and nothing about the automation changes. In
-production this is the state on 2026-11-11, by decision: the three template
-parameters are blank because the registration has no federated identity
-credential yet (*What to ask IT for* → *Request 5 status*), and a template
-deployment that carries them blank changes nothing - the reader treats blank
-as absent, held by `tests/deploy-guards.test.ts`.
+`PHB_PLATFORM_CO_REVIEW_APP_SECRET`. It is a state rather than a fault: the
+folder is still readable in SharePoint and nothing about the automation
+changes, and a template deployment that carries the three blank changes
+nothing - the reader treats blank as absent, held by
+`tests/deploy-guards.test.ts`. In production this was the state by decision
+from 2026-10-21 until the credential and the folder grant were both
+confirmed; both were on 2026-11-30 and the three values went into the
+owner's parameters file that day (*What to ask IT for* → *Request 5 status*,
+`docs/needs-review-verification.md`). If production still says *not
+connected* after a template deployment, the deployment ran from a
+parameters file without them.
 
 **Fix.** Set them. The two IDs come with the app registration. The folder value
 is the folder's browser URL (open `_needs_review` in SharePoint, copy the
@@ -1971,7 +2006,10 @@ above: 403 there is the grant, 200 means the grant is fine and the value in
 
 **Symptom.** SharePoint shows more items in `_needs_review` than the tab counts.
 
-**Cause.** The count is the number of files named `NEEDS REVIEW - ... .txt`.
+**Cause.** The count is the main list's: notes in the folder that nobody has
+trashed, marked done or replied to on the tab (since 2026-12-01). Those are
+in the tab's Trash view and still in the folder. Beyond that, the count is
+the number of files named `NEEDS REVIEW - ... .txt`.
 `.keep.txt` is not a note, and the item folders beside the notes are not
 notes - since the 2026-10-21 flow fix every new item arrives as a note AND a
 folder, so SharePoint's item count runs at up to twice the tab's. A file a
@@ -2025,13 +2063,83 @@ now the norm, extend `parseNote` with a test in `tests/co-review-notes.test.ts`.
 ### Who moves a note out of `_needs_review`, and who must not
 
 A person, in SharePoint, into `_archive/` - `docs/13-needs-review.md` section 9.
-The platform does not: the review service has no write, every review route is
-GET, and `tests/co-review-read-only.test.ts` fails the build on either.
-Resolving from the platform is Phase 2 and needs, before anything else, the
-flow owner's confirmation that no flow watches `_needs_review` - asked, not
-found by exporting a flow (CLAUDE.md prohibition 2). Do not move an item back
+The platform does not: the review service has no write, every review route
+but one is GET, and the one that is not (`/review/lifecycle`, Trash / Done /
+Restore) writes the platform's own database and asks SharePoint only which
+notes exist. `tests/co-review-read-only.test.ts` fails the build on any of
+it. Trash and Done on the tab are the platform's record of a decision; they
+do not archive the note. Moving notes from the platform would need, before
+anything else, the flow owner's confirmation that no flow watches
+`_needs_review` - asked, not found by exporting a flow (CLAUDE.md
+prohibition 2). Do not move an item back
 into `_to_classify`: its `classification_result.json` is already there and the
 classifier will skip it, but Flow 2's trigger will not.
+
+### A note disappeared from the Needs Review list
+
+**Symptom.** A note somebody expected is not in the list, and SharePoint
+still shows it in `_needs_review`.
+
+**Cause.** Somebody trashed it, marked it done, or sent a reply from it. All
+three move it to the tab's **Trash** view, labelled *Trashed*, *Done (no
+action needed)* or *Replied*, with the person and the day. Fifteen days later
+the Trash entry is purged and the note stays out of both lists for good,
+although it is still in the folder.
+
+**Fix.** Open *Trash* and *Restore* it. If it is not in Trash either, its
+fifteen days are up. Who did it is in the audit log:
+`select occurred_at, actor_employee_id, action, metadata from audit_events
+where action in ('review.note_set_aside','review.note_restored') and
+metadata->>'noteId' = '<drive item id>' order by occurred_at;` -
+`metadata->>'itemId'` is the automation's item id, which is the note's file
+name without `NEEDS REVIEW - ` and `.txt`. To bring a PURGED note back into
+the list, delete its row by hand (`delete from co_review_note_states where
+note_id = '<drive item id>' and purged_at is not null;`); there is no screen
+for it, by design.
+
+### A reply was sent from a note and the note did not move to Trash
+
+**Symptom.** *Sent* appears, and the note is still in the main list; or the
+sent confirmation says *could not be moved to Trash*.
+
+**Cause.** One of four. (1) It was a **Forward**: by decision a forward
+leaves the note where it is (`MODES_THAT_MARK_REPLIED`,
+`lib/modules/change-orders/review-lifecycle/rules.ts`). (2) The draft was sent
+from **Outlook**, not the platform: only the platform's send route settles
+the note. (3) The draft was started more than 30 days before it was sent:
+the link from draft to note is deleted after 30 days. (4) The send went and
+recording it failed: the log has `review.reply_settle_failed` with the draft
+id, and the screen said so. The email went in every case.
+
+**Fix.** Trash or mark the note done by hand. For (4), read the error in the
+log line; the send itself needs nothing.
+
+### Starting a reply from a note is refused
+
+**Symptom.** *Reply*, *Reply all* or *Forward* on the Needs Review tab
+answers *Needs Review is not connected yet* or *That note is no longer in the
+review folder*, and no draft appears in Drafts.
+
+**Cause.** A reply from a note checks the note against the folder before
+Exchange is asked for a draft, so the review folder must be readable at that
+moment, and the note still in it. Outside production the ZZTEST fence also
+applies: a reply to a real change order is refused as on the Mailbox tab.
+
+**Fix.** Refresh the tab. If the note has gone from the folder, reply from
+the Mailbox tab, where no note is involved.
+
+### Trash says a note has "1 day left", or a Trash entry vanished early
+
+**Cause.** Days left are rounded up, so an entry with an hour to go reads
+*1 day left*; it is purged at exactly fifteen days after it was set aside.
+The purge runs at the start of every Needs Review request (the tab bar polls
+the count every 20 seconds while a Change Orders screen is open), and every
+read applies the cut-off itself, so an expired entry is never shown or
+restorable even before the purge has reached it. A reply sent from a note
+already in Trash relabels it *Replied* and starts its fifteen days again.
+
+**Fix.** None; this is the rule. `WHY-ITS-BUILT-THIS-WAY.md` § 99 has why a
+purged note is kept out of the list rather than returned to it.
 
 ## What to ask IT for, and when
 
@@ -2502,6 +2610,22 @@ the file carries, `coReviewAppClientId` =
 `b9e81eed-5153-4d73-a72a-1f729e37ad21`, and `coReviewSharePointFolder` = the
 folder's browser URL from `docs/13-needs-review.md` (`parseFolderSpec` takes
 the URL or `ids:<driveId>/<itemId>`).
+
+**Request 5 status, verified live on 2026-11-30: complete.** The federated
+credential exists - added 2026-11-19 by the owner's account, named
+`phb-platform-co-review`, audience `api://AzureADTokenExchange`, subject
+`282bcb43-60e4-4d90-aa62-cea74fd719ae`, which is `phbplat-prod-identity` and
+the same subject the mail and SSO apps' credentials carry. The folder grant
+landed the same day (Jeremy, 201) and was proven as the app, app-only:
+**read 200** (the folder's children, and the browser URL through `/shares`
+exactly as the service resolves it), **write 403** (an upload session with
+`conflictBehavior: fail` refused, nothing created), **parent 404** (the app
+cannot see `Change Order Step 2`). Before the grant the same read was 403.
+The three values above are in the owner's parameters file as of 2026-11-30
+and reach production at the next template deployment; its what-if shows the
+web app's three variables going from blank to these values, which is
+expected. The record, with request ids and what it does not prove:
+`docs/needs-review-verification.md`.
 
 **Request 4 status, read live from Entra on 2026-10-14.** `phb-co-engine`
 exists (client id `85ca496d-3af9-4c3a-aa11-a6b7fd51105d`), `Sites.Selected`
@@ -3781,7 +3905,7 @@ and none that mattered on the Cost Intelligence worker job:
 | What-if showed | What it was | Settled by |
 |---|---|---|
 | Secret `fp-anthropic-api-key` → `FP-ANTHROPIC-API-KEY` and env `FP_ANTHROPIC_API_KEY` (secretRef) as *Delete* | The Freeze Protection key, wired on the live app by hand under *The import says "Schedule import is not set up"* steps 1-3: by Karthik on 2026-11-04 at 17:32 and 17:36 UTC (as `anthropic-api-key-cip` / `CIP_ANTHROPIC_API_KEY`, the names PR #108 used that day), renamed to the FP names by the owner on 2026-11-05 at 16:37 and 16:40 UTC, the same hour as commit `d8e28e7`. The activity log shows these as the only writes to the app by a person since 22 October; everything else is the deploy workflow's identity. Step 4 - `fpAnthropicApiKeyInKeyVault: true` in the parameters file - was not done, so the flag held its default and the template, which has carried a reference for this key since 2026-11-04 (under the FP names since the 5th), left it out | `"fpAnthropicApiKeyInKeyVault": { "value": true }` in `infra/main.parameters.json`. Run again with the flag on: the secret list is the same six on both sides and no env entry is deleted |
-| `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `CO_REVIEW_SHAREPOINT_FOLDER` as *Create*, value `''` | Needs Review's three plain parameters, in the template since 2026-10-21, not in the file, never on the live app | Left blank, deliberately: the registration has no federated identity credential yet (*Request 5 status* under *What to ask IT for*), so a value would turn the tab's "not connected" into `review_auth_failed`. Blank is the expected production state, and the reader's blank-is-absent rule is held by a test |
+| `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `CO_REVIEW_SHAREPOINT_FOLDER` as *Create*, value `''` | Needs Review's three plain parameters, in the template since 2026-10-21, not in the file, never on the live app | Left blank, deliberately: the registration has no federated identity credential yet (*Request 5 status* under *What to ask IT for*), so a value would turn the tab's "not connected" into `review_auth_failed`. Blank is the expected production state, and the reader's blank-is-absent rule is held by a test. **Superseded 2026-11-30:** credential and grant both confirmed, the three values are in the parameters file, and a what-if from then shows them as values, expected (*Request 5 status*) |
 | Both probes `tcpSocket: 3000` → `httpGet /api/health` | A by-hand edit. Every revision Azure still holds up to `0000019` (22 September) probes `/api/health`; the template has never said anything else; the only writes by a person since the 22 October template deployment are the four above, and the portal's *Edit and deploy* dialog is where a probe gets retyped | Nothing to change. `/api/health` is on `main` since commit `20d5efa`, in the live image (`phb-platform:9e4adb5…`, the current `main`), and answered 200 at `https://platform.phb1899.com/api/health` on 2026-11-11 - 24 s on a cold start from zero replicas, 0.15 s warm |
 | (worker job) nothing real | `phbplat-prod-cip-worker` matched the template on every secret, env entry, trigger, timeout and resource | The image on the command line was the running one |
 

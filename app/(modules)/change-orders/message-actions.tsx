@@ -53,8 +53,13 @@ export function MessageActions({
    */
   canRespond: boolean;
   onRespond: (mode: DerivedDraftMode) => void;
-  onMove: () => void;
-  onDelete: () => void;
+  /**
+   * Move and Delete, on the Mailbox tab. The Needs Review tab passes neither:
+   * filing or deleting the email itself stays a Mailbox-tab or Outlook job
+   * (2026-12-01), and that pane offers the three replies alone.
+   */
+  onMove?: () => void;
+  onDelete?: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -65,13 +70,17 @@ export function MessageActions({
           </Button>
         ))}
 
-      <Button size="sm" disabled={busy} onClick={onMove} title="File this message into another folder">
-        Move…
-      </Button>
+      {onMove !== undefined && (
+        <Button size="sm" disabled={busy} onClick={onMove} title="File this message into another folder">
+          Move…
+        </Button>
+      )}
 
-      <Button size="sm" variant="danger" disabled={busy} onClick={onDelete} title="Move this message to Deleted Items">
-        Delete…
-      </Button>
+      {onDelete !== undefined && (
+        <Button size="sm" variant="danger" disabled={busy} onClick={onDelete} title="Move this message to Deleted Items">
+          Delete…
+        </Button>
+      )}
     </div>
   );
 }

@@ -16,7 +16,7 @@ import {
   type PaneKey,
 } from "./use-pane-layout";
 import { MessageBodyFrame } from "./message-body";
-import { DraftEditor, SentConfirmation } from "./draft-editor";
+import { DraftEditor, SentConfirmation, type SentSummary } from "./draft-editor";
 import { AttachmentList } from "./attachments";
 import {
   ComposePrompt,
@@ -189,7 +189,7 @@ export function MailboxWorkspace() {
   const [messageLoading, setMessageLoading] = useState(false);
   const [vanished, setVanished] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [sent, setSent] = useState<{ subject: string | null; recipients: string[] } | null>(
+  const [sent, setSent] = useState<SentSummary | null>(
     null,
   );
 

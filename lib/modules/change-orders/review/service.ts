@@ -24,10 +24,12 @@ import {
  * reason is in docs/13-needs-review.md §11: `_needs_review` is a queue folder
  * the automation owns, and the standing rule is that Power Automate - not a
  * person, not the classifier, and not this platform - moves items between
- * queue folders. Resolving an item from the platform is Phase 2 and a
- * separate decision; until then a person moves a note to `_archive/` in
- * SharePoint, exactly as the routine says, and this class notices on its
- * next read.
+ * queue folders. Since 2026-12-01 a person can trash a note, mark it done or
+ * reply from it on the Needs Review tab - and all of that is the platform's
+ * own state, in its own database (../review-lifecycle), keyed by the id this
+ * class reads. It never comes back here as a write: the note stays in the
+ * folder, and moving it to `_archive/` is still a person's job in
+ * SharePoint, exactly as the routine says.
  *
  * What is read: the folder's children (names, sizes, dates), and the text of
  * a note. What is NOT read: the item folders beside the notes, their
@@ -87,6 +89,14 @@ type NoteMeta = Omit<ReviewNote, keyof ReturnType<typeof parseNote>>;
 export interface ReviewListing {
   summary: ReviewSummary;
   groups: ReviewGroup[];
+}
+
+/** One note as the folder listing describes it, before it is read. */
+export interface NoteFile {
+  id: string;
+  itemId: string;
+  fileDate: string | null;
+  fileTime: string | null;
 }
 
 /**
@@ -260,6 +270,22 @@ export class ChangeOrderReviewService {
   async summary(): Promise<ReviewSummary> {
     const { notes } = await this.listing();
     return summarise(notes);
+  }
+
+  /**
+   * The notes in the folder from the listing alone: ids, names and the dates
+   * in them, no note read. What the count and the Trash / Done / Restore
+   * route need - which notes exist, and the item id a person would find each
+   * by in SharePoint - at the cost of one listing.
+   */
+  async noteFiles(): Promise<NoteFile[]> {
+    const { notes } = await this.listing();
+    return notes.map((note) => ({
+      id: note.id,
+      itemId: note.itemId,
+      fileDate: note.fileDate,
+      fileTime: note.fileTime,
+    }));
   }
 
   /** Every note, read and parsed, grouped by subject. */

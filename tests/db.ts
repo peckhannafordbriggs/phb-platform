@@ -54,6 +54,9 @@ const TABLES = [
   "cip_projects",
   "cip_skill_syncs",
   "cip_skills",
+  // Needs Review lifecycle (2026-12-01).
+  "co_review_reply_drafts",
+  "co_review_note_states",
   "audit_events",
   "module_grants",
   "employees",
