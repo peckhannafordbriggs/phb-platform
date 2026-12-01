@@ -67,12 +67,22 @@ export function contentSecurityPolicy(
   ].join("; ");
 }
 
+/**
+ * The pane's defaults, for what a message does not say itself.
+ *
+ * Line height is the font's own (`normal`), as Outlook draws it, since
+ * 2026-12-01: a forced 1.55 spread every line of a quoted thread - the From /
+ * Sent / To / Subject blocks most of all - so a reply read a third taller than
+ * the same reply in Outlook. A blockquote keeps its rule and indent and no
+ * longer greys the quoted words: Outlook shows a quote in the sender's own
+ * colour.
+ */
 const BODY_STYLES = `
   :root { color-scheme: light; }
   body {
     margin: 0;
     padding: 20px 24px;
-    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font: 14px/normal -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     color: #1a1a1a;
     word-break: break-word;
     overflow-wrap: anywhere;
@@ -99,7 +109,6 @@ const BODY_STYLES = `
     margin: 12px 0;
     padding-left: 12px;
     border-left: 3px solid #e4e4e7;
-    color: #52525b;
   }
   pre { white-space: pre-wrap; word-break: break-word; }
 `;

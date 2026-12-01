@@ -31,11 +31,14 @@ export const CO_TABS: readonly CoTab[] = [
   {
     href: REVIEW_TAB_HREF,
     label: "Needs Review",
-    // What the screen cannot say about itself: where the notes come from and
-    // that nothing here changes them. A person who moves a note to _archive
-    // in SharePoint is still the way an item is resolved.
+    // What the screen cannot say about itself, and what changed on
+    // 2026-12-01: the notes are still only READ from SharePoint, and trashing
+    // or finishing one changes only the platform's list - but a reply sent
+    // from here is real email, from changeorder@, the same send as the
+    // Mailbox tab's. Both halves are said, because the first alone would now
+    // be false comfort.
     blurb:
-      "Emails the automation declined to file on its own, with its note on why and what should happen next. Read from the _needs_review folder in SharePoint; nothing here moves or changes anything.",
+      "Emails the automation declined to file on its own, with its note on why and what should happen next. The notes are read from the _needs_review folder in SharePoint and never changed there; Trash and Done only change this list. Replies sent from here are real email from changeorder@phb1899.com.",
   },
 ];
 

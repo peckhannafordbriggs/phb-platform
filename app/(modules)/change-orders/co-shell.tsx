@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { CHANGE_ORDERS_MODULE_KEY } from "@/lib/modules/change-orders/constants";
 import { ModuleHeader } from "@/components/module-header";
 import { TabBar } from "@/components/ui";
-import { fetchReviewCount } from "./review-client";
+import { REVIEW_CHANGED_EVENT, fetchReviewCount } from "./review-client";
 import { CO_TABS, REVIEW_TAB_HREF, activeTabHref } from "./tabs";
 
 /**
@@ -80,12 +80,17 @@ function useReviewCount(): number | null {
     const timer = setInterval(() => void load(), COUNT_POLL_MS);
     const onVisible = () => void load();
     document.addEventListener("visibilitychange", onVisible);
+    // A note trashed, marked done, restored or replied to on the Needs Review
+    // tab changes the count now; waiting for the poll would show a number the
+    // list beneath it has already contradicted.
+    window.addEventListener(REVIEW_CHANGED_EVENT, onVisible);
 
     return () => {
       cancelled = true;
       controller?.abort();
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener(REVIEW_CHANGED_EVENT, onVisible);
     };
   }, []);
 

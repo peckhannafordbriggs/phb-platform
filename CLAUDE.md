@@ -2097,6 +2097,40 @@ is never a copy of AHU_7's: equipment must match. Audit rows carry `rule` and
 `test`. `WHY-ITS-BUILT-THIS-WAY.md` § 97; `runbook.md` → *A point was hidden
 automatically as a duplicate copy*.
 
+**Needs Review, Phase 2 - replies and a lifecycle, all platform-side
+(2026-12-01).** The note's email, already rendered by the Mailbox tab's pane,
+gained *Reply*, *Reply all* and *Forward*: the mailbox's own respond route,
+told which note it came from and checking it against the folder BEFORE
+Exchange creates the draft, then the Phase 6 editor and send route - one
+editing surface, one send path, no Move or Delete for the email here. A note
+can be trashed or marked done from the pane (top right) or a selection in the
+list; it leaves the main list and the tab's count for ONE Trash view, labelled
+*Trashed*, *Done (no action needed)* or *Replied*, with days left and
+*Restore*. A sent reply or reply-all moves its note to Trash as `replied`,
+AFTER the send and its `mail.sent` row and never able to fail the send's
+answer (`review.reply_settle_failed` if it does); a forward leaves the note,
+by decision (`MODES_THAT_MARK_REPLIED`). **SharePoint is still only read**:
+two new tables, `co_review_note_states` and `co_review_reply_drafts`, keyed by
+the note's drive item id, holding an id, a reason, who and when - never note
+text; the one POST route (`/review/lifecycle`) asks SharePoint only which notes
+exist; `replied` cannot be claimed by a caller. **Purge**: fifteen days after a
+note entered Trash its entry is cleared to an id-only row (CHECK-held) that
+keeps the note out of both lists for good, because the note is still in the
+folder; it runs at the start of every Needs Review request and every read
+applies the cut-off, with no job. Audited as `review.note_set_aside` /
+`review.note_restored`. The tab's blurb now says replies are real email.
+Same branch: **the reading pane keeps what Outlook draws** - borders in any
+part order, Outlook's length spellings, `background` as a lone colour,
+`<font>` / `<center>` and checked table attributes, and the message's own
+simple stylesheet rules applied as inline style through the same allowlist
+(`mail/message-styles.ts`); `opacity`, positioning and anything that can name a
+URL still refused. Measured on 135 real messages; the Bulletin 18 thread the
+request named does not exist in `changeorder@` (newest message 2026-11-18),
+so RFI 267.1 of 29 October stood in. `WHY-ITS-BUILT-THIS-WAY.md` §§ 99-100;
+`runbook.md` -> *A note disappeared from the Needs Review list*, *A reply was
+sent from a note and the note did not move to Trash*, *A message looks
+different in the pane than in Outlook*.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---
