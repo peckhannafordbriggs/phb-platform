@@ -580,7 +580,7 @@ export function PointExplorer() {
 
           {/* -------------------------------------------- trend summary */}
 
-          <TrendSummaryCard data={data} lines={lineCount} />
+          <TrendSummaryCard data={data} lines={lineCount} onAdd={(id) => setLines(addSlot(slots, id))} />
 
           {/* ---------------------------------------------------- trend */}
 

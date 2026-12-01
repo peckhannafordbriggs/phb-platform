@@ -4452,6 +4452,86 @@ Judge two-state points by variation and no fan status is ever hidden;
 judge them by one change and a unit that started once on Monday hides its
 real status.
 
+## 98 · "Explain this trend" reads the equipment, not the chart: code detects, the model interprets, and related points are chosen by rule
+
+**Decision (2026-11-30).** The trend summary of § 91 restated what the chart
+already showed - lowest, highest, average, rises, falls. It now answers what
+the trend says about how the equipment is running, whether to be concerned
+and what to check next (`lib/modules/bas/trend-summary/`):
+
+1. **Code computes a facts packet; the model only interprets it**
+   (`facts.ts`). Data quality first; level and daily shape as before; time at
+   full and closed for positions and speeds; state changes and, for
+   compressors, starts per hour; direction reversals for control outputs and
+   controlled variables; occupied against unoccupied; the same measures for
+   the period just before; and, per related point, setpoint tracking,
+   command against status, an output at full while its quantity is off
+   setpoint, heating and cooling together, and whether it moved with this
+   point. Short labels of what code flagged (`detected`) lead the model.
+2. **Related points by rule, never by the model and never from a name**
+   (`related.ts`). The setpoint and command/status partners from the role
+   vocabulary's `setpoint_for` / `status_of` on the same equipment - the
+   pairing views' join - then `RELATED_ROLES`, one small table of relevant
+   roles on the same equipment and on the parent, then outdoor air. At most
+   six; hidden and inactive points are never candidates. A role looked for
+   and missing is listed as not trended - unless that kind of unit could not
+   have it (`couldHave`: the reports' own DX / hydronic classification and
+   the type's category), so nobody is told to trend a compressor on a
+   chilled-water air handler.
+3. **The thresholds are the reports engine's, imported** - the comfort band,
+   the discharge air band, the static tolerance, the airflow fraction, the
+   at-full and closed lines, the short-cycling limit, the persistence rule,
+   the 80% coverage floor. Where the reports have none (humidity against its
+   setpoint, CO2, hunting) the packet carries the measurement and no
+   judgement, and the model may describe but not call it out of range.
+4. **The answer is structured and checked.** An assessment, a headline,
+   findings, causes each with an evidence level (observed, likely, possible,
+   cannot tell), checks naming real points, limitations, and the numbers
+   apart from the prose. Numbers must be in the facts, a check's point must
+   be in the facts, and with no occupied hours set nothing may speak of a
+   schedule; a reply that fails goes back once, then is withheld. Code then
+   normalises: *Normal* is its headline alone, poor data is never *Normal*,
+   a point with no role gets no causes.
+
+**Why code and not the model finds the problems.** A model handed readings
+finds patterns that are not there and cannot be checked; one handed facts
+can be held to them, number by number. It also keeps the input small: the
+packet is a few kilobytes whatever the range.
+
+**Why the reports' thresholds and no others.** The card and a report must
+never disagree about whether a zone held setpoint. A generic comfort range
+from the model would be a standard nobody here chose.
+
+**Why the schedule gate is enforced by a word check.** Without occupied
+hours there is no basis for "it should not run at night", and a model told
+not to say it still sometimes does. The check strips point names first (the
+office has a point called `Occupied`).
+
+**Why the coverage figure is the page's, not `computeCoverage`'s.** The
+engine reads only the stored interval; a CEI point nobody has entered an
+interval for, before the scheduler measures one, reads to it as
+change-of-value - held across a five-day hole and 100% covered. The card
+measures the interval the way Point Explorer does, so its "poor data" agrees
+with the Data health tile beside it.
+
+**Why no migration.** The cache needed the prompt version and the related
+set in its key. Both ride in the row's `stats` JSON as a `signature`, matched
+by a JSON-path filter, and the structured answer in `summary` as JSON. A row
+written before has no signature and is never served.
+
+**Why medium effort, at about twice the cost.** Measured on fixtures: $0.012
+to $0.020 a summary before; after, about $0.02 for a normal point and $0.035
+to $0.045 with findings, most of the rise being the longer answer. Low effort
+cost $0.022-0.028 with findings but, on the planted fault, called the zone's
+load the likely cause and missed the serving unit's supply air warming in
+step - the one thing the related points are there to show.
+
+**What breaks if you undo it.** Send readings instead of facts and numbers
+can no longer be checked. Let the model pick related points and it will
+guess from names. Write a threshold here and the card and the reports drift
+apart. Drop the schedule check and buildings with no hours set get told
+their nights are wrong. Drop the signature and summaries from the old prompt
+are served as new.
 ## 99 · Needs Review notes are trashed, finished and replied to in the platform's own database; SharePoint is still only read
 
 (§ 98 is the BAS trend summary, on its own branch at the time of writing.)

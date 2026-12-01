@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import type {
   OutOfRange,
   PointExplorer as PointExplorerData,
@@ -8,7 +8,7 @@ import type {
   PointOption,
   TrendSampling,
 } from "@/lib/modules/bas/types";
-import { axisWords, lineStyle, type AxisSide } from "@/lib/modules/bas/chart-lines";
+import { MAX_CHART_LINES, axisWords, lineStyle, type AxisSide } from "@/lib/modules/bas/chart-lines";
 import {
   BREAKS_SHOWN_FIRST,
   describeBreakRule,
@@ -21,7 +21,14 @@ import {
   type ExpectedInterval,
   type TrendBreak,
 } from "@/lib/modules/bas/interval";
-import type { TrendSummaryResult } from "@/lib/modules/bas/trend-summary/types";
+import type {
+  BasedOnPoint,
+  EvidenceLevel,
+  MattersFor,
+  TrendAssessment,
+  TrendFinding,
+  TrendSummaryResult,
+} from "@/lib/modules/bas/trend-summary/types";
 import { unitSymbol } from "@/lib/modules/bas/units";
 import { LineSwatch } from "./point-picker";
 import type { ValueKind } from "@/lib/modules/bas/value-kind";
@@ -255,25 +262,72 @@ export function BreaksList({
 
 // ---------------------------------------------------------- trend summary
 
+const ASSESSMENT: Record<TrendAssessment, { label: string; tone: Tone }> = {
+  normal: { label: "Normal", tone: "ok" },
+  worth_a_look: { label: "Worth a look", tone: "warn" },
+  concerning: { label: "Concerning", tone: "bad" },
+  inconclusive: { label: "Inconclusive", tone: "neutral" },
+};
+
+export const EVIDENCE_WORDS: Record<EvidenceLevel, string> = {
+  observed: "Observed",
+  likely: "Likely",
+  possible: "Possible",
+  cannot_tell: "Cannot tell",
+};
+
+const MATTERS_WORDS: Record<MattersFor, string> = {
+  comfort: "comfort",
+  energy: "energy",
+  reliability: "reliability",
+  control: "control",
+  data: "data quality",
+};
+
+/** How a related point is described on the "Based on" line. */
+export function basedOnWords(b: BasedOnPoint): string {
+  if (b.relationship === "serving unit") return `${b.role.toLowerCase()}, serving unit`;
+  if (b.relationship === "same equipment" || b.relationship === "outdoor air") return b.role.toLowerCase();
+  return b.relationship;
+}
+
+function normalWords(f: TrendFinding): string {
+  if (f.couldBeNormal === "no") return "not normal operation";
+  const lead = f.couldBeNormal === "yes" ? "could be normal" : "possibly normal";
+  return f.normalIf === null ? lead : `${lead}: ${f.normalIf}`;
+}
+
 /**
  * "Trend summary", between the tiles and the chart. Collapsed until asked:
  * nothing is requested, and nothing spent, until "Explain this trend" is
- * pressed. Then the sentences, the range they cover, when they were written,
- * whether they came from the cache, and Refresh - which writes a new one.
+ * pressed.
+ *
+ * Since 2026-11-30 a diagnostic read, in this order: code's own word on the
+ * data when it is poor or has gaps (before anything the model wrote), the
+ * assessment as a label, the headline, what was seen and what it means,
+ * possible causes each with its evidence level, what to check, what the
+ * data could not show, the numbers behind it folded away, and "Based on" -
+ * the related points the facts were computed over, each one a button that
+ * adds it to the chart.
+ *
+ * A summary describes one point. With more lines on the chart the card asks
+ * for nothing new, but a summary already written for the first line stays,
+ * and says which line it describes - so adding a related point from "Based
+ * on" does not take away what was just read.
  */
 export function TrendSummaryCard({
   data,
   request = requestTrendSummary,
   lines = 1,
+  onAdd,
 }: {
   data: PointExplorerData;
   /** Injected by a test. */
   request?: typeof requestTrendSummary;
-  /**
-   * How many lines the chart holds. A summary is written from one point's
-   * numbers, so with more than one the card says so and asks for nothing.
-   */
+  /** How many lines the chart holds. */
   lines?: number;
+  /** Adds a point to the chart - the legend's own "Add point". Absent, "Based on" is text. */
+  onAdd?: (pointId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -285,6 +339,7 @@ export function TrendSummaryCard({
   const key = `${point.pointId}|${data.range.kind}|${data.range.days ?? ""}|${data.range.fromDate ?? ""}|${data.range.toDate ?? ""}`;
   // A result asked for another point or range is not shown under this one.
   const shown = answer !== null && answer.key === key ? answer.result : null;
+  const onChart = new Set([point.pointId, ...data.comparisons.map((c) => c.point.pointId)]);
 
   const ask = async (refresh: boolean) => {
     setBusy(true);
@@ -305,13 +360,16 @@ export function TrendSummaryCard({
   };
 
   const zone = shown?.timezone ?? data.range.timezone ?? undefined;
+  const d = shown?.diagnosis ?? null;
+  const quality = shown?.dataQuality ?? null;
+  const limits = [...(shown?.limitations ?? []), ...(d?.limitations ?? [])];
 
   return (
     <section className="card px-5 py-4" aria-label="Trend summary" data-testid="bas-trend-summary">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="eyebrow text-[var(--muted)]">Trend summary</h2>
         <div className="flex items-center gap-2">
-          {shown !== null && !several && (
+          {shown !== null && (
             <Button size="sm" onClick={() => setOpen((o) => !o)} ariaExpanded={open}>
               {open ? "Hide" : "Show"}
             </Button>
@@ -321,14 +379,14 @@ export function TrendSummaryCard({
               {busy ? "Writing…" : "Refresh"}
             </Button>
           )}
-          {(shown === null || several) && (
+          {shown === null && (
             <Button size="sm" variant="primary" disabled={busy || several || point.valueKind === "string"} onClick={() => void ask(false)} testId="bas-explain-trend">
               {busy ? "Reading the trend…" : "Explain this trend"}
             </Button>
           )}
         </div>
       </div>
-      {several ? (
+      {several && shown === null ? (
         <p className="mt-1 text-xs text-[var(--muted)]" data-testid="bas-trend-summary-several">
           A summary describes one point. With {lines} lines on the chart, plot one point to explain its trend.
         </p>
@@ -336,28 +394,151 @@ export function TrendSummaryCard({
         <p className="mt-1 text-xs text-[var(--muted)]">
           {point.valueKind === "string"
             ? "A text point has no trend to summarise."
-            : "A few sentences on what this trend shows and anything worth a look, written from the numbers on this page."}
+            : "How the equipment behind this point is running, whether it needs a look, and what to check next - from numbers worked out on this page and the points related to it."}
         </p>
       )}
-      {error !== null && !several && (
+      {error !== null && (
         <p className="mt-2 rounded-[var(--radius-row)] border p-2 text-xs" style={TONE_STYLE.bad} role="alert">
           {error}
         </p>
       )}
-      {shown !== null && open && !several && (
-        <div className="mt-2" data-testid="bas-trend-summary-body">
-          {shown.summary !== null ? (
-            <p className="text-sm leading-relaxed">{shown.summary}</p>
+      {shown !== null && open && (
+        <div className="mt-2 space-y-3" data-testid="bas-trend-summary-body">
+          {several && (
+            <p className="text-xs text-[var(--muted)]" data-testid="bas-trend-summary-first-line">
+              This describes {point.pointName}, the first line on the chart.
+            </p>
+          )}
+          {quality?.note != null && (
+            <p
+              className="rounded-[var(--radius-row)] border p-2 text-xs"
+              style={quality.verdict === "poor" ? TONE_STYLE.warn : TONE_STYLE.neutral}
+              role="note"
+              data-testid="bas-trend-summary-data-quality"
+            >
+              <span className="font-medium">{quality.verdict === "poor" ? "Data quality is poor. " : "Data gaps. "}</span>
+              {quality.note}
+            </p>
+          )}
+          {d !== null ? (
+            <>
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span
+                  className="rounded-full border px-2 py-0.5 text-xs font-medium"
+                  style={{ ...TONE_STYLE[ASSESSMENT[d.assessment].tone], color: TONE_INK[ASSESSMENT[d.assessment].tone] }}
+                  data-testid="bas-trend-summary-assessment"
+                  data-assessment={d.assessment}
+                >
+                  {ASSESSMENT[d.assessment].label}
+                </span>
+                <p className="text-sm font-medium leading-relaxed" data-testid="bas-trend-summary-headline">
+                  {d.headline}
+                </p>
+              </div>
+              {d.findings.length > 0 && (
+                <ul className="space-y-2 text-sm leading-relaxed" data-testid="bas-trend-summary-findings">
+                  {d.findings.map((f, i) => (
+                    <li key={i}>
+                      <p>{f.seen}</p>
+                      <p className="text-[var(--muted)]">{f.meaning}</p>
+                      <p className="text-xs text-[var(--muted)]">
+                        Observed · matters for {MATTERS_WORDS[f.mattersFor]} · {normalWords(f)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {d.causes.length > 0 && (
+                <div data-testid="bas-trend-summary-causes">
+                  <h3 className="text-xs font-medium text-[var(--muted)]">Possible causes</h3>
+                  <ul className="mt-1 space-y-1 text-sm">
+                    {d.causes.map((c, i) => (
+                      <li key={i} className="flex gap-2">
+                        <span className="w-20 shrink-0 text-xs leading-5 text-[var(--muted)]" data-evidence={c.evidence}>
+                          {EVIDENCE_WORDS[c.evidence]}
+                        </span>
+                        <span>{c.cause}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {d.checks.length > 0 && (
+                <div data-testid="bas-trend-summary-checks">
+                  <h3 className="text-xs font-medium text-[var(--muted)]">What to check</h3>
+                  <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm">
+                    {d.checks.map((c, i) => (
+                      <li key={i}>
+                        {c.check}
+                        {c.point !== null && <span className="ml-1 text-xs text-[var(--muted)]">({c.point})</span>}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </>
           ) : (
             <p className="rounded-[var(--radius-row)] border p-2 text-xs" style={TONE_STYLE.warn} role="note">
               {shown.message}
             </p>
           )}
-          <p className="mt-2 text-xs text-[var(--muted)]" data-testid="bas-trend-summary-meta">
+          {limits.length > 0 && (
+            <div data-testid="bas-trend-summary-limitations">
+              <h3 className="text-xs font-medium text-[var(--muted)]">What the data cannot show</h3>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-[var(--muted)]">
+                {limits.map((l, i) => (
+                  <li key={i}>{l}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {d !== null && d.evidence.length > 0 && (
+            <details className="text-xs" data-testid="bas-trend-summary-evidence">
+              <summary className="cursor-pointer text-[var(--muted)]">The numbers behind this</summary>
+              <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+                {d.evidence.map((e, i) => (
+                  <Fragment key={i}>
+                    <dt className="text-[var(--muted)]">{e.label}</dt>
+                    <dd className="tabular-nums">{e.value}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </details>
+          )}
+          {shown.facts !== null && (
+            <p className="text-xs text-[var(--muted)]" data-testid="bas-trend-summary-based-on">
+              {shown.basedOn.length === 0 ? (
+                "Based on this point alone."
+              ) : (
+                <>
+                  Based on this point and{" "}
+                  {shown.basedOn.map((b, i) => (
+                    <Fragment key={b.pointId}>
+                      {i > 0 && (i === shown.basedOn.length - 1 ? " and " : ", ")}
+                      <span className="text-[var(--foreground)]">{b.name}</span> ({basedOnWords(b)})
+                      {onAdd !== undefined && !onChart.has(b.pointId) && onChart.size < MAX_CHART_LINES && (
+                        <button
+                          type="button"
+                          className="ml-1 rounded px-1 underline decoration-dotted underline-offset-2 hover:text-[var(--foreground)]"
+                          aria-label={`Add ${b.name} to the chart`}
+                          onClick={() => onAdd(b.pointId)}
+                          data-testid="bas-trend-summary-add-related"
+                        >
+                          + chart
+                        </button>
+                      )}
+                    </Fragment>
+                  ))}
+                  .
+                </>
+              )}
+            </p>
+          )}
+          <p className="text-xs text-[var(--muted)]" data-testid="bas-trend-summary-meta">
             Covers {formatTimestamp(shown.rangeFrom, undefined, zone)} – {formatTimestamp(shown.rangeTo, undefined, zone)}
             {shown.generatedAt !== null && <> · written {formatTimestamp(shown.generatedAt, undefined, zone)}</>}
             {shown.cached ? " · saved summary, no new readings since" : shown.costUsd > 0 ? ` · $${shown.costUsd.toFixed(4)}` : ""}
-            {shown.summary !== null && " · numbers checked against the data"}
+            {d !== null && " · numbers and point names checked against the data"}
           </p>
         </div>
       )}
