@@ -521,23 +521,41 @@ export function ReviewWorkspace() {
         ) : detailError !== null ? (
           <PaneMessage tone="error" title="The note could not be read" detail={detailError.message} />
         ) : detail !== null ? (
-          <div className="min-h-0 flex-1 overflow-auto">
-            <NoteView
-              note={detail.note}
-              actions={
-                <NoteLifecycleActions
-                  trash={
-                    where === "trash"
-                      ? (notesInTrash.get(detail.note.id)?.lifecycle ?? null)
-                      : where === null && detail.lifecycle.status === "trash"
-                        ? detail.lifecycle
-                        : null
-                  }
-                  busy={lifecycleBusy}
-                  onAction={(action) => void runLifecycle(action, [detail.note.id])}
-                />
-              }
-            />
+          /**
+           * Two regions, not one long scroll (2026-12-01). The note stays at
+           * the top, up to 45% of the pane, scrolling inside itself only when
+           * it is longer than that; the email takes everything below, and its
+           * body frame scrolls on its own. Measured before this: at a laptop
+           * window the note alone filled the pane and none of the email body
+           * was visible without scrolling the whole pane.
+           *
+           * The email cannot simply join one scroll with the note: its body is
+           * a sandboxed frame whose content height the page cannot read, so a
+           * frame sized to "the rest of the pane" is the only way to give it
+           * all the leftover space.
+           */
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div
+              data-testid="review-note-area"
+              className="max-h-[45%] min-h-0 shrink-0 overflow-y-auto border-b border-[var(--border)]"
+            >
+              <NoteView
+                note={detail.note}
+                actions={
+                  <NoteLifecycleActions
+                    trash={
+                      where === "trash"
+                        ? (notesInTrash.get(detail.note.id)?.lifecycle ?? null)
+                        : where === null && detail.lifecycle.status === "trash"
+                          ? detail.lifecycle
+                          : null
+                    }
+                    busy={lifecycleBusy}
+                    onAction={(action) => void runLifecycle(action, [detail.note.id])}
+                  />
+                }
+              />
+            </div>
             <MatchedMessageView
               match={detail.mailbox}
               message={message}
@@ -1028,7 +1046,7 @@ export function NoteView({ note, actions }: { note: ReviewNote; actions?: React.
   const parsed = note.why !== null || note.wrote !== null || note.nextStep !== null;
 
   return (
-    <article className="border-b border-[var(--border)] px-6 py-4">
+    <article className="px-6 py-4">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="eyebrow text-[var(--muted)]">{note.reason ?? "Needs review"}</p>
@@ -1109,9 +1127,9 @@ function Section({ heading, text }: { heading: string; text: string | null }) {
  * The email behind the note, from the mailbox, in the mailbox's own pane,
  * with Reply, Reply all and Forward.
  *
- * The match is stated for what it is - the message with this subject nearest
- * the note's time that day - and the message's own sender and time are shown
- * so a wrong pairing is visible before anybody replies to it.
+ * The message's own sender and time are shown, so a wrong pairing is visible
+ * before anybody replies to it; a line qualifying the match appears only when
+ * the match is less than certain (describeMatchCaveat).
  */
 function MatchedMessageView({
   match,
@@ -1151,55 +1169,62 @@ function MatchedMessageView({
     );
   }
 
-  return (
-    <div className="flex min-h-[36rem] flex-col">
-      <div className="shrink-0 border-b border-[var(--border)] px-6 py-3 text-xs text-[var(--muted)]">
-        The email, from the mailbox.{" "}
-        {match.matchedBy === "message_id_and_time"
-          ? "Matched by the message id in the note's name and the note's time"
-          : "Matched by subject and the note's time"}
-        {match.candidates > 1
-          ? `: ${match.candidates} messages with this subject arrived that day, and the last one received before the note was written is shown.`
-          : "."}
-      </div>
+  const caveat = describeMatchCaveat(match);
 
+  return (
+    <div data-testid="review-email-area" className="flex min-h-0 flex-1 flex-col">
       {loading ? (
         <ReadingPaneSkeleton />
       ) : error !== null ? (
         <PaneMessage tone="error" title="The email could not be read" detail={error} />
       ) : message !== null ? (
         <>
-          <div className="shrink-0 border-b border-[var(--border)] px-6 py-4">
-            <h2 className="text-base font-semibold" title={message.message.subject ?? undefined}>
-              {message.message.subject ?? "(no subject)"}
-            </h2>
-
-            <div className="mt-3">
-              <MessageActions
-                busy={respondBusy}
-                canRespond={!message.message.isDraft}
-                onRespond={onRespond}
-              />
-              <p className="mt-1.5 text-xs text-[var(--muted)]">
-                Starts a draft in changeorder@phb1899.com on this email&apos;s thread, so the answer comes back to the
-                mailbox. A sent reply moves this note to Trash, labelled Replied.
-              </p>
-              {respondError !== null && (
-                <p role="alert" className="mt-2 text-xs text-[var(--phb-maroon)]">
-                  {respondError}
-                </p>
-              )}
+          {/*
+            A compact header, as Outlook's reading pane has one: subject and
+            the replies on one row, the sender and the time on the next, the
+            other recipients on a third. Every line it gives back is a line
+            of email body. What sending a reply does to the note is said where
+            it matters - above the editor, once a reply is started.
+          */}
+          <div className="shrink-0 border-b border-[var(--border)] px-6 py-3">
+            <div className="flex items-start justify-between gap-3">
+              <h2 className="min-w-0 truncate pt-0.5 text-base font-semibold" title={message.message.subject ?? undefined}>
+                {message.message.subject ?? "(no subject)"}
+              </h2>
+              <div className="shrink-0">
+                <MessageActions
+                  busy={respondBusy}
+                  canRespond={!message.message.isDraft}
+                  onRespond={onRespond}
+                />
+              </div>
             </div>
+            {respondError !== null && (
+              <p role="alert" className="mt-1 text-xs text-[var(--phb-maroon)]">
+                {respondError}
+              </p>
+            )}
 
-            <dl className="mt-3 space-y-1 text-sm">
-              <AddressRow label="From" addresses={message.message.from === null ? [] : [message.message.from]} />
-              <AddressRow label="To" addresses={message.message.to} />
-              <AddressRow label="Cc" addresses={message.message.cc} />
-              <Row label="Date">
+            <p className="mt-1 flex min-w-0 items-baseline gap-2 text-sm">
+              <span className="min-w-0 truncate font-medium" title={message.message.from?.address ?? undefined}>
+                {message.message.from === null ? "Sender not stated" : (message.message.from.name ?? message.message.from.address)}
+              </span>
+              <span className="shrink-0 text-xs text-[var(--muted)]">
                 {formatDateTime(message.message.sentDateTime ?? message.message.receivedDateTime)}
-              </Row>
-            </dl>
-            <AttachmentList messageId={message.message.id} attachments={message.attachments} />
+              </span>
+            </p>
+            <RecipientsLine to={message.message.to} cc={message.message.cc} />
+            {caveat !== null && (
+              <p
+                data-testid="review-match-caveat"
+                title={caveat.full}
+                className="mt-0.5 flex items-center gap-1 text-xs text-[var(--muted)]"
+              >
+                <InfoGlyph />
+                <span className="min-w-0 truncate">{caveat.short}</span>
+              </p>
+            )}
+            <AttachmentList messageId={message.message.id} attachments={message.attachments} compact />
           </div>
           <MessageBodyFrame
             body={message.message.body}
@@ -1225,9 +1250,64 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function AddressRow({ label, addresses }: { label: string; addresses: MailAddress[] }) {
-  if (addresses.length === 0) return null;
-  return <Row label={label}>{addresses.map((a) => a.name ?? a.address).join(", ")}</Row>;
+/**
+ * Whether the pairing of note and email deserves a word, and what word.
+ *
+ * Said only when it can matter: more than one message with the subject that
+ * day (the last one before the note is shown), or a pairing on subject and
+ * time alone because the note's name carried no message id to narrow it. A
+ * pairing by message id with one candidate is the certain case and says
+ * nothing. The short form is the line; the full sentence is its tooltip.
+ */
+export function describeMatchCaveat(
+  match: { candidates: number; matchedBy: "message_id_and_time" | "subject_and_time" },
+): { short: string; full: string } | null {
+  const bySubject = match.matchedBy === "subject_and_time";
+  if (match.candidates <= 1 && !bySubject) return null;
+
+  const how = bySubject
+    ? "Matched by subject and the note's time"
+    : "Matched by the message id in the note's name and the note's time";
+  const full =
+    match.candidates > 1
+      ? `${how}: ${match.candidates} messages with this subject arrived that day, and the last one received before the note was written is shown.`
+      : `${how}. Check the sender and time against the note.`;
+  const short =
+    match.candidates > 1
+      ? bySubject
+        ? `Matched by subject; ${match.candidates} that day, showing the last before the note`
+        : `${match.candidates} messages with this subject that day; showing the last before the note`
+      : "Matched by subject and time only; check the sender";
+
+  return { short, full };
+}
+
+/** To and Cc on one muted line, truncated, the full list on hover. */
+function RecipientsLine({ to, cc }: { to: MailAddress[]; cc: MailAddress[] }) {
+  if (to.length === 0 && cc.length === 0) return null;
+  const names = (list: MailAddress[]) => list.map((a) => a.name ?? a.address).join(", ");
+  const text = [to.length > 0 ? `To ${names(to)}` : null, cc.length > 0 ? `Cc ${names(cc)}` : null]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
+  const full = [to.length > 0 ? `To: ${to.map((a) => a.address).join(", ")}` : null, cc.length > 0 ? `Cc: ${cc.map((a) => a.address).join(", ")}` : null]
+    .filter((part): part is string => part !== null)
+    .join("\n");
+  return (
+    <p className="truncate text-xs text-[var(--muted)]" title={full}>
+      {text}
+    </p>
+  );
+}
+
+/** A small circled "i", for a line that qualifies what is shown. */
+function InfoGlyph() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 7.25v3.75" strokeLinecap="round" />
+      <circle cx="8" cy="5" r="0.75" fill="currentColor" stroke="none" />
+    </svg>
+  );
 }
 
 function describeFrom(note: ReviewNote): string {
