@@ -4477,9 +4477,9 @@ note, so the note is still in the folder on day sixteen. If the purge deleted
 the row outright, every note anybody had finished with would come back into
 the main list after fifteen days. The purge therefore clears who, when and
 why and stamps `purged_at`; the id-only row keeps the note out of both lists
-and cannot be restored. A CHECK holds the two shapes apart. If the owner
-would rather purged notes came back while they are still in the folder, the
-purge becomes a `DELETE` and nothing else changes.
+and cannot be restored. A CHECK holds the two shapes apart. Confirmed by
+the owner on 2026-12-01: a purged note stays hidden for good, because
+otherwise every handled note resurrects on day sixteen.
 
 **Why the purge runs on every request, not on a job.** Every Needs Review
 read - the list, the 20-second count the tab bar polls, a note, an action -
@@ -4488,7 +4488,9 @@ itself, so an entry the purge has not reached is still never listed or
 restorable. That enforces the rule on the server without new
 infrastructure. What it does not do is erase a row on day fifteen while
 nobody has a Change Orders screen open; the row then holds an id, a reason,
-an employee id and two timestamps until the next request.
+an employee id and two timestamps until the next request. Confirmed by the
+owner on 2026-12-01: the tab is used daily, an expired entry is unrestorable
+either way, and a timed job is not worth new infrastructure.
 
 **Why a reply is linked at draft time and settled after the send.** The
 reply is the mailbox's own respond route - Exchange's `createReply`, threaded
@@ -4507,8 +4509,9 @@ caller: the lifecycle route takes Trash, Done or Restore only.
 
 **Why a forward does not count.** Reply and reply-all answer the person who
 wrote; a forward usually hands the email to a colleague, and handing it on is
-not handling it. `MODES_THAT_MARK_REPLIED` is the one line to change, and the
-table's CHECK already admits `forward`.
+not handling it - confirmed by the owner on 2026-12-01: passing something
+along is not answering it. `MODES_THAT_MARK_REPLIED` is the one line to
+change, and the table's CHECK already admits `forward`.
 
 **What breaks if you undo it.** Write the state into SharePoint and the
 platform needs a grant the owner decided against and becomes a second writer
@@ -4550,7 +4553,9 @@ the Mailbox pane and on Needs Review the way it reads in Outlook. Measured on
   filters them. Every at-rule is skipped whole, and nothing that descends,
   matches attributes or states is honoured.
 - The pane's own forced line height of 1.55 went to `normal`, and a
-  blockquote no longer greys its words.
+  blockquote no longer greys its words. This applies to every message - the
+  Mailbox pane, Needs Review and the draft preview alike - as the owner
+  confirmed on 2026-12-01.
 
 On the real long thread (RFI 267.1, 29 October) the pane went from 3,545px to
 2,336px against 2,250px for the message's own HTML, with all 14 bordered
