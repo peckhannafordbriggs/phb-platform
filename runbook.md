@@ -5742,6 +5742,78 @@ needs one number from one folder. See *Why the folder walk is eleven requests*.
 
 ---
 
+## A module's title, rule or body sits somewhere other modules' do not
+
+**Symptom.** On a wide window, one module's title starts further left than
+another's, its rule under the title runs further right, or its body is
+wider. At 1600 px and narrower every module on the frame looks the same:
+the cap does not bite there.
+
+**Cause.** Since 2026-12-01 Change Orders, Building Automation and Freeze
+Protection stand in one frame, `components/ui/PageFrame.tsx`: a header
+column of 88rem with its 2rem padding INSIDE the cap, and a body column of
+88rem with its padding OUTSIDE it. On a window wider than about 1650 px
+(88rem, the 15rem sidebar and 2rem a side) the columns centre and the body
+is 2rem wider than the header on each side; below that both are the
+window less the sidebar and 2rem a side. Measured at 1920 px: diamond at
+x = 408, title text at 426, the rule from 408 to 1752, the body from 376
+to 1784, on all three. A shell that sets a `max-w-` of its own, or puts
+its header straight into `<main>`, drifts from that. Cost Intelligence
+draws the same frame by hand (`cip-shell.tsx`) and lands in the same
+place. Knowledge Base (`max-w-5xl`, header and body one width) and Admin
+(`max-w-[104rem]`, header and body one width) are not on the frame; that
+was outside the change.
+
+**Fix.** Render the shell through `PageFrame`.
+`tests/page-frame.test.tsx` holds the three shells to one geometry and
+Freeze Protection to the class strings its own shell carried.
+
+The rule under the title is in the module's own colour on every module -
+`ModuleHeader` draws it from `--module-accent` - including Freeze
+Protection's, which is orange. It was never grey.
+
+### The Change Orders panes stopped scrolling on their own, and the whole page scrolls
+
+**Symptom.** In the mailbox or Needs Review, scrolling the message list
+takes the header off the screen with it, or the reading pane grows as tall
+as the email instead of scrolling inside itself.
+
+**Cause.** Both workspaces are `h-full`, which needs a parent of definite
+height. `CoShell` gives them one: `PageFrame` with `scroll="fill"`, whose
+body column is `h-full` inside a `flex-1 min-h-0` wrapper in a one-screen
+frame. A workspace rendered outside `CoShell`, or a frame switched to
+`scroll="body"` (whose column carries `min-h-full` - a minimum, not a
+height), loses it.
+
+**Fix.** `<CoShell blurb={...}><MailboxWorkspace /></CoShell>`, as both
+pages do. `tests/page-frame.test.tsx` → *Change Orders fills one screen*.
+
+### Building Automation's header scrolls away with the page, and Freeze Protection's stays put
+
+Not a fault. Building Automation's frame is `scroll="page"`: the document
+scrolls, header and all, as it always has, because Analyze scrolls the
+WINDOW to the newest turn (`analyze.tsx` reads `window.scrollY`). Inside a
+scrolling body that value is always 0 and the thread would stop following
+new answers. Same columns, a different scroller.
+
+The page frame's header column is also not `position: relative`, where the
+one-screen frame's is. With it, Building Automation's Settings and Point
+Explorer drew their title, blurb and tabs with greyscale instead of
+subpixel antialiasing; without it they are pixel-identical to before.
+Leave it off.
+
+### Change Orders has no tinted background, and Freeze Protection does
+
+By decision (2026-12-01): the change moved columns, nothing else, and the
+mail screens have always been on the flat page. `ground={false}` on
+`CoShell`'s frame keeps it. Turning the tint on is that one prop - but do
+not also give the frame the module's accent scope: the mailbox and review
+panes read `--module-accent` with a purple fallback
+(`mailbox-workspace.tsx`, `review-workspace.tsx`), and a page-wide scope
+turns those marks red.
+
+---
+
 ## The red Change Orders card looks like an alarm
 
 It is not, and the palette is what guarantees it rather than taste.

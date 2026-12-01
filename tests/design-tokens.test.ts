@@ -234,9 +234,7 @@ describe("the dashboard ground stays readable", () => {
     expect(appShell).toMatch(/<main className="min-w-0 flex-1 px-8 py-8">/);
     // Every ground element bleeds into that padding and sets no height of its own.
     const shells = [
-      "app/(modules)/bas/bas-shell.tsx",
       "app/(modules)/cost-intelligence/cip-shell.tsx",
-      "app/(modules)/freeze-protection/fp-shell.tsx",
       "app/(platform)/page.tsx",
       "components/module-placeholder.tsx",
     ];
@@ -247,6 +245,20 @@ describe("the dashboard ground stays readable", () => {
       expect(line, file).not.toMatch(/min-h-screen|min-h-\[|\b100vh\b/);
       expect(source, file).not.toMatch(/minHeight:\s*"100vh"/);
     }
+    // The kit's frame, which Building Automation, Change Orders and Freeze
+    // Protection stand in since 2026-12-01: its two frame strings hold the
+    // same rule, and it is the frame that carries the ground class.
+    const frame = await readFile("components/ui/PageFrame.tsx", "utf8");
+    expect(frame).toContain('"dashboard-ground"');
+    expect(frame).not.toMatch(/minHeight:\s*"100vh"/);
+    for (const name of ["SCREEN", "PAGE"]) {
+      const value = new RegExp(`const ${name} = "([^"]*)"`).exec(frame)?.[1] ?? "";
+      expect(value, name).toContain("-mx-8 -my-8");
+      expect(value, name).not.toMatch(/min-h-screen|min-h-\[|\b100vh\b/);
+    }
+    // The document-scrolling frame puts main's vertical padding back as its
+    // own, which is what carries a content-box ground to main's last pixel.
+    expect(/const PAGE = "([^"]*)"/.exec(frame)?.[1], "PAGE").toContain("py-8");
   });
 
   it("draws the washes from the quadrant colours and nothing else", async () => {

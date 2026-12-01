@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CHANGE_ORDERS_MODULE_KEY } from "@/lib/modules/change-orders/constants";
 import { ModuleHeader } from "@/components/module-header";
-import { TabBar } from "@/components/ui";
+import { PageFrame, TabBar } from "@/components/ui";
 import { REVIEW_CHANGED_EVENT, fetchReviewCount } from "./review-client";
 import { CO_TABS, REVIEW_TAB_HREF, activeTabHref } from "./tabs";
 
@@ -19,6 +19,18 @@ import { CO_TABS, REVIEW_TAB_HREF, activeTabHref } from "./tabs";
  *
  * The tab bar is navigation, not authorization: every page behind it and
  * every API route those pages call repeats the grant check.
+ *
+ * The frame is the kit's PageFrame (2026-12-01), the columns Freeze
+ * Protection and Building Automation stand in, so the title and the rule sit
+ * where theirs do. Two choices are this module's own:
+ *
+ *   - `fill`: the body column is exactly the height under the header, because
+ *     the workspace is `h-full` and its panes scroll on their own. A body that
+ *     scrolled as a whole would scroll the panes off the screen together.
+ *   - No tinted ground and no accent scope on the frame: the mail screens have
+ *     always been on the flat page, and the panes read `--module-accent` with
+ *     a purple fallback that a page-wide scope would turn red. The header sets
+ *     its own accent, as it always has.
  */
 export function CoShell({
   blurb,
@@ -28,12 +40,17 @@ export function CoShell({
   children?: React.ReactNode;
 }) {
   return (
-    <>
-      <ModuleHeader moduleKey={CHANGE_ORDERS_MODULE_KEY} title="Change Orders" blurb={blurb}>
-        <CoTabBar />
-      </ModuleHeader>
+    <PageFrame
+      scroll="fill"
+      ground={false}
+      header={
+        <ModuleHeader moduleKey={CHANGE_ORDERS_MODULE_KEY} title="Change Orders" blurb={blurb}>
+          <CoTabBar />
+        </ModuleHeader>
+      }
+    >
       {children}
-    </>
+    </PageFrame>
   );
 }
 

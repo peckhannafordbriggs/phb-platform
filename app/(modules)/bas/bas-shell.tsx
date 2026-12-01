@@ -5,7 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
 import { ModuleHeader } from "@/components/module-header";
-import { TabBar, type TabItem } from "@/components/ui";
+import { PageFrame, TabBar, type TabItem } from "@/components/ui";
 import { moduleAccentStyle } from "@/lib/module-accent";
 import { SUB_BAR_BACK_HREF, activeSubBarItemHref, type SubBar } from "./sub-bar";
 import { subBarFor } from "./sub-bars";
@@ -64,20 +64,25 @@ export function BasShell({
       tiles and the trend line all sit outside <header>, and a chart asking for
       var(--module-accent) from out there would silently get the platform purple.
 
-      Capped width. A dashboard stretched edge to edge on a 34-inch monitor puts
-      a tile's label and its number a foot apart, and the five-across tile row
-      becomes a line nobody can scan in one go.
+      The kit's PageFrame (2026-12-01): Freeze Protection's columns, 88rem
+      each, the header's padding inside the cap and the body's outside it, so
+      the title, the rule and the sub-bars stand where Freeze Protection's do.
+      The cap was 104rem until then, for both, and the reason for a cap is
+      unchanged: a dashboard stretched edge to edge on a 34-inch monitor puts a
+      tile's label and its number a foot apart.
+
+      `page`: the document scrolls, header and all, as it always has here.
+      Analyze scrolls the WINDOW to the newest turn (analyze.tsx reads
+      window.scrollY), which a body that scrolled inside the frame would break.
 
       The tinted ground, bled to the edges of the shell's <main> so the cards sit
-      ON something. The negative margins undo that padding and the positive ones
-      put it back inside the tint - a panel that stopped at the content's edge
-      would read as one more card.
+      ON something - a panel that stopped at the content's edge would read as
+      one more card.
     */
-    <div
-      className="dashboard-ground -mx-8 -my-8 px-8 py-8"
+    <PageFrame
+      scroll="page"
       style={moduleAccentStyle(BAS_MODULE_KEY)}
-    >
-      <div className="mx-auto max-w-[104rem]">
+      header={
         <ModuleHeader moduleKey={BAS_MODULE_KEY} title="Building Automation" blurb={blurb}>
           {/*
             useSearchParams needs a Suspense boundary to be renderable in any
@@ -89,10 +94,10 @@ export function BasShell({
             <Tabs carryQuery tabs={tabs} pathname={pathname} subBar={subBar} actions={actions} />
           </Suspense>
         </ModuleHeader>
-
-        <div className="mt-6">{children}</div>
-      </div>
-    </div>
+      }
+    >
+      {children}
+    </PageFrame>
   );
 }
 

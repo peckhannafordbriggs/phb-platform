@@ -2156,6 +2156,24 @@ so RFI 267.1 of 29 October stood in. `WHY-ITS-BUILT-THIS-WAY.md` §§ 99-100;
 sent from a note and the note did not move to Trash*, *A message looks
 different in the pane than in Outlook*.
 
+**One page frame for Change Orders, Building Automation and Freeze
+Protection (2026-12-01).** Freeze Protection's hand-drawn frame is the kit's
+`PageFrame` (`components/ui/PageFrame.tsx`): a header column of 88rem with
+its 2rem padding inside the cap, a body column of 88rem with the padding
+outside, so on a window wide enough for the cap the body is 2rem wider than
+the header a side. Change Orders (no cap before) and Building Automation
+(104rem, one width) stand in it; Freeze Protection renders byte-identical
+screenshots through it. Three scroll shapes, one geometry: `body` (Freeze
+Protection), `fill` (Change Orders - its `h-full` panes need a body of
+definite height), `page` (Building Automation - Analyze scrolls the window).
+Change Orders keeps its flat page and no page-wide accent scope, or its
+panes' purple marks turn red. Every rule under a title stays in the module's
+colour; Freeze Protection's is orange, never grey. Cost Intelligence keeps
+its identical hand copy; Knowledge Base (64rem) and Admin (104rem) are not
+on the frame. `WHY-ITS-BUILT-THIS-WAY.md` § 101; `runbook.md` → *A
+module's title, rule or body sits somewhere other modules' do not*;
+`tests/page-frame.test.tsx`.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---

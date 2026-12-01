@@ -4662,3 +4662,58 @@ between messages vanish; admit `opacity` or a `background` with a URL and
 the pane gains an invisible link and a read receipt.
 `tests/mail-sanitize-outlook.test.ts` holds both halves with synthetic
 Outlook-shaped markup - never real mail.
+
+## 101 · One page frame for Change Orders, Building Automation and Freeze Protection: the header's padding inside the 88rem cap, the body's outside it
+
+**Decision (2026-12-01).** Freeze Protection's shell drew its own frame, as
+Cost Intelligence still does: a header column of 88rem with its 2rem padding
+inside the cap, a body column of 88rem with its padding outside, 2rem above
+the header, 1.5rem between header and body, 2rem below. It is now the kit's
+`PageFrame` (`components/ui/PageFrame.tsx`), and Change Orders and Building
+Automation stand in it. Change Orders had no cap at all, so on a wide window
+its title sat against the sidebar and its rule ran to the window's edge;
+Building Automation capped at 104rem with header and body one width.
+
+**Why one frame and not one cap.** The point is that a title, its rule and
+the body below it are in the same place whichever module is open, and a cap
+alone does not give that - where the padding sits relative to the cap
+decides where the rule ends and whether the body is wider than the header.
+Copying the numbers into each shell is how Change Orders and Building
+Automation came to differ from Freeze Protection in the first place.
+
+**Measured, not argued.** At 1920 px all three put the diamond at x = 408,
+the title text at 426, the rule from 408 to 1752 and the body from 376 to
+1784 - the same as Freeze Protection and Cost Intelligence before the
+change. At 1600 px and below the cap does not bite (88rem, the 15rem
+sidebar and 2rem a side need a window of about 1650 px), so nothing moved
+there except Change Orders' body, 8px lower, the 1.5rem gap in place of
+its 1rem. Freeze Protection renders byte-identical screenshots through the
+kit at 1920, 1600, 1280 and 390 px.
+
+**Three scroll shapes over the one geometry, each a module's own need.**
+`body` - one screen, the body scrolls - is Freeze Protection's. `fill` gives
+Change Orders a body of definite height, because its workspace is `h-full`
+and its panes scroll on their own; `min-h-full` would not do it. `page`
+keeps Building Automation scrolling the document, because Analyze scrolls
+the window to the newest turn and reads `window.scrollY`, which inside a
+scroller is always 0.
+
+**What each module kept.** Every rule under a title stays in its module's
+own colour - `ModuleHeader` draws it from `--module-accent`, Freeze
+Protection's included, which is orange. Change Orders stays on the flat
+page (`ground={false}`) with no page-wide accent scope, because its panes
+read `--module-accent` with a purple fallback that a page-wide scope would
+turn red. The page frame's header column is not `relative`, where the
+one-screen frame's is: with it, Building Automation's Settings and Point
+Explorer drew their header text with greyscale instead of subpixel
+antialiasing; without it they are pixel-identical to before.
+
+**What breaks if you undo it.** A shell with its own `max-w-` or a header
+put straight into `<main>` moves that module's title on a wide window, and
+nothing else catches it - every screen looks right at a laptop's width.
+Switch Change Orders to `body` and the panes stop scrolling on their own;
+switch Building Automation to `body` and Analyze stops following new
+answers. `tests/page-frame.test.tsx` holds all of it, and Freeze
+Protection to the class strings its shell shipped with. Knowledge Base
+(64rem, one width) and Admin (104rem, one width) are not on the frame;
+that is a separate change.
