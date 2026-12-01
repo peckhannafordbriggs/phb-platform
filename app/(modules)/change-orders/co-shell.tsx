@@ -31,6 +31,7 @@ import { CO_TABS, REVIEW_TAB_HREF, activeTabHref } from "./tabs";
  *     always been on the flat page, and the panes read `--module-accent` with
  *     a purple fallback that a page-wide scope would turn red. The header sets
  *     its own accent, as it always has.
+ *
  * Compact (2026-12-01): the blurb sits on the title's row as one line, whole
  * on hover, and the tabs sit closer under it. Both tabs are panes that fill
  * the window, and every pixel the header keeps is a pixel of email body: at
@@ -48,15 +49,11 @@ export function CoShell({
       scroll="fill"
       ground={false}
       header={
-        <ModuleHeader moduleKey={CHANGE_ORDERS_MODULE_KEY} title="Change Orders" blurb={blurb}>
+        <ModuleHeader moduleKey={CHANGE_ORDERS_MODULE_KEY} title="Change Orders" blurb={blurb} compact>
           <CoTabBar />
         </ModuleHeader>
       }
     >
-    <>
-      <ModuleHeader moduleKey={CHANGE_ORDERS_MODULE_KEY} title="Change Orders" blurb={blurb} compact>
-        <CoTabBar />
-      </ModuleHeader>
       {children}
     </PageFrame>
   );
