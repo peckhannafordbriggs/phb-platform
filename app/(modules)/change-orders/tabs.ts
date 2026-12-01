@@ -14,7 +14,13 @@ export interface CoTab {
   /** A real route. Bookmarkable, refreshable, middle-clickable. */
   href: string;
   label: string;
-  /** One line under the heading, so a tab says what it is for before it loads. */
+  /**
+   * One line beside the heading, so a tab says what it is for before it
+   * loads. The header is compact (2026-12-01): the line is cut with an
+   * ellipsis where the window ends and is whole on hover, so it is written
+   * to fit a 1366-wide laptop - BLURB_MAX_CHARS - with what matters most
+   * first.
+   */
   blurb: string;
 }
 
@@ -36,11 +42,25 @@ export const CO_TABS: readonly CoTab[] = [
     // or finishing one changes only the platform's list - but a reply sent
     // from here is real email, from changeorder@, the same send as the
     // Mailbox tab's. Both halves are said, because the first alone would now
-    // be false comfort.
+    // be false comfort. Real email comes before the reassurance, so a narrow
+    // window cuts the reassurance and not the warning. (The three-line form
+    // of the same day named the folder and the mailbox; the folder is one
+    // click away on every note, and the compose strip names the mailbox.)
     blurb:
-      "Emails the automation declined to file on its own, with its note on why and what should happen next. The notes are read from the _needs_review folder in SharePoint and never changed there; Trash and Done only change this list. Replies sent from here are real email from changeorder@phb1899.com.",
+      "Emails the automation left for a person. Replies sent here are real email; Trash and Done change only this list, not SharePoint.",
   },
 ];
+
+/**
+ * The longest blurb that fits the compact header's one line at a 1366-wide
+ * laptop window. Measured in Chromium on 2026-12-01, Figtree at 14 px beside
+ * the module title: the line holds about 131 characters of the Mailbox
+ * blurb's letters and 140 of Needs Review's at 1366, 142-153 at 1440, and 77-83
+ * at 1024, where the cut falls after "real email". A proxy for the
+ * measurement, held by a test, so a longer blurb is a decision rather than an
+ * accident.
+ */
+export const BLURB_MAX_CHARS = 130;
 
 /** The tab with this href, or a loud failure - the argument is always a literal. */
 export function coTab(href: string): CoTab {

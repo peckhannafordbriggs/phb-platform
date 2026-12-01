@@ -2150,6 +2150,27 @@ the page cannot read, so it is sized to the space left. The 45% is the
 `max-h-[45%]` on `review-note-area` in
 `app/(modules)/change-orders/review-workspace.tsx`.
 
+### The Change Orders description ends in "…"
+
+**Symptom.** The line beside *CHANGE ORDERS* at the top of the Mailbox or
+Needs Review tab stops with an ellipsis.
+
+**Cause.** By design (2026-12-01). The Change Orders header is `compact`: the
+tab's description sits on the title's row as one line, cut where the window
+ends, so the tabs and the panes start ~80 px higher (the tab bar's bottom
+moved from 188 px to 106 px on Needs Review at 1366x657). Each description
+is written to fit a 1366-wide laptop whole; narrower than that it is cut, and
+the Needs Review line is ordered so the cut takes *Trash and Done change only
+this list, not SharePoint* before it takes *Replies sent here are real
+email*.
+
+**Fix.** Hover the line: the whole sentence is its tooltip, and a screen
+reader reads all of it. To change a description, edit `blurb` in
+`app/(modules)/change-orders/tabs.ts`; a test holds it to `BLURB_MAX_CHARS`
+(130). Every other module's header is unchanged - `compact` is opt-in on
+`ModuleHeader` and `TabBar`, and `tests/module-header.test.tsx` pins the
+default to its markup before.
+
 ### Trash says a note has "1 day left", or a Trash entry vanished early
 
 **Cause.** Days left are rounded up, so an entry with an hour to go reads
