@@ -4662,3 +4662,48 @@ between messages vanish; admit `opacity` or a `background` with a URL and
 the pane gains an invisible link and a read receipt.
 `tests/mail-sanitize-outlook.test.ts` holds both halves with synthetic
 Outlook-shaped markup - never real mail.
+
+
+## 101 · One page frame: Freeze Protection's columns, in the kit, for Change Orders and Building Automation
+
+**Decision (2026-12-01).** The frame Freeze Protection drew for itself -
+the header in an 88rem column with its 2rem padding inside the cap, the
+body in an 88rem column with its padding outside, 2rem above, 1.5rem
+between, 2rem below - is the kit's `PageFrame`, and Freeze Protection,
+Change Orders and Building Automation all draw through it. Before, Change
+Orders had no frame (its title at the window's left, its rule and panes to
+the right edge) and Building Automation had one 104rem column for header
+and body alike. Freeze Protection was switched to the kit only because its
+captures came out byte-identical at 390, 1280, 1600 and 1920 px;
+`tests/page-frame.test.tsx` pins its markup class for class.
+
+**Three scroll modes, one geometry.** Freeze Protection is `body` (one
+screen, the body scrolls under a still header). Change Orders is `fill`
+(one screen, the body exactly the height left, because its workspace is
+`h-full` and its panes scroll on their own). Building Automation is `page`
+(the window scrolls, header and all), because its screens always have and
+Analyze measures its panel against `window.scrollY`; moving it into a
+scrolling box would change behaviour, not layout. Only the one-screen
+header column is `position: relative`, as Freeze Protection's was.
+
+**What was asked and not done, and why.** The request said the rule under
+the title should be "the neutral grey Freeze Protection uses". Freeze
+Protection's rule is its accent colour (orange, `rgb(243,161,30)`
+measured), as every module's is; making Change Orders' and BAS's grey
+would have made them the only two that differ. Each module keeps its
+accent rule. Change Orders keeps the `compact` header it was given
+earlier the same day (PR #150: the description on the title's row, the tabs
+closer) rather than Freeze Protection's vertical spacing, because that was
+asked for after this layout and for a reason - the reading pane's height.
+Removing `compact` from `co-shell.tsx` gives it Freeze Protection's spacing.
+
+**Not changed, by instruction.** Cost Intelligence draws the same values
+in its own copy and was left alone; a drift guard holds it to the kit.
+Knowledge Base is one 64rem column on the flat page, and Admin one 104rem
+column; both are references here and differ from the frame.
+
+**What breaks if you undo it.** Drop the kit frame from Change Orders and
+its panes run to the window's right edge again; give BAS back its 104rem
+column and on a 1920 window its title sits 136 px left of every other
+module's; switch BAS to `body` and Analyze scrolls its answers to the
+wrong place.

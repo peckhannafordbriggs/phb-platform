@@ -20,14 +20,8 @@ export default async function NeedsReviewPage() {
   if (!access.ok) notFound();
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] min-h-0 flex-col">
-      <div className="mb-4">
-        <CoShell blurb={coTab(REVIEW_TAB_HREF).blurb} />
-      </div>
-
-      <div className="min-h-0 flex-1">
-        <ReviewWorkspace />
-      </div>
-    </div>
+    <CoShell blurb={coTab(REVIEW_TAB_HREF).blurb}>
+      <ReviewWorkspace />
+    </CoShell>
   );
 }

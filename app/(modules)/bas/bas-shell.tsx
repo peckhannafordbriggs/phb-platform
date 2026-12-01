@@ -5,7 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
 import { ModuleHeader } from "@/components/module-header";
-import { TabBar, type TabItem } from "@/components/ui";
+import { PageFrame, TabBar, type TabItem } from "@/components/ui";
 import { moduleAccentStyle } from "@/lib/module-accent";
 import { SUB_BAR_BACK_HREF, activeSubBarItemHref, type SubBar } from "./sub-bar";
 import { subBarFor } from "./sub-bars";
@@ -68,16 +68,26 @@ export function BasShell({
       a tile's label and its number a foot apart, and the five-across tile row
       becomes a line nobody can scan in one go.
 
+      The frame is the kit's PageFrame (2026-12-01): Freeze Protection's
+      columns - the header in 88rem with its padding inside the cap, the body
+      in 88rem with its padding outside, so on a wide window the body sits
+      2rem outside the header on each side. It was one 104rem column for
+      both. The sub-bars are drawn inside the header, so they sit in the
+      header's column with it. `page`: the document scrolls, as every BAS
+      screen always has; Freeze Protection's body-only scroll is not adopted,
+      because Analyze measures its panel against window.scrollY (analyze.tsx)
+      and would measure wrong inside a scrolling box.
+
       The tinted ground, bled to the edges of the shell's <main> so the cards sit
-      ON something. The negative margins undo that padding and the positive ones
-      put it back inside the tint - a panel that stopped at the content's edge
-      would read as one more card.
+      ON something. The frame's negative margins undo that padding and its
+      own padding puts it back inside the tint - a panel that stopped at the
+      content's edge would read as one more card.
     */
-    <div
-      className="dashboard-ground -mx-8 -my-8 px-8 py-8"
+    <PageFrame
+      scroll="page"
+      className="dashboard-ground"
       style={moduleAccentStyle(BAS_MODULE_KEY)}
-    >
-      <div className="mx-auto max-w-[104rem]">
+      header={
         <ModuleHeader moduleKey={BAS_MODULE_KEY} title="Building Automation" blurb={blurb}>
           {/*
             useSearchParams needs a Suspense boundary to be renderable in any
@@ -89,10 +99,10 @@ export function BasShell({
             <Tabs carryQuery tabs={tabs} pathname={pathname} subBar={subBar} actions={actions} />
           </Suspense>
         </ModuleHeader>
-
-        <div className="mt-6">{children}</div>
-      </div>
-    </div>
+      }
+    >
+      {children}
+    </PageFrame>
   );
 }
 

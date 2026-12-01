@@ -2156,6 +2156,21 @@ so RFI 267.1 of 29 October stood in. `WHY-ITS-BUILT-THIS-WAY.md` §§ 99-100;
 sent from a note and the note did not move to Trash*, *A message looks
 different in the pane than in Outlook*.
 
+**One page frame for Freeze Protection, Change Orders and Building
+Automation (2026-12-01).** Freeze Protection's columns - header in 88rem
+with its padding inside the cap, body in 88rem with its padding outside,
+1.5rem between - are the kit's `PageFrame`, in three scroll modes: `body`
+(Freeze Protection, switched only after byte-identical captures), `fill`
+(Change Orders' panes) and `page` (Building Automation, whose window still
+scrolls; Analyze reads `window.scrollY`). At 1600 px nothing moves - every
+module's title is at x = 290 and its rule 272-1568 - because the cap bites
+only above ~1,712 px; at 1920 all three put the title at 426, the rule at
+408-1752 and the body at 376-1784. Each rule stays the module's accent
+(Freeze Protection's is orange, not grey); Change Orders keeps its compact
+header. Cost Intelligence, Knowledge Base and Admin untouched.
+`WHY-ITS-BUILT-THIS-WAY.md` § 101; `runbook.md` -> *A module's title, rule
+or content sits in a different place from another module's*.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---

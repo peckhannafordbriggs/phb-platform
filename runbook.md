@@ -13027,6 +13027,40 @@ a scrolling page is covered to its last line. `tests/design-tokens.test.ts`
 on any ground element. If a band comes back, something put a height on a
 ground element or a padding on `<main>` that the shell does not bleed into.
 
+### A module's title, rule or content sits in a different place from another module's
+
+**Symptom.** On a wide window one module's title starts further left than
+another's, its rule under the title runs further right, or its content is
+wider than the header above it.
+
+**Cause.** By design for some, a fault for others. Since 2026-12-01 Freeze
+Protection, Change Orders and Building Automation draw their page through
+one kit component, `PageFrame` (`components/ui/PageFrame.tsx`): the header
+in an 88rem column with its 2rem padding INSIDE the cap, the body in an
+88rem column with its padding OUTSIDE it. So on a window wider than about
+1,712 px (88rem + 4rem + the 15rem sidebar) the body sits 2rem outside the
+header on each side - that is Freeze Protection's own look, not a fault.
+Narrower than that, header and body are the same width and every module
+lines up: at 1600 px the title starts at x = 290 and the rule runs 272 to
+1568 on all three; at 1920, 426 and 408 to 1752, the body 376 to 1784.
+Cost Intelligence draws the same values in its own copy, held to the kit by
+`tests/page-frame.test.tsx`. Two modules are deliberately different, not
+broken: Knowledge Base is one 64rem column on the flat page (`max-w-5xl`),
+and Admin is one 104rem column. The rule under each title is the module's
+own colour (Freeze Protection orange, Change Orders red, BAS cyan), not
+grey. Change Orders' header is `compact` - the description on the title's
+row - so its tabs sit higher than the others'.
+
+**Fix.** If a module that uses `PageFrame` is out of line, something passed
+it a class that sets a width or padding, or wrapped its children in a
+second capped box: the frame decides both columns. If Cost Intelligence has
+drifted, `tests/page-frame.test.tsx` -> *one geometry* says which class
+moved. The three ways a frame scrolls are `body` (Freeze Protection: the
+header stays, the body scrolls), `fill` (Change Orders: the panes scroll on
+their own) and `page` (Building Automation: the window scrolls, because
+Analyze measures against `window.scrollY`); changing a module's mode
+changes its scrolling, not just its look.
+
 ### The Reports tab shows a bar of its own, and the module tabs are gone
 
 **Symptom.** Opening *Reports* replaces Projects, Point Explorer, Analyze,
