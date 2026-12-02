@@ -183,7 +183,10 @@ nothing live was changed in finding it; STOP is still in place.
     arrival (15,288 → 19,339, `cTag` `,2`).
 
   SharePoint rewrites a stale schema and leaves a current one alone. This
-  agrees with Part C's uploads growing by 3,095 bytes (plan, run 1).
+  agrees with Part C's uploads growing by 3,095 bytes (plan, run 1). The
+  probe folder was deleted on 2026-12-02 by the owner's decision, after
+  this entry merged (#155). This record is its evidence; the two
+  workbooks sit in the site's recycle bin until SharePoint empties it.
 - **What it set off on the laptop (observed).**
   1. The engine decides whether an intake was resubmitted by the SHA-1 of
      the whole Inbox workbook (`_file_sig`; `extra.intake_sig` in the CO's
@@ -213,15 +216,31 @@ nothing live was changed in finding it; STOP is still in place.
   file is rewritten. An Inbox workbook rewritten that way looks to the
   laptop like a resubmission, so no comparison of contents can make that
   case benign.
-- **Not yet decided: the rule the feed follows.** With the read set as it
-  stands, no rewrite is expected. It comes back in two ways: a stale file
-  enters a CO folder (an intake placed by hand, or a CO moved out of
-  `Archive/`), or the library's content type changes again, which makes
-  every file stale. The same exposure has a second form (inferred, not
-  tested): after cutover the engine reads every Inbox workbook through
-  Graph. After a change to the library's content type, every incomplete
-  CO's workbook would come back with new bytes on its next read and be
-  scrubbed again.
+- **Decided 2026-12-02 by the owner: the feed's rule does not change.**
+  Any change to a live item's fingerprint stops the window, a rewrite that
+  changes a file's size included. A person confirms the cause, deals with
+  any duplicate draft, and removes `STOP` (`runbook.md` → *a report says
+  `live items changed during the read`*). The following were weighed and
+  declined:
+  - Comparing the downloaded file with the live file's new state would
+    compare the rewritten file with itself.
+  - An exception for files in `NN` attempt folders, where nothing hashes
+    the bytes, would not fire on today's read set and was not worth the
+    complexity.
+
+  With the read set as it stands, no rewrite is expected. It comes back in
+  two ways: a stale file enters a CO folder (an intake placed by hand, or a
+  CO moved out of `Archive/`), or the library's content type changes again,
+  which makes every file stale.
+- **The cause is fixed at cutover, not in the feed (same decision).** The
+  engine should sign an intake by the workbook's content, not by the bytes
+  of the whole file, in the laptop's engine and in the cloud engine. It is
+  `docs/PHASE-14.md` item 1.13, with this entry as its reason. Until then
+  the laptop stays exposed. The cloud engine would be exposed in the same
+  way (inferred, not tested): it reads every Inbox workbook through Graph,
+  so after a change to the library's content type, every incomplete CO's
+  workbook would come back with new bytes on its next read and be scrubbed
+  again.
 
 | | |
 |---|---|
@@ -230,6 +249,7 @@ nothing live was changed in finding it; STOP is still in place.
 | Phase 11 table-binding check repeated | 2026-11-30, by the owner after the 19:27 run: `Bid Tracker.xlsx` opened in the browser, nothing edited, the Table Design tab appears in the table. The job's `COTracker` line is the same table seen from the downloaded file |
 | Copy root, README deletion date | `/phb-co-engine scratch/part-e-shadow-2026-11-30`, created 2026-11-30 20:55 UTC with `--init`; README: *DELETE THIS FOLDER ON 2027-01-15* |
 | Image | `phb-co-engine:part-e-shadow-a152a99` (engine `main` at #22), digest `sha256:d8454837932cc97d6e6546600d6483434522edb7340b75a3a37b537c1459e088` |
+| Image, collector fixed | `phb-co-engine:part-e-shadow-8050212` (engine `main` at #23), digest `sha256:9c7c6d54d20ad8aa8bda36e254917b5c73c683a2ae19e82cc14aec5bfacf188b`, built 2026-12-02 18:14 UTC (registry run `ch9e`). Pulled and run the same day: `phb-co-engine image OK`, and the collector's import resolves to `/app/tests/shadow_intake_replay.py`. Deployed by the owner; the date goes beside the first clean batch |
 | `enableCoShadow` deployed | 2026-12-01, before 15:45 UTC (the first feed execution; inferred from it) |
 | First clean batch | Not yet. The 2026-12-01 batch is not counted. It came from the same run that stopped the window by writing STOP, and the collector could not score it (above) |
 

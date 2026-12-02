@@ -3984,7 +3984,24 @@ the PostgreSQL server's `activeDirectoryAuth`, `dataEncryption`, `replica`,
 `principalId` as a reference expression with `principalType` *NoEffect*, the
 budget's `endDate` and the date format of `startDate`, and three
 `Microsoft.CognitiveServices` accounts in the group as *Ignore* (not in the
-template, not touched).
+template, not touched). Added 2026-12-02, from the what-if run before the
+Part E collector image went out:
+- Since the backup was turned on: the blob service's
+  `allowPermanentDelete`, and the `dumps` container's
+  `defaultEncryptionScope` and `denyEncryptionScopeOverride`, as *Delete*.
+- A third role assignment, the backup's, shown the same way as the other
+  two.
+- The backup job's image as a `[format(…)]` expression; it is the same
+  `db-backup:pg17`.
+- Every job and the app in the group report the registry `server`, their
+  `keyVaultUrl`s and the identity's client id as `[reference(…)]`, as the
+  app does.
+- The two Manual jobs created by hand for the Part E reader probes,
+  `<baseName>-co-readerprobe` and `<baseName>-co-trackerread`, as *Ignore*
+  (not in the template, not touched).
+
+A real change shows as a literal value on both sides, like an `image`
+going from one tag to another.
 
 **What-if itself can fail before it shows anything.** With `enableDbBackup`
 true in the parameters file and the backup not yet deployed, the template
@@ -15092,9 +15109,11 @@ before serving it. Both were seen, and they need opposite handling.
        `[<CO>] Change Order Request - Additional Information Needed …`.
      - Tell the person working the mailbox. It is theirs to delete, and it
        is never sent by itself.
-  5. Record the event in the verification record. `STOP` comes off only
-     under the rule the owner decides for this case, which is still open on
-     2026-12-02.
+  5. Record the event in the verification record, then delete `STOP`. The
+     rule is the owner's, decided 2026-12-02: the feed keeps stopping on any
+     size change, and the person deciding to resume does steps 2-4 first.
+     Nothing in the feed treats this case as benign by itself. The cause is
+     fixed at cutover, not here (`docs/PHASE-14.md` item 1.13).
 
   Today every Office file the feed reads carries the current schema, so no
   rewrite is expected from them. The case comes back in two ways: a stale
@@ -15139,9 +15158,10 @@ SharePoint serve the file, such as opening it in the browser.
   file. Follow *a report says `live items changed during the read`* above.
 
 Do not edit the state record to restore the old signature. The laptop's
-state belongs to the laptop. How the engine should sign an intake is a
-cutover question (`docs/phase-12-part-e-verification.md`, the 2026-12-01
-entry).
+state belongs to the laptop. Signing an intake by its content instead of
+its bytes was decided on 2026-12-02 as a cutover item, for the laptop's
+engine and the cloud's (`docs/PHASE-14.md` item 1.13). Until then the
+laptop's engine signs the whole file, and this can happen again.
 
 ### Symptom: the collector fails with `No module named 'shadow_intake_replay'` and `reports/` stays empty
 
