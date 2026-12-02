@@ -15037,16 +15037,62 @@ the reader changed the item during the run, and the manifest
 `classify_request.json` or a queue folder changing is the laptop or a flow
 at work in the same minute: compare the times, record it, remove `STOP`.
 
-**`eTag` and `cTag` moved by exactly one, with `lastModifiedDateTime` and
-size unchanged** is most likely SharePoint itself: the first time an
-Office file's content is served, SharePoint processes it and moves both
-tags without a save. Seen once, on 2026-11-30, on the master tracker's
-first download (`docs/phase-12-part-e-verification.md` → *Day one*); a
-second download moved nothing. Read the item's version history (`GET
-/drives/<drive>/items/<id>/versions`, metadata only): no new version and
-no new modified time means nobody saved it. Record it, remove `STOP`, and
-let the next run read the item again. If the same item moves a second
-time, it is not this.
+**SharePoint changes an Office file the first time its content is
+served**, and the reader's download is such a time. What it does depends
+on the column schema embedded in the file (a `customXml` part,
+`ct:contentTypeSchema`). If that schema matches the library's current
+one, only the tags move. If it is stale, SharePoint rewrites the file
+before serving it. Both were seen, and they need opposite handling.
+
+- **Tags moved by one; size, modified time and version unchanged.** The
+  file's schema was current, so nothing in it changed. Seen once, on the
+  master tracker on 2026-11-30, and a second download moved nothing.
+  - Confirm with the item's version history (`GET
+    /drives/<drive>/items/<id>/versions`, metadata only): no new version and
+    no new modified time means nobody saved it.
+  - Record it, remove `STOP`, and let the next run read the item again.
+  - If the same item moves a second time, it is not this case.
+- **Tags moved by one and the size GREW; modified time, modifier and
+  version count unchanged.** SharePoint replaced the stale schema with the
+  library's current one. With version 12, the current schema since late
+  August 2026, every file grows by exactly **2,623 bytes**; a folder grows
+  by that times its Office files. This is not harmless when the file is a
+  CO's **Inbox workbook** (directly in a CO folder under `1 - New
+  Requests`). The laptop decides whether an intake was resubmitted from the
+  SHA-1 of the whole workbook, so at its next run it scrubs an incomplete CO
+  again and Intake 2 drafts a second PM resend, or it logs a false duplicate
+  for a complete CO. Seen on 2026-12-01, on 13 files of the test CO ZZ FLOW2
+  PR-03 (`docs/phase-12-part-e-verification.md` → *Day one*, the 2026-12-01
+  entry). Do this:
+  1. **Leave `STOP` in place.**
+  2. From `captures/<run>.json`, list the changed files. For each, note
+     whether it is an Inbox workbook (an input) or a file in an `NN`
+     attempt folder.
+  3. Confirm it is the schema rewrite, from the copy and not the live tree:
+     - Open the copied file as a zip. Its last entry is `customXml/item1.xml`
+       (a document: `item2.xml`), holding `ct:contentTypeSchema` with
+       `ma:contentTypeVersion="12"`.
+     - There is a `[trash]/NNNN.dat` entry that is four `0xFF` bytes and
+       then zeros.
+     - The size grew by exactly that appended entry's span plus 62.
+     - The manifest's byte count equals the after size: the reader only
+       ever receives the rewritten file.
+  4. For each Inbox workbook, read the laptop's next run report
+     (`AI Files/CO Intake Engine/run_reports/Workflow_Run_Report_<date>_<time>.md`).
+     - If the CO is under *Processed this run* when nobody resubmitted it, a
+       second PM resend draft exists in `changeorder@`, with the subject
+       `[<CO>] Change Order Request - Additional Information Needed …`.
+     - Tell the person working the mailbox. It is theirs to delete, and it
+       is never sent by itself.
+  5. Record the event in the verification record. `STOP` comes off only
+     under the rule the owner decides for this case, which is still open on
+     2026-12-02.
+
+  Today every Office file the feed reads carries the current schema, so no
+  rewrite is expected from them. The case comes back in two ways: a stale
+  file enters a CO folder (an intake placed by hand, or a CO moved out of
+  `Archive/`), or someone changes the library's columns, which makes every
+  file in it stale.
 
 **A tracker's fingerprint changing any other way on a snapshot run, with
 nothing else writing it** - a new version, a new modified time, or the
@@ -15055,6 +15101,56 @@ schedule (the flag off), repeat the hand-run read with the fields
 recorded, and find the writer before the next run. The read has been a
 download since 2026-11-30 (plan § 2c step 3); there is no other read
 path to switch to.
+
+### Symptom: the laptop scrubbed an incomplete CO again although nobody resubmitted it, and a second PM resend draft appeared
+
+The run report lists the CO under *Processed this run* with a new attempt
+folder. The PM sent nothing new. In `changeorder@` there is another
+`[<CO>] Change Order Request - Additional Information Needed …` draft. For
+a complete CO the run report says *new intake file but CO is already
+complete/transferred - marked duplicate* instead.
+
+**Cause.** The intake workbook's bytes changed without a new submission.
+The laptop's engine detects a resubmission from the SHA-1 of the whole Inbox
+workbook (`_file_sig`; `extra.intake_sig` in `Change Order
+Intake/state/<CO>__*.json`), so any change to the file counts as one.
+SharePoint makes that change the first time it serves an Office file whose
+embedded column schema is older than the library's: it replaces the schema
+inside the file, and the size grows by about 2.6 KB while the modified time
+and version stay the same. Observed for the shadow reader's Graph download
+on 2026-12-01. It is inferred, not tested, for anything else that has
+SharePoint serve the file, such as opening it in the browser.
+
+**Fix.**
+- The new draft is a duplicate. The person working the mailbox deletes it;
+  nothing sends it.
+- Check the workbook's server size against an older copy. In the state
+  record, the CO's `intake_sig` will have changed with no new `intake_*.json`
+  in the Inbox folder.
+- If the shadow window is running, its `STOP` entry for that run names the
+  file. Follow *a report says `live items changed during the read`* above.
+
+Do not edit the state record to restore the old signature. The laptop's
+state belongs to the laptop. How the engine should sign an intake is a
+cutover question (`docs/phase-12-part-e-verification.md`, the 2026-12-01
+entry).
+
+### Symptom: the collector fails with `No module named 'shadow_intake_replay'` and `reports/` stays empty
+
+Every `<baseName>-co-shadow-collect` execution fails within seconds with
+that `ModuleNotFoundError`, and no report or `WINDOW.md` is written. The
+feed is unaffected.
+
+**Cause.** The image predates `phb-co-engine` #23. Before it, the collector
+looked for its intake instrument three directories above itself
+(`/app/AI Files/tests`) instead of four (`/app/tests`). The suites never
+noticed, because each one runs with `tests/` already on the path. Seen on
+every collector run of 2026-12-01.
+
+**Fix.** Build the image from `phb-co-engine` `main` at or after #23 (step
+3 under *Turning it on*). Its own `docker run --rm <image>` check now loads
+the instrument and fails if it cannot. Put the tag in `coEngineImage` and
+deploy with the routine command.
 
 ### Symptom: the feed's log reads `READER APP PRESENT:` with nothing after it, or every read answers 403
 
