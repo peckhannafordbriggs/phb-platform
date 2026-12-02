@@ -228,7 +228,7 @@ describe("the model may not invent a number, a point or a schedule", () => {
   });
 
   it("rejects, in any field, a number that is not in the facts", () => {
-    expect(violationsIn(lookReply(), packet())).toEqual({ numbers: [], points: [], schedule: [] });
+    expect(violationsIn(lookReply(), packet())).toEqual({ numbers: [], points: [], schedule: [], buildingWide: [] });
     expect(violationsIn(lookReply({ headline: "It peaked at 99.9 °F." }), packet()).numbers).toEqual(["99.9"]);
     expect(violationsIn(lookReply({ evidence: [{ label: "Peak", value: "83.2 °F" }] }), packet()).numbers).toEqual(["83.2"]);
     expect(violationsIn(lookReply({ causes: [{ cause: "It ran 11 hours late.", evidence: "possible" }] }), packet()).numbers).toEqual(["11"]);
@@ -289,6 +289,91 @@ describe("the model may not invent a number, a point or a schedule", () => {
     expect(message).toContain("<data>");
     // Compact: the facts are one line of JSON, not pretty-printed.
     expect(message.split("\n")).toHaveLength(4);
+  });
+});
+
+describe("a building-wide plant point is supporting evidence, Likely at most", () => {
+  /** A cooling valve on AHU_7 (no serving unit), reading the building's one chilled water supply. */
+  const plantPacket = (): TrendFacts =>
+    packet({
+      point: { name: "AHU_7_Clg_Sig", role: "Cooling Valve Command", unit: "%", kind: "numeric", states: null, equipment: "AHU_7 (Air Handling Unit)", servingUnit: null },
+      related: [
+        { name: "AHU_7_Da_Temp", role: "Supply Air Temperature", relationship: "same equipment", equipment: "AHU_7", unit: "°F", kind: "numeric", coveragePercent: 100, readings: 336 },
+        {
+          name: "Clg_Plant_Chws_Temp",
+          role: "Chilled Water Supply Temperature",
+          relationship: "building-wide plant",
+          equipment: "PLANT",
+          buildingWide: { onlyOneInBuilding: true, notLinkedTo: "AHU_7", supportingEvidenceOnly: true, water: "chilled water" },
+          unit: "°F",
+          kind: "numeric",
+          coveragePercent: 100,
+          readings: 336,
+        },
+      ],
+      notTrended: [],
+    });
+  const valveReply = (over: Partial<DiagnosisWire> = {}): DiagnosisWire =>
+    lookReply({
+      headline: "The cooling valve sits at full most afternoons while the supply air stays warm.",
+      findings: [{ seen: "AHU_7_Clg_Sig was at full for long stretches.", meaning: "The coil is not keeping up.", matters_for: "comfort", could_be_normal: "possibly", normal_if: "a hot week" }],
+      causes: [{ cause: "The coil may be short of capacity.", evidence: "possible" }],
+      checks: [{ check: "Compare with the plant's supply temperature.", point: "Clg_Plant_Chws_Temp" }],
+      ...over,
+    });
+
+  it("passes a reply that keeps it to a check and a hedged cause", () => {
+    const reply = valveReply({ causes: [{ cause: "Warm chilled water from Clg_Plant_Chws_Temp may be starving the coil.", evidence: "likely" }] });
+    expect(violationsIn(reply, plantPacket())).toEqual({ numbers: [], points: [], schedule: [], buildingWide: [] });
+  });
+
+  it("sends back a headline or a finding that names it or its equipment - both read as Observed on the card", () => {
+    expect(violationsIn(valveReply({ headline: "Clg_Plant_Chws_Temp ran warm, so the valve sat at full." }), plantPacket()).buildingWide).toEqual(["Clg_Plant_Chws_Temp"]);
+    const finding = { seen: "The valve sat at full.", meaning: "PLANT was not making cold enough water.", matters_for: "comfort" as const, could_be_normal: "no" as const, normal_if: null };
+    expect(violationsIn(valveReply({ findings: [finding] }), plantPacket()).buildingWide).toEqual(["Clg_Plant_Chws_Temp"]);
+    // The same reply on a unit whose plant point is its serving unit's is fine.
+    const linked = plantPacket();
+    linked.related[1] = { ...linked.related[1]!, relationship: "serving unit" };
+    delete linked.related[1].buildingWide;
+    expect(violationsIn(valveReply({ findings: [finding] }), linked).buildingWide).toEqual([]);
+  });
+
+  it("caps a cause that rests on it at Likely: by its name, its equipment or the water it reads", () => {
+    const causes = [
+      { cause: "Clg_Plant_Chws_Temp averaged warm, so the coil could not cool.", evidence: "observed" as const },
+      { cause: "PLANT may be running warm water.", evidence: "observed" as const },
+      { cause: "The chilled water reaching the coil is too warm.", evidence: "observed" as const },
+      { cause: "Warm chilled-water supply.", evidence: "possible" as const },
+    ];
+    const d = normaliseDiagnosis(valveReply({ causes }), plantPacket())!;
+    expect(d.causes.map((c) => c.evidence)).toEqual(["likely", "likely", "likely"]);
+    // DIAGNOSIS_CAPS keeps three; a cause below Likely is never raised.
+    const low = normaliseDiagnosis(valveReply({ causes: [causes[3]!] }), plantPacket())!;
+    expect(low.causes[0]!.evidence).toBe("possible");
+    // An observed cause that does not lean on it stays Observed.
+    const own = normaliseDiagnosis(valveReply({ causes: [{ cause: "The supply fan was off while the valve was open.", evidence: "observed" }] }), plantPacket())!;
+    expect(own.causes[0]!.evidence).toBe("observed");
+    // With no building-wide point in the facts, nothing is capped.
+    const none = normaliseDiagnosis(valveReply({ causes: [causes[2]!] }), packet())!;
+    expect(none.causes[0]!.evidence).toBe("observed");
+  });
+
+  it("withholds a reply that does it twice, says why, and takes a retry that keeps to the rule", async () => {
+    const bad = valveReply({ headline: "Clg_Plant_Chws_Temp ran warm, so the valve sat at full." });
+    const twice = createFixedTrendNarrator({ replies: [bad, bad] });
+    const withheld = await twice.narrate(plantPacket());
+    expect(withheld.diagnosis).toBeNull();
+    expect(withheld.declined).toBe("The summary was withheld: it used findings resting on a point not linked to this unit (Clg_Plant_Chws_Temp).");
+
+    const retried = createFixedTrendNarrator({ replies: [bad, valveReply({ causes: [{ cause: "Warm water from Clg_Plant_Chws_Temp starved the coil.", evidence: "observed" }] })] });
+    const ok = await retried.narrate(plantPacket());
+    expect(ok.diagnosis!.causes).toEqual([{ cause: "Warm water from Clg_Plant_Chws_Temp starved the coil.", evidence: "likely" }]);
+    expect(retried.calls).toHaveLength(2);
+  });
+
+  it("holds the prompt to the rule", () => {
+    expect(TREND_SUMMARY_SYSTEM).toMatch(/A related point with buildingWide set is the building's only point of its kind/);
+    expect(TREND_SUMMARY_SYSTEM).toMatch(/do not name it or its equipment in the headline or a finding, and a cause that rests on it is "likely" at most, never "observed"/);
   });
 });
 
@@ -553,6 +638,149 @@ describe("the service: related points, cache, refresh, metering and the gates", 
     expect(narrator.calls[0]!.point.role).toBeNull();
     expect(narrator.calls[0]!.behaviour).toEqual({});
     expect(result.limitations[0]).toMatch(/^No role is assigned to this point/);
+  });
+
+  // ------------------------------------------- the plant fallback, end to end
+
+  /**
+   * CEI's shape: the valve (the fixture's damper, given the role) on AHU_7,
+   * which has no parent; the plant is equipment of its own, its points on the
+   * fixture's other station, as CEI_PLANT's are.
+   */
+  const valveOnAhu = async () => {
+    const ahu = await testDb.basEquipment.create({ data: { siteId: fx.siteId, name: "AHU_7" } });
+    const plant = await testDb.basEquipment.create({ data: { siteId: fx.siteId, name: "PLANT" } });
+    await testDb.basPoint.update({ where: { pointId: fx.damper }, data: { pointRole: "cooling_valve_cmd", equipmentId: ahu.equipmentId } });
+    const plantPoint = async (name: string, data: { isVisible?: boolean; isActive?: boolean; equipmentId?: bigint } = {}) => {
+      const pointId = (
+        await testDb.basPoint.create({
+          data: {
+            stationId: fx.otherStationId,
+            niagaraHistoryName: name,
+            unit: "fahrenheit",
+            dataType: "real",
+            pointRole: "chw_supply_temp",
+            equipmentId: data.equipmentId ?? plant.equipmentId,
+            isVisible: data.isVisible ?? true,
+            isActive: data.isActive ?? true,
+            fullPolicy: "roll",
+          },
+        })
+      ).pointId;
+      // Every 30 minutes, beside the fixture's own series: 44 °F, steady.
+      await testDb.$executeRaw`INSERT INTO bas_readings (point_id, ts, value_num) SELECT ${pointId}, ts, 44 FROM bas_readings WHERE point_id = ${fx.spaceTempSp}`;
+      return pointId;
+    };
+    const askValve = (narrator: ReturnType<typeof createFixedTrendNarrator>) =>
+      summariseTrend(
+        viewer,
+        { pointId: fx.damper, windowDays: 7, range: null, refresh: false },
+        { narrator, limiter: new QuestionRateLimiter({ limit: 100, windowMs: 60_000 }) },
+      );
+    return { ahu, plant, plantPoint, askValve };
+  };
+  const NO_SERVING_UNIT = "No serving unit is recorded for AHU_7.";
+  const plantLine = (r: { basedOn: Array<{ name: string; relationship: string }> }) => r.basedOn.find((b) => b.relationship === "building-wide plant");
+
+  it("plant fallback, one plant point: read, labelled building-wide and not linked to AHU_7, and the cache keyed on it", async () => {
+    const { plantPoint, askValve } = await valveOnAhu();
+    const chws = await plantPoint("Clg_Plant_Chws_Temp");
+    const narrator = createFixedTrendNarrator();
+    const result = await askValve(narrator);
+    expect(result.basedOn).toEqual([
+      {
+        pointId: chws.toString(),
+        name: "Clg_Plant_Chws_Temp",
+        role: "Chilled Water Supply Temperature",
+        relationship: "building-wide plant",
+        buildingWide: { equipment: "PLANT", notLinkedTo: "AHU_7" },
+      },
+    ]);
+    const facts = narrator.calls[0]!;
+    expect(facts.related[0]).toMatchObject({
+      name: "Clg_Plant_Chws_Temp",
+      relationship: "building-wide plant",
+      equipment: "PLANT",
+      buildingWide: { onlyOneInBuilding: true, notLinkedTo: "AHU_7", supportingEvidenceOnly: true, water: "chilled water" },
+      average: 44,
+    });
+    expect(result.limitations.slice(0, 2)).toEqual([
+      NO_SERVING_UNIT,
+      "The chilled water supply temperature read is the building's only one, on PLANT. It is not linked to AHU_7, so it can support a cause but not confirm one.",
+    ]);
+    expect(facts.notTrended.join(" ")).not.toMatch(/Chilled Water Supply Temperature/);
+    const row = await testDb.basTrendSummary.findFirstOrThrow({ where: { pointId: fx.damper } });
+    expect((row.stats as { signature: string }).signature).toBe(`v${TREND_SUMMARY_VERSION}|role:cooling_valve_cmd|sched:0|rel:${chws}|plant:chw_supply_temp=1`);
+  });
+
+  it("plant fallback, two plant points: neither is read, the limitation says why, and the earlier summary is not served", async () => {
+    const { plantPoint, askValve } = await valveOnAhu();
+    await plantPoint("Clg_Plant_Chws_Temp");
+    const first = createFixedTrendNarrator();
+    await askValve(first);
+    // A second plant point with many more readings: still neither is read.
+    const second = await plantPoint("PLANT_2/CHWS");
+    await testDb.$executeRaw`INSERT INTO bas_readings (point_id, ts, value_num) SELECT ${second}, ts + interval '10 minutes', 45 FROM bas_readings WHERE point_id = ${second}`;
+    const narrator = createFixedTrendNarrator();
+    const result = await askValve(narrator);
+    expect(result.cached).toBe(false);
+    expect(result.basedOn).toEqual([]);
+    expect(narrator.calls[0]!.related).toEqual([]);
+    expect(result.limitations.slice(0, 2)).toEqual([
+      NO_SERVING_UNIT,
+      "The building has 2 chilled water supply temperature points and none is linked to AHU_7, so none was read.",
+    ]);
+    expect(narrator.calls[0]!.notTrended.join(" ")).not.toMatch(/Chilled Water Supply Temperature/);
+  });
+
+  it("plant fallback, no plant point: listed as not trended at this building, and the card says only that no serving unit is recorded", async () => {
+    const { askValve } = await valveOnAhu();
+    const narrator = createFixedTrendNarrator();
+    const result = await askValve(narrator);
+    expect(result.basedOn).toEqual([]);
+    expect(narrator.calls[0]!.notTrended).toContain("Chilled Water Supply Temperature at this building");
+    expect(result.limitations).toEqual([NO_SERVING_UNIT, "Occupied hours are not set for this building, so nothing here can say whether it should run at night or at weekends."]);
+  });
+
+  it("plant fallback: a hidden or an inactive plant point is not counted and never read", async () => {
+    const { plantPoint, askValve } = await valveOnAhu();
+    const shown = await plantPoint("Clg_Plant_Chws_Temp");
+    await plantPoint("PLANT/CHWS_hidden", { isVisible: false });
+    await plantPoint("PLANT/CHWS_off", { isActive: false });
+    // One shown, collected plant point: the other two do not make it "several".
+    const one = await askValve(createFixedTrendNarrator());
+    expect(plantLine(one)).toMatchObject({ pointId: shown.toString(), name: "Clg_Plant_Chws_Temp" });
+
+    // Hide that one too: nothing left, so not trended at this building.
+    await testDb.basPoint.update({ where: { pointId: shown }, data: { isVisible: false } });
+    const narrator = createFixedTrendNarrator();
+    const none = await askValve(narrator);
+    expect(none.basedOn).toEqual([]);
+    expect(narrator.calls[0]!.notTrended).toContain("Chilled Water Supply Temperature at this building");
+    expect(none.limitations.join(" ")).not.toMatch(/none is linked/);
+  });
+
+  it("plant fallback: equipment that has a parent is unchanged - the parent is read as the serving unit, or its absence is said", async () => {
+    const { ahu, plant, plantPoint, askValve } = await valveOnAhu();
+    const chws = await plantPoint("Clg_Plant_Chws_Temp");
+    const other = await testDb.basEquipment.create({ data: { siteId: fx.siteId, name: "PLANT_2" } });
+    try {
+      await testDb.basEquipment.update({ where: { equipmentId: ahu.equipmentId }, data: { parentEquipmentId: plant.equipmentId } });
+      const served = await askValve(createFixedTrendNarrator());
+      expect(served.basedOn).toEqual([{ pointId: chws.toString(), name: "Clg_Plant_Chws_Temp", role: "Chilled Water Supply Temperature", relationship: "serving unit" }]);
+      expect(served.limitations.join(" ")).not.toMatch(/serving unit is recorded|not linked/);
+
+      // A parent with no such point: the building's one elsewhere is NOT read.
+      await testDb.basEquipment.update({ where: { equipmentId: ahu.equipmentId }, data: { parentEquipmentId: other.equipmentId } });
+      const narrator = createFixedTrendNarrator();
+      const unserved = await askValve(narrator);
+      expect(unserved.basedOn).toEqual([]);
+      expect(narrator.calls[0]!.notTrended).toContain("Chilled Water Supply Temperature on PLANT_2, the unit serving AHU_7");
+      expect(unserved.limitations.join(" ")).not.toMatch(/serving unit is recorded|not linked|none is linked/);
+    } finally {
+      // bas_equipment's parent is ON DELETE RESTRICT: unlink before the fixture's cleanup.
+      await testDb.basEquipment.updateMany({ where: { siteId: fx.siteId }, data: { parentEquipmentId: null } });
+    }
   });
 
   it("respects the module's safety ceiling: an estimate over it is not asked, and nothing is written", async () => {

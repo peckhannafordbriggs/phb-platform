@@ -16,6 +16,7 @@ import {
   DataHealthTile,
   LinesLegend,
   TrendSummaryCard,
+  basedOnWords,
   dataHealthTone,
 } from "@/app/(modules)/bas/point-explorer-parts";
 import { DashboardCards } from "@/app/(modules)/bas/dashboard";
@@ -285,6 +286,38 @@ describe("the trend summary card", () => {
     const refresh = host.querySelector<HTMLButtonElement>('[data-testid="bas-trend-summary-refresh"]')!;
     await act(async () => refresh.click());
     expect(request).toHaveBeenLastCalledWith({ point: "1", days: 7, refresh: true });
+  });
+
+  it("names a building-wide plant point as building-wide and not linked to the unit, with its equipment, and shows the limitation code wrote", async () => {
+    const valve: TrendSummaryResult = {
+      ...result,
+      diagnosis: { assessment: "normal", headline: "The cooling valve tracked its load.", findings: [], causes: [], checks: [], limitations: [], evidence: [] },
+      limitations: [
+        "No serving unit is recorded for AHU_7.",
+        "The chilled water supply temperature read is the building's only one, on PLANT. It is not linked to AHU_7, so it can support a cause but not confirm one.",
+      ],
+      basedOn: [
+        { pointId: "51", name: "AHU_7_Da_Temp", role: "Supply Air Temperature", relationship: "same equipment" },
+        {
+          pointId: "52",
+          name: "Clg_Plant_Chws_Temp",
+          role: "Chilled Water Supply Temperature",
+          relationship: "building-wide plant",
+          buildingWide: { equipment: "PLANT", notLinkedTo: "AHU_7" },
+        },
+      ],
+    };
+    const host = await mount(createElement(TrendSummaryCard, { data: payload(), request: vi.fn(async () => valve) }));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="bas-explain-trend"]')!.click());
+    expect(q(host, "bas-trend-summary-based-on")?.textContent).toBe(
+      "Based on this point and AHU_7_Da_Temp (supply air temperature) and Clg_Plant_Chws_Temp (chilled water supply temperature, building-wide on PLANT, not linked to AHU_7).",
+    );
+    const limits = [...host.querySelectorAll('[data-testid="bas-trend-summary-limitations"] li')].map((li) => li.textContent);
+    expect(limits).toEqual(valve.limitations);
+    // No equipment on the plant point: the words say building-wide and nothing more about where.
+    expect(basedOnWords({ ...valve.basedOn[1]!, buildingWide: { equipment: null, notLinkedTo: "AHU_7" } })).toBe(
+      "chilled water supply temperature, building-wide, not linked to AHU_7",
+    );
   });
 
   it("shows a normal point as its label and one sentence, and nothing else", async () => {

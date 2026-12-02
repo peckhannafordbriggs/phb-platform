@@ -232,7 +232,15 @@ function facts(b: Build): TrendFacts {
     primaryExpectedS: b.cov === true ? null : p.intervalS,
     runWindows: { rise: runs?.riseWindow ?? null, fall: runs?.fallWindow ?? null },
     related: related.map((r) => ({ pick: pick(r.series, r.relationship), roleLabel: vocab.get(r.series.role!)!.displayName, series: r.series, previous: r.before ?? null })),
-    selection: { selected: related.map((r) => pick(r.series, r.relationship)), notTrended: [], overCap: [], reason: null, noServingUnit: false, ...b.selection },
+    selection: {
+      selected: related.map((r) => pick(r.series, r.relationship)),
+      notTrended: [],
+      overCap: [],
+      reason: null,
+      noServingUnit: false,
+      plantFallback: [],
+      ...b.selection,
+    },
     vocab,
     equipment: { roles: [p, ...related.map((r) => r.series)].map((s) => s.role).filter((r): r is string => r !== null), type: "vav" },
     occupied: b.occupied ?? null,
@@ -386,6 +394,66 @@ describe("the packet", () => {
     expect(f.behaviour).toEqual({});
     expect(f.related).toEqual([]);
     expect(f.limitations[0]).toBe("No role is assigned to this point, so it is described, not diagnosed. Assigning one in Settings -> Points would allow a diagnosis.");
+  });
+
+  describe("the plant fallback (a unit with no serving unit recorded)", () => {
+    const valve = () => series((t) => (hourOf(t) >= 13 && hourOf(t) < 17 ? 100 : 40), { role: "cooling_valve_cmd", unit: "percent", name: "AHU_7_Clg_Sig" });
+    const chws = () => {
+      const s = series(() => 44, { role: "chw_supply_temp", unit: "fahrenheit", name: "Clg_Plant_Chws_Temp", equipmentId: "30" });
+      s.equipmentName = "PLANT";
+      return s;
+    };
+
+    it("one plant point: labelled building-wide and not linked to this unit, naming its equipment, with the limitation that says what that means", () => {
+      const plant = chws();
+      const used = { ...pick(plant, "building-wide plant") };
+      const f = facts({
+        primary: valve(),
+        related: [{ series: plant, relationship: "building-wide plant" }],
+        selection: { noServingUnit: true, plantFallback: [{ role: "chw_supply_temp", forEquipment: "AHU_7", inBuilding: 1, used }] },
+      });
+      expect(f.related[0]).toMatchObject({
+        name: "Clg_Plant_Chws_Temp",
+        relationship: "building-wide plant",
+        equipment: "PLANT",
+        buildingWide: { onlyOneInBuilding: true, notLinkedTo: "AHU_7", supportingEvidenceOnly: true, water: "chilled water" },
+        average: 44,
+      });
+      expect(f.limitations).toEqual([
+        "No serving unit is recorded for V4_22 (VAV Box).",
+        "The chilled water supply temperature read is the building's only one, on PLANT. It is not linked to AHU_7, so it can support a cause but not confirm one.",
+        "Occupied hours are not set for this building, so nothing here can say whether it should run at night or at weekends.",
+      ]);
+    });
+
+    it("two plant points: none read, and the limitation says the building has more than one and none is linked", () => {
+      const f = facts({
+        primary: valve(),
+        selection: { noServingUnit: true, plantFallback: [{ role: "chw_supply_temp", forEquipment: "AHU_7", inBuilding: 2, used: null }] },
+      });
+      expect(f.related).toEqual([]);
+      expect(f.limitations).toContain("The building has 2 chilled water supply temperature points and none is linked to AHU_7, so none was read.");
+    });
+
+    it("no plant point: no limitation of its own; the role travels as not trended at this building", () => {
+      const f = facts({
+        primary: valve(),
+        selection: {
+          noServingUnit: true,
+          notTrended: ["Chilled Water Supply Temperature at this building"],
+          plantFallback: [{ role: "chw_supply_temp", forEquipment: "AHU_7", inBuilding: 0, used: null }],
+        },
+      });
+      expect(f.notTrended).toEqual(["Chilled Water Supply Temperature at this building"]);
+      expect(f.limitations.join(" ")).not.toMatch(/chilled water/i);
+      expect(f.limitations).toContain("No serving unit is recorded for V4_22 (VAV Box).");
+    });
+
+    it("a serving unit's point carries no building-wide label", () => {
+      const f = facts({ primary: valve(), related: [{ series: chws(), relationship: "serving unit" }] });
+      expect(f.related[0]!.buildingWide).toBeUndefined();
+      expect(f.limitations.join(" ")).not.toMatch(/not linked/);
+    });
   });
 
   it("a normal point: nothing detected", () => {
