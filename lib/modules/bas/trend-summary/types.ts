@@ -57,6 +57,12 @@ export interface BasedOnPoint {
   name: string;
   role: string;
   relationship: string;
+  /**
+   * A "building-wide plant" point (the plant fallback, related.ts): the
+   * equipment it is on, and the unit it is NOT linked to - both named on the
+   * card. Absent for every other relationship.
+   */
+  buildingWide?: { equipment: string | null; notLinkedTo: string | null };
 }
 
 export interface TrendSummaryResult {

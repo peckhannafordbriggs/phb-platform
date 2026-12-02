@@ -11110,8 +11110,10 @@ and says which line it describes; a new one needs one line.
 packet (`facts.ts`) over the point and up to six **related points chosen by
 rule** (`related.ts`, the `RELATED_ROLES` table: the setpoint partner and the
 command/status partner from the role vocabulary, then relevant roles on the
-same equipment, on the parent equipment, and outdoor air) for this period and
-the one before it. The model is given only that packet and interprets it. Every
+same equipment, on the parent equipment - or, for a valve whose equipment has
+no parent, the building's one plant supply temperature (*No serving unit is
+recorded* below) - and outdoor air) for this period and the one before it.
+The model is given only that packet and interprets it. Every
 judgement threshold is the reports engine's, imported (comfort band, discharge
 air band, static tolerance, airflow fraction, at-full and closed lines, the
 short-cycling limit, the persistence rule, the 80% coverage floor). Occupied
@@ -11124,11 +11126,12 @@ Settings. A point with no role is described, never diagnosed.
 | *withheld: it used numbers that are not in the data (…)* | The model wrote, twice, a number that is not in the facts it was given. Never shown; both calls metered | Refresh once. If it keeps happening on one point, read the chart and the related points directly. |
 | *withheld: it used points that are not in the data (…)* | A check named a point that is not the point, a related point, or one trended and not used | Refresh once. |
 | *withheld: it used statements about a schedule this building does not have set* | The building has no rows in `bas_site_occupancy`, so nothing may be said about occupied or unoccupied hours, schedules, setback or weekends - and the model said it twice. Point names are exempt (the office's `Occupied` point) | If the building has a schedule, enter its hours (Settings → General → the building's row → *Occupied hours*); the occupied/unoccupied split is then computed. Otherwise Refresh. |
+| *withheld: it used findings resting on a point not linked to this unit (…)* | Twice, the headline or a finding named a **building-wide plant** point or its equipment. Such a point is read only because no serving unit is recorded (*No serving unit is recorded* below). Nothing links it to this unit, so it may support a cause at *Likely* and no higher, and the headline and findings read as *Observed* | Refresh once. The lasting fix is the unit's parent: then the plant's point is read as the serving unit's, with no limit. |
 | *Data quality is poor* first, then *Inconclusive* | Readings cover less than the reports' 80% of the period (an interval trend by the page's own missing share; a change-of-value trend by the collector's recorded gaps), or the value is stuck, or a reading is outside physical range. A gap is the collector receiving nothing, never the equipment stopping, and poor data is never called *Normal* | Collection Health and the breaks list under the chart; ask for a period with readings. |
 | *Based on this point alone.* | The point has no role, or nothing on its equipment, its parent or the building carries a relevant role and is shown and collected | Settings → Points: give the point a role and equipment, and the related points theirs. |
 | A point you expected under *Based on* is not there | It is hidden, not collected, has no role, is on other equipment, or the cap of six took it (it is then in the facts as trended and not used, and the summary may suggest plotting it) | Settings → Points; the rules are `RELATED_ROLES` in `related.ts`. |
 | The summary says a role *is not trended* that is | That point is hidden, not collected, or not on the equipment (or its parent) with that role - the rules see only shown, collected points with a role | Settings → Points. |
-| *No serving unit is recorded for …* | The equipment has no parent, so the serving unit's roles were not looked for | Settings → Points → the equipment panel: set the parent. |
+| *No serving unit is recorded for …* | The equipment has no parent, so no serving unit's roles are looked for. **One exception, the plant fallback (2026-12-02):** for a cooling or heating valve, the chilled or hot water supply temperature is then looked for across the building, and read **only if the building has exactly one** shown, collected point with that role. *One:* it is read, shown on *Based on* as, at CEI, *Clg_Plant_Chws_Temp (chilled water supply temperature, building-wide on PLANT, not linked to AHU_7)*, with the line *The … read is the building's only one … It is not linked to …, so it can support a cause but not confirm one.* A cause resting on it is *Likely* at most - lowered by code if the model says *Observed*. *Two or more:* none is read, never the one with more readings, and the card says *The building has N … points and none is linked to …, so none was read.* *None:* nothing more on the card; the summary is told the role is not trended at this building. A hidden or uncollected point is not counted | Settings → Points → the equipment panel: set the parent (for an air handler, the plant). The parent's point is then read as the serving unit's, and the fallback and its limit no longer apply. |
 | *+ chart* is missing beside a related point | It is already on the chart, or the chart has six lines | — |
 | *could cost about $…, over the module's safety ceiling* | The estimate (two calls at most, each at the reply ceiling) is over the dollars of the Reports safety ceiling | Reports → Usage → Safety ceiling (module admins). |
 | *Six summaries a minute is the limit* | Per person, in memory, like Analyze. A cached summary does not count | Wait the seconds it names. |
@@ -11137,16 +11140,21 @@ Settings. A point with no role is described, never diagnosed.
 
 **The checks.** Every text field of a reply is checked before it is shown
 (`violationsIn` in `narrator.ts`): numbers must appear in the facts (or the
-same numbers rounded), a check's point must be one in the facts, and with no
-occupied hours set nothing may speak of a schedule. A reply that fails is sent
-back once naming what is wrong, then withheld. What passes is normalised:
-*Normal* keeps its headline and nothing else, poor data cannot be *Normal*, a
-point with no role gets no causes, and each list is capped.
+same numbers rounded), a check's point must be one in the facts, with no
+occupied hours set nothing may speak of a schedule, and the headline and
+findings may not name a building-wide plant point or its equipment. A reply
+that fails is sent back once naming what is wrong, then withheld. What passes
+is normalised: *Normal* keeps its headline and nothing else, poor data cannot
+be *Normal*, a point with no role gets no causes, a cause marked *observed*
+that rests on a building-wide plant point (names it, its equipment, or the
+water it reads) is lowered to *Likely*, and each list is capped.
 
 **The cache.** A stored summary is served for the same point, range and newest
 reading only when its **signature** matches - the prompt version
-(`TREND_SUMMARY_VERSION`), the point's role, whether occupied hours are set,
-and the related points by id. It rides in the row's `stats` JSON, beside the
+(`TREND_SUMMARY_VERSION`, 3 since 2026-12-02), the point's role, whether
+occupied hours are set, the related points by id, and, where the plant
+fallback ran, how many plant supply points the building holds
+(`|plant:chw_supply_temp=2`). It rides in the row's `stats` JSON, beside the
 facts as sent. A summary written before 2026-11-30 has no signature and is
 never served. A new reading on a related point does not make the summary stale
 (the point's own newest reading does); Refresh does.

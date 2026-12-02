@@ -4532,6 +4532,58 @@ guess from names. Write a threshold here and the card and the reports drift
 apart. Drop the schedule check and buildings with no hours set get told
 their nights are wrong. Drop the signature and summaries from the old prompt
 are served as new.
+
+**Amendment, 2026-12-02: the plant fallback - exactly one, and Likely at
+most.** The serving-unit step asks the parent equipment, and CEI's air
+handlers have none: the plant is equipment of its own on its own station
+(`CEI_PLANT`), so a cooling valve's `chw_supply_temp` and a heating valve's
+`hw_supply_temp` were never read, and the card said only *No serving unit is
+recorded for AHU_7*. Now, when the equipment has no parent and a rule wants
+one of those two roles from the serving unit (`PLANT_SUPPLY_ROLES` in
+`related.ts`), the candidate query offers every shown, collected point with
+that role in the building, and the selection reads one **only when the
+building holds exactly one**. It takes the serving unit's place in the
+order, under the same cap of six, as relationship *building-wide plant*, and
+is said to be unlinked everywhere it appears: in the facts (`buildingWide`),
+on the *Based on* line (*building-wide on PLANT, not linked to AHU_7*) and in
+a limitation (*… can support a cause but not confirm one*). With two or more,
+none is read and a limitation says the building has N and none is linked to
+the unit; with none, the role is *not trended at this building*. A unit with
+a parent is unchanged. If the building's one point sits on the unit's own
+equipment, it is linked to the unit and reads as *same equipment*. On a unit
+with five relevant points of its own, the plant point takes the sixth place
+and outdoor air goes past the cap - the existing order, serving unit before
+outdoor air.
+
+**Why exactly one, and never the busiest.** With two plants, which one
+serves this coil is a fact nobody has recorded. The one with more readings
+is a guess, and a confident diagnosis on the wrong plant's water is worse
+than none. One point in the building very probably serves the coil, but
+that is still not known, which is why the next rule exists. The fix for both
+cases is the same: set the unit's parent in Settings → Points, and the
+plant's point is read as the serving unit's, with no limit.
+
+**Why Likely at most, and why in code as well as the prompt.** Nothing links
+the point to this coil, so nothing explained from it may be stated above
+*Likely*. The prompt says so (rule 11), and code holds it, because a model
+told not to does it anyway sometimes. A headline or finding that names the
+point or its equipment is sent back once, then withheld: both read as
+*Observed* on the card. A cause marked *observed* that names the point, its
+equipment or the water it reads ("chilled water") is lowered to *likely* -
+wider than the naming check on purpose, because lowering is the safe
+direction. Measured on a synthetic week shaped like CEI's AHU_7, three calls
+each: before, every reply rated the chilled water *Cannot tell*; after,
+every reply rated it *Likely*, named the plant point only in a check, and
+cost about $0.053 a summary against $0.047 (+11%: 145 more input tokens and
+slightly longer replies). `TREND_SUMMARY_VERSION` is 3, and the signature
+carries the fallback's count, because none and several give the same related
+set but different facts.
+
+**What breaks if you undo it.** Drop the exactly-one rule and a building with
+two plants gets a diagnosis on whichever logged more. Drop the cap and a
+point nothing links to this unit becomes an observed cause. Drop the count
+from the signature and a building that goes from no plant point to two keeps
+serving the summary that called it not trended.
 ## 99 · Needs Review notes are trashed, finished and replied to in the platform's own database; SharePoint is still only read
 
 (§ 98 is the BAS trend summary, on its own branch at the time of writing.)

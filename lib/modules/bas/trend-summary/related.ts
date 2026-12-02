@@ -21,6 +21,19 @@ import type { PointSeries } from "../reports/engine/types";
  *   5. outdoor air temperature and humidity anywhere in the building, where
  *      the rule says outdoor conditions bear on the point (`outdoor`)
  *
+ * THE PLANT FALLBACK (2026-12-02). Source 4 needs a parent, and CEI's air
+ * handlers have none: the plant is equipment of its own on its own station,
+ * so a valve's chilled or hot water supply temperature was never read. When
+ * the equipment has no parent and a rule wants one of PLANT_SUPPLY_ROLES from
+ * the serving unit, the building is asked instead - and answers only when it
+ * holds EXACTLY ONE shown, collected point with that role. That point is read
+ * in source 4's place as "building-wide plant", labelled everywhere as not
+ * linked to this unit, and the model may lean on it to "likely" and no
+ * further (narrator.ts). Two or more and none is read - never the one with
+ * the most readings, which would be a guess at which plant serves the unit -
+ * and the facts say so; none at all is "not trended at this building". A
+ * unit WITH a parent is untouched: its parent is asked, as before.
+ *
  * Hidden and inactive points are never candidates (the query leaves them
  * out). Of several points with one role in one place, the one with the most
  * readings in the range is taken, ties by id, so the choice is stable. Every
@@ -42,6 +55,18 @@ export const MAX_RELATED = 6;
 
 /** The roles that describe the outdoor air, source 5. */
 export const OUTDOOR_ROLES: readonly string[] = ["outside_air_temp", "outside_air_humidity"];
+
+/**
+ * The plant supply temperatures a serving-unit rule may take from the
+ * building when no serving unit is recorded (the plant fallback, above), with
+ * the water each one reads - the words the narrator holds a cause to when it
+ * caps one at "likely".
+ */
+export const PLANT_SUPPLY_WATER: Readonly<Record<string, string>> = {
+  chw_supply_temp: "chilled water",
+  hw_supply_temp: "hot water",
+};
+export const PLANT_SUPPLY_ROLES: readonly string[] = Object.keys(PLANT_SUPPLY_WATER);
 
 export interface RelatedRule {
   /** Roles on the same equipment, in order of diagnostic value. */
@@ -246,7 +271,16 @@ export interface RelatedCandidate {
   readings: number;
 }
 
-export type Relationship = "setpoint" | "measured value" | "status" | "command" | "same equipment" | "serving unit" | "outdoor air";
+export type Relationship =
+  | "setpoint"
+  | "measured value"
+  | "status"
+  | "command"
+  | "same equipment"
+  | "serving unit"
+  /** The building's only point with a plant supply role, read where no serving unit is recorded: NOT linked to this unit. */
+  | "building-wide plant"
+  | "outdoor air";
 
 export interface RelatedPick extends RelatedCandidate {
   relationship: Relationship;
@@ -272,8 +306,21 @@ export interface RelatedSelection {
   overCap: string[];
   /** Why nothing could be looked for: no role, or no equipment. */
   reason: "no_role" | "no_equipment" | null;
-  /** The equipment has no parent recorded, so serving-unit roles were not looked for. */
+  /** The equipment has no parent recorded, so serving-unit roles were not looked for on one. */
   noServingUnit: boolean;
+  /** Each plant supply role wanted from a serving unit that is not recorded, and what the building held instead. */
+  plantFallback: PlantFallback[];
+}
+
+export interface PlantFallback {
+  /** chw_supply_temp or hw_supply_temp. */
+  role: string;
+  /** The equipment that wanted it, by name - the unit the point is not linked to. */
+  forEquipment: string | null;
+  /** Shown, collected points in the building with the role. */
+  inBuilding: number;
+  /** The one read, when the building has exactly one and the cap left room; else null. */
+  used: RelatedPick | null;
 }
 
 type Where = "equipment" | "parent" | "building";
@@ -293,6 +340,7 @@ export function selectRelated(
     overCap: [],
     reason,
     noServingUnit: false,
+    plantFallback: [],
   });
   const role = primary.role;
   if (role === null || role === "unclassified" || !vocab.has(role)) return empty("no_role");
@@ -327,6 +375,7 @@ export function selectRelated(
   const selected: RelatedPick[] = [];
   const notTrended: string[] = [];
   const overCap: string[] = [];
+  const plantFallback: PlantFallback[] = [];
   const taken = new Set<string>([primary.pointId]);
   const label = (r: string) => vocab.get(r)?.displayName ?? r;
   const noEquipment = primary.equipmentId === null;
@@ -334,7 +383,31 @@ export function selectRelated(
 
   for (const w of wanted) {
     if (noEquipment && w.where !== "building") continue;
-    if (w.where === "parent" && primary.parentEquipmentId === null) continue;
+    if (w.where === "parent" && primary.parentEquipmentId === null) {
+      if (!PLANT_SUPPLY_ROLES.includes(w.role)) continue;
+      // The plant fallback: the building's one point with this role, or none.
+      // Counted over every shown, collected point with the role - the query
+      // offers each one in the building - and never chosen by readings.
+      const inBuilding = candidates.filter((c) => c.role === w.role);
+      const fallback: PlantFallback = { role: w.role, forEquipment: primary.equipmentName, inBuilding: inBuilding.length, used: null };
+      plantFallback.push(fallback);
+      if (inBuilding.length === 0) {
+        notTrended.push(`${label(w.role)} at this building`);
+        continue;
+      }
+      const only = inBuilding.length === 1 ? inBuilding[0]! : null;
+      if (only === null || taken.has(only.pointId)) continue;
+      if (selected.length >= MAX_RELATED) {
+        overCap.push(only.name);
+        continue;
+      }
+      // On this unit's own equipment it is linked to it, whatever the parent.
+      const pick: RelatedPick = { ...only, relationship: only.equipmentId === primary.equipmentId ? "same equipment" : "building-wide plant" };
+      taken.add(only.pointId);
+      selected.push(pick);
+      fallback.used = pick;
+      continue;
+    }
     const place = w.where === "equipment" ? primary.equipmentId : w.where === "parent" ? primary.parentEquipmentId : null;
     const pool = candidates.filter(
       (c) => c.role === w.role && !taken.has(c.pointId) && (place === null || c.equipmentId === place),
@@ -360,7 +433,7 @@ export function selectRelated(
     selected.push({ ...best, relationship: w.relationship });
   }
 
-  return { selected, notTrended, overCap, reason: noEquipment ? "no_equipment" : null, noServingUnit };
+  return { selected, notTrended, overCap, reason: noEquipment ? "no_equipment" : null, noServingUnit, plantFallback };
 }
 
 /** The vocabulary in a fixed order: a single setpoint before a pair, then by key. */
@@ -382,6 +455,6 @@ export function rolesNamedInRules(): string[] {
     out.add(key);
     for (const x of [...r.sameEquipment, ...r.servingUnit]) out.add(x);
   }
-  for (const r of OUTDOOR_ROLES) out.add(r);
+  for (const r of [...OUTDOOR_ROLES, ...PLANT_SUPPLY_ROLES]) out.add(r);
   return [...out].sort();
 }
