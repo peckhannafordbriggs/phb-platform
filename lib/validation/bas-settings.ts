@@ -401,6 +401,19 @@ export const equipmentFromNamesSchema = z
   .strict();
 
 /**
+ * One renamed-history pair (2026-12-02): the old point, no longer reported,
+ * and the new point the station renamed it to. Ids only - the service checks
+ * that the rule proposes this pair on this station right now, and refuses
+ * anything else. Strict, like every settings payload; the preview reads the
+ * same two ids from the query string through the same schema.
+ */
+const pointIdText = z.string().regex(/^\d{1,18}$/, "That is not a point id.");
+export const renamePairSchema = z
+  .object({ oldPointId: pointIdText, newPointId: pointIdText })
+  .strict()
+  .refine((pair) => pair.oldPointId !== pair.newPointId, { message: "A point cannot be merged with itself." });
+
+/**
  * "Apply all high-confidence suggestions", confirmed (2026-11-19). The
  * selection the preview showed and nothing else: the service recomputes each
  * point's suggestion and refuses one that is no longer high-confidence. 2,000
@@ -513,6 +526,7 @@ export interface UpdatePointEquipmentInput {
 export type BulkClassifyInput = z.infer<typeof bulkClassifySchema>;
 export type BulkVisibilityInput = z.infer<typeof bulkVisibilitySchema>;
 export type EquipmentFromNamesInput = z.infer<typeof equipmentFromNamesSchema>;
+export type RenamePairInput = z.infer<typeof renamePairSchema>;
 export type ApplySuggestionsInput = z.infer<typeof applySuggestionsSchema>;
 export type CreateEquipmentInput = z.infer<typeof createEquipmentSchema>;
 export type UpdateEquipmentInput = z.infer<typeof updateEquipmentSchema>;

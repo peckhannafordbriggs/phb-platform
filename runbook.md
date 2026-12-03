@@ -10419,6 +10419,127 @@ the change is the real off switch. `WHY-ITS-BUILT-THIS-WAY.md` § 95.
 
 ---
 
+## A point's trend stops on one date and a near-identical point's starts later ("N points look renamed")
+
+Built 2026-12-02. **Symptom:** a sensor's history is split across two
+points. One reads *Not collected · no longer reported*, its last reading on
+some date; another, first seen days or weeks later, starts after a hole.
+Settings → General shows *N points look renamed* on the station's row.
+
+**Cause: the history was renamed on the station.** The collector keys a
+point by station and history name (phb-bas `collector/db.py`,
+`upsert_point`), so a history renamed in Workbench is a NEW point at the next
+`discover`, and the old name is marked `no_longer_reported`. The station
+holds the new history's records only as far back as its capacity reaches;
+everything between the rename and that point - and anything collected
+before `discover` found the new name - is gone from the station for good.
+The office (PHBoffice) lost its ten VAV zone temperatures this way on
+6 November 2026, about 08:15 local (`VAV$2d1$20130$2d132_ZoneTemperature`
+became `VAV_1_ZoneTemperature`, and so on), and Unit Status on or about
+25 October (`Unit$20Status` became `UnitStatus`):
+`docs/fixtures/office-renamed-points.txt` is the list as production held it.
+The collector itself kept running until 11 November; it was `discover` not
+running that left the new names uncollected until 19 November.
+
+**What the platform does: proposes, never merges.**
+`lib/modules/bas/renamed-points.ts` pairs, on ONE station, a point no longer
+reported (with readings) with a collected point first seen after the old
+one's last reading, when their data types and units do not disagree and they
+have the same name once Niagara's escapes, separators, case and leading zeros
+are ignored, OR the same equipment and the same role. One partner per point;
+an ambiguous point proposes nothing. Nothing is merged on a schedule.
+
+**The fix: Settings → General → the station's *N points look renamed* →
+the list.** Each row is old name → new name, the old name's last reading,
+the new name's first, and both reading counts. Then:
+
+- **Preview** - what Merge will do, in sentences: the readings that move, any
+  duplicates dropped, the gap that will be recorded or extended, what the
+  point will be called, and what else moves. Writes nothing.
+- **Merge** - the same sentences and a confirmation that says it cannot be
+  undone from the screen. The OLD point survives (its id, label, role,
+  equipment, visibility, notes and first-seen date), takes the new name, the
+  new point's readings and its collector checkpoint, and is collected again;
+  the new point is removed. One transaction.
+- **Not the same point** - a confirmation, then the pair is never proposed
+  again. Both points stay exactly as they are.
+
+Only BAS module admins (anyone who can edit points in Settings) see the list
+or can merge.
+
+**Running the office's merges.** Settings → General → PHB Steel Place →
+PHBoffice → *11 points look renamed*. For each VAV row: Preview, read the four
+sentences (1,600-odd readings move; the gap from 6 Nov 08:15 to 14 Nov 05:25
+is extended to 14 Nov 05:45; the point keeps its label, Zone Temperature and
+its VAV; the checkpoint carries), then Merge and confirm. Unit Status is
+proposed by name only and stopped on 25 October rather than 6 November -
+Preview it, and choose Merge or *Not the same point* on what it says. After
+each merge, check:
+
+1. the notice says *Merged … moved N readings, extended the recorded gap*,
+   and the row is gone from the list;
+2. Point Explorer on that VAV, *Custom* 1 September to today: one line from
+   September to now, with the 6-14 November hole outlined as a gap;
+3. the station's Points list shows one row for that VAV, under the new name,
+   collected;
+4. after the next collector pass (fifteen minutes), the point's newest
+   reading is newer than before the merge - the carried checkpoint worked.
+
+**When Merge is refused:**
+
+| Message | Cause | What to do |
+|---|---|---|
+| *… hold N readings at the same instant with different values* (`rename_readings_conflict`) | Both points have a reading at one timestamp and the values differ. Two values for one instant means they may not be one sensor. | Look at both in Point Explorer (*Add point*). If they are one sensor and one half is wrong, that is a database job; otherwise *Not the same point*. Nothing was written. |
+| *… are not proposed as one renamed point any more* (`rename_not_proposed`) | One of them changed since the list loaded (a rediscovery, another admin's merge, a dismissal). | Reload the list. |
+| *That pair was already merged* (`rename_already_merged`) | A second click, or another tab. | Nothing - it is one point. |
+
+**What the merge changes**, all in one transaction under a row lock on both
+points (`lib/modules/bas/point-merge.ts`): the new point's readings move to
+the old id (a reading at the same instant with the same value is kept once);
+its recorded gaps move; the stretch between the names is recorded ONCE -
+the collector's own `roll_overwrite` gap is extended to the new name's first
+reading if it stops short (the office's do, by about 20 minutes: the
+collector inferred their end from 500 × 15 min), a new `roll_overwrite` gap
+is written if there is none, nothing if one covers it - with *History renamed
+on the station: <old> … is now <new> …* in its notes; the checkpoint becomes
+the new point's; point links, duplicate-copy partners and report findings
+(`point:<id>`, fingerprint recomputed so the next report keeps an open item
+open) move; cached trend summaries are CLEARED by rewriting their cache
+signature, not deleted, so their cost stays on the Usage page. The old name is
+kept in the point's `notes` and in `tags.renamedFrom`. Not touched: audit
+rows, the stored HTML and PDF of finished reports, `roll_horizon_s` (its
+trigger recomputes it).
+
+**Report findings:** every finding on the new point moves to the surviving point with its fingerprint recomputed and none is deleted, so the next report shows the item as still open; if both points had the same finding in one run, both rows stay and the next report counts them as one open item, dated from the earlier.
+
+**For the collector nothing changes.** It finds the surviving point by
+station and its new name and continues from the carried checkpoint. Do not
+change the collector or re-run `discover` for this.
+
+**Who merged what:**
+
+```sql
+SELECT a.occurred_at, e.email, a.metadata->>'previousName' AS was,
+       a.metadata->>'niagaraHistoryName' AS now_named, a.metadata->>'pointId' AS point_id,
+       a.metadata->>'mergedPointId' AS removed_point_id, a.metadata->>'readingsMoved' AS moved,
+       a.metadata->'gap' AS gap
+  FROM audit_events a LEFT JOIN employees e ON e.id = a.actor_employee_id
+ WHERE a.action IN ('bas.point_rename_merged', 'bas.point_rename_dismissed')
+ ORDER BY a.occurred_at DESC;
+```
+
+**Undoing a merge** has no button, by design. The audit row and
+`tags.renamedFrom` hold the old name, the removed point's id and the two
+dates, so a person with `psql` can split the readings back at the rename date
+into a new row; the new point's id itself is gone.
+
+**Undoing "Not the same point":** remove the entry from the old point's
+`tags.renameNotSameAs` (`UPDATE bas_points SET tags = tags - 'renameNotSameAs'
+WHERE point_id = <old id>` clears them all for that point).
+`WHY-ITS-BUILT-THIS-WAY.md` § 102.
+
+---
+
 ## Bulk assign refused the whole selection
 
 **Symptom.** *Apply to N points* on the Points list answers with a red banner

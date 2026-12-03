@@ -587,6 +587,12 @@ async function produce(
           await prisma.basReportFinding.findMany({
             where: { runId: previousRunId },
             include: { firstSeenRun: { select: { startedAt: true, createdAt: true } } },
+            // Newest first-seen FIRST (2026-12-03). A point merge can leave
+            // two rows with one fingerprint in a run (lib/modules/bas/point-merge.ts
+            // keeps both), and compareFindings keeps the LAST row it sees for a
+            // fingerprint - so the earliest comes last and "since" is the
+            // earliest date. The id breaks a tie the same way.
+            orderBy: [{ firstSeenAt: { sort: "desc", nulls: "first" } }, { findingId: "desc" }],
           })
         ).map((f) => ({
           fingerprint: f.fingerprint,

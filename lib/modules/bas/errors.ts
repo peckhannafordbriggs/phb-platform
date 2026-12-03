@@ -125,6 +125,23 @@ export type BasErrorCode =
    * written, and the message says to reload. 409.
    */
   | "preview_stale"
+  // --- Renamed histories (2026-12-02, lib/modules/bas/point-merge.ts) ---
+  /**
+   * Preview, Merge or "Not the same point" asked for on two points the rule
+   * does not propose as a pair right now: either has changed state, a person
+   * said they are not the same point, or the pair never was one. The merge
+   * only ever acts on a pair the rule proposes at the moment it runs. 409.
+   */
+  | "rename_not_proposed"
+  /**
+   * The two points hold a reading at the same timestamp with DIFFERENT
+   * values. The merge refuses whole and writes nothing: two values for one
+   * instant means the pair is not one sensor, or one half is wrong, and a
+   * person has to look. 409.
+   */
+  | "rename_readings_conflict"
+  /** Merge asked for again after it happened: the new point is gone into the old one. 409. */
+  | "rename_already_merged"
   // --- Reports (Phase 1) ---
   /**
    * No such report, or one this employee may not see. Owner or module admin
