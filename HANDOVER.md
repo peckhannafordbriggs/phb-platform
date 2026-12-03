@@ -572,8 +572,9 @@ merge to `main` rebuild the worker's image. The KB requests are in `runbook.md` 
   from SharePoint. The KB history (`kb_conversations`, `kb_questions`,
   `kb_question_sources`, `kb_answer_reports`) cannot. Never drop it.
 - Every database the platform runs on needs pgvector allowed, a restored copy included.
-- The KB embeddings resource is `krachamolla-6408-resource`, in the platform's resource
-  group. A second one, `phb-platform-openai`, looks unused; `TODO.md` has the decision.
+- The KB embeddings resource is moving from `krachamolla-6408-resource` to
+  `phb-platform-openai` (December 2026). Delete the first once `kbEmbeddingEndpoint`
+  points at the second and search works.
 
 ### Not merged
 
