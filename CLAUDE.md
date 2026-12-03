@@ -2171,6 +2171,29 @@ header. Cost Intelligence, Knowledge Base and Admin untouched.
 `WHY-ITS-BUILT-THIS-WAY.md` § 101; `runbook.md` -> *A module's title, rule
 or content sits in a different place from another module's*.
 
+**A history renamed on the station is merged, one confirmed pair at a time
+(2026-12-02).** The collector keys a point by (station, history name), so a
+rename is a new point and the old one `no_longer_reported`. Read from
+production: the office's ten VAV zone temperatures (6 November) and Unit
+Status (~25 October), `docs/fixtures/office-renamed-points.txt`.
+`lib/modules/bas/renamed-points.ts` PROPOSES pairs - one station, the old
+point no longer reported with readings, the new one collected with readings
+and first seen after it, same name (escapes, separators, case, leading zeros
+ignored) or same equipment and role, one partner each - and Settings ->
+General shows *N points look renamed*, opening a list with Preview, Merge and
+*Not the same point*. **Nothing merges without a click.** The merge
+(`lib/modules/bas/point-merge.ts`) is one transaction under a lock on both
+rows, re-checking the pair: the OLD id survives with its label, role,
+equipment and notes and takes the new name, readings (identical duplicates
+kept once; a different value at one instant refuses the whole merge),
+checkpoint, gaps, links, duplicate partners, report findings (fingerprints
+recomputed) and trend summaries (cleared by signature, kept for Usage); the
+stretch between is recorded once, extending the collector's own gap. The old
+name is in `notes` and `tags.renamedFrom`; dismissals in `tags.renameNotSameAs`.
+No migration, no collector change. `WHY-ITS-BUILT-THIS-WAY.md` § 102;
+`runbook.md` -> *A point's trend stops on one date and a near-identical
+point's starts later*.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---

@@ -167,6 +167,25 @@ export type AuditAction =
   | "bas.point_auto_hidden"
   | "bas.point_auto_shown"
   /**
+   * Renamed histories (2026-12-02, lib/modules/bas/point-merge.ts).
+   *
+   * `bas.point_rename_merged`: a person merged a point the station had
+   * renamed into the point it used to be, from the station's row in
+   * Settings. The
+   * surviving point is the target (`pointId`, its new `niagaraHistoryName`,
+   * the `previousName`), with the merged point's id (`mergedPointId`, now
+   * gone), the two dates either side of the rename, the readings moved and
+   * duplicates dropped, what was done about the gap, where the role and
+   * equipment came from, and what else moved. The one record of a merge:
+   * the readings themselves carry no trace of it.
+   *
+   * `bas.point_rename_dismissed`: "Not the same point" - the pair is never
+   * proposed again. The old point (`pointId`) and the one it is not
+   * (`notPointId`, `notName`).
+   */
+  | "bas.point_rename_merged"
+  | "bas.point_rename_dismissed"
+  /**
    * A question typed into the Analyze tab (B5). One row per question,
    * whatever the outcome, carrying the question, the SQL that ran (or was
    * tried), the row count, the duration and the outcome kind.

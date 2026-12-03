@@ -8,6 +8,12 @@ import {
 } from "@/lib/modules/bas/types";
 import { formatInterval } from "@/lib/modules/bas/interval";
 import type { TrendSummaryResult } from "@/lib/modules/bas/trend-summary/types";
+import type {
+  RenameDismissResult,
+  RenameMergePreview,
+  RenameMergeResult,
+  RenamedPairList,
+} from "@/lib/modules/bas/renamed-points";
 import { unitSymbol, withUnit } from "@/lib/modules/bas/units";
 import type { ValueKind } from "@/lib/modules/bas/value-kind";
 import {
@@ -1954,6 +1960,32 @@ export const createEquipmentFromNames = (
     `/stations/${encodeURIComponent(stationId)}/equipment-from-names`,
     { method: "POST", body: JSON.stringify({ rows }) },
   );
+
+/**
+ * Renamed histories (2026-12-02): the proposed pairs on one station, what a
+ * merge of one would do (writes nothing), the merge itself, and "Not the
+ * same point". The server re-checks every pair against the rule; these send
+ * ids and nothing else.
+ */
+export const fetchRenamedPoints = (stationId: string, signal?: AbortSignal) =>
+  settingsRead<RenamedPairList>(`/stations/${encodeURIComponent(stationId)}/renamed`, signal);
+
+export const previewRenamedMerge = (stationId: string, oldPointId: string, newPointId: string) =>
+  settingsRead<RenameMergePreview>(
+    `/stations/${encodeURIComponent(stationId)}/renamed/preview?old=${encodeURIComponent(oldPointId)}&new=${encodeURIComponent(newPointId)}`,
+  );
+
+export const mergeRenamedPoints = (stationId: string, oldPointId: string, newPointId: string) =>
+  settingsWrite<RenameMergeResult>(`/stations/${encodeURIComponent(stationId)}/renamed/merge`, {
+    method: "POST",
+    body: JSON.stringify({ oldPointId, newPointId }),
+  });
+
+export const dismissRenamedPoints = (stationId: string, oldPointId: string, newPointId: string) =>
+  settingsWrite<RenameDismissResult>(`/stations/${encodeURIComponent(stationId)}/renamed/dismiss`, {
+    method: "POST",
+    body: JSON.stringify({ oldPointId, newPointId }),
+  });
 
 /**
  * "Run assignment now" (2026-11-19): the scheduler's automatic assignment

@@ -4759,3 +4759,82 @@ its panes run to the window's right edge again; give BAS back its 104rem
 column and on a 1920 window its title sits 136 px left of every other
 module's; switch BAS to `body` and Analyze scrolls its answers to the
 wrong place.
+
+## 102 · A renamed history is merged into the point it used to be, one confirmed pair at a time, and the old point survives
+
+**Decision (2026-12-02).** A history renamed on the station is two points
+to the platform, because the collector keys a point by (station, history
+name). The platform now PROPOSES such pairs (`lib/modules/bas/renamed-points.ts`)
+and a person MERGES one at a time from the station's row in Settings
+(`lib/modules/bas/point-merge.ts`), in one transaction. Read from production
+on 2026-12-02: the office's ten VAV zone temperatures, renamed 6 November,
+and Unit Status, renamed about 25 October.
+
+**Why the old point survives, not the new one.** Everything that names a
+point by id - a bookmarked Point Explorer link, an audit row, a report
+finding from September, a person's label and role - names the old one, which
+has carried the sensor for months. The new one is a few weeks old and was
+classified by the automatic pass. Keeping the old id means only the new id
+has to be repointed, and nothing a person wrote is lost.
+
+**Why proposals and never an automatic merge.** A merge cannot be undone
+from the screen, and the rule can be wrong: two VAV zone temperatures on one
+VAV, or a history that stopped while an unrelated one started. The cost of a
+person reading four sentences per pair is small; the cost of an automatic
+merge of two sensors is a trend that lies and cannot be separated without
+`psql`. So the rule is narrow - one station; the old point no longer
+reported and holding readings; the new one collected, holding readings and
+first seen after the old one stopped; types and units that do not disagree;
+the same name once escapes, separators, case and leading zeros are ignored,
+or the same equipment and role (the duplicate-copy exclusions apply) - and
+one partner each, with an ambiguous point proposing nothing.
+
+**Why the merge re-checks the pair under a lock.** The collector writes the
+new point every fifteen minutes, a second admin could merge or dismiss the
+same pair, and a double click sends two requests. Locking both rows and
+asking the rule again inside the transaction makes all three either wait or
+be refused, and the collector's foreign-key insert waits on the lock rather
+than writing to a row about to vanish.
+
+**Why the collector's gap is extended, not a second row written.** The
+collector already recorded the office's loss (6 Nov 13:15 to 14 Nov 10:25
+UTC), with its end inferred from 500 × 15 min; the new histories begin at
+10:45. Writing a second gap beside it would count the loss twice; leaving it
+leaves twenty minutes unmarked. Extending is the collector's own rule for a
+loss seen again (`record_gap`: extend, never duplicate, never shrink). When
+there is no gap, one is written as `roll_overwrite` - the readings between
+were on the station under the new name and rolled off before anyone
+collected them, which is what that cause means - and the rename goes in its
+notes, because no cause names a rename and none is invented. Its
+`detected_at` is when the new name was first seen, not the merge, so the
+health check does not alarm on a weeks-old loss.
+
+**Why trend summaries are cleared by signature, not deleted.** Each
+summary row is also what the call cost, and the Usage page sums them. The
+cache matches on the row's signature, so rewriting it to `cleared: …` stops
+every future hit and keeps the spend.
+
+**Interpretations the request did not settle.**
+
+- *"Takes the new row's capacity and interval"*: the new row's value wins
+  where it has one, and the old row's stays where the new row has none -
+  `discover`'s own rule for a point it sees again. The office's new VAV
+  points have no capacity or interval entered (the collector never writes
+  them); taking NULL would have thrown away 500 and 900 s, entered by hand,
+  and turned a configured horizon into an assumed one.
+- *Label*: kept, and taken from the new row only when the old row has none,
+  as for role and equipment.
+- *Report findings*: `point:<id>` subjects are repointed and their
+  fingerprints recomputed with the engine's own formula, so next week's
+  report sees an open item as still open. The stored HTML and PDF of a
+  finished report are documents as sent and are not rewritten; nor are audit
+  rows.
+- *"Not the same point" without a migration*: the old point's `tags`, a JSON
+  column nothing else writes.
+
+**What breaks if you undo it.** Merge automatically and two sensors on one
+VAV become one trend nobody can separate. Keep the new id and every link to
+the old point, its label and its findings goes dead. Skip the re-check and a
+double click merges a removed point, or a dismissed pair is merged anyway.
+Write a second gap and every gap total counts the office's loss twice.
+Delete trend summaries and the Usage page under-reports what was spent.

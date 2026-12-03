@@ -78,6 +78,19 @@ import { toHorizonState } from "./types";
 import { toRollRisk } from "./service";
 import { judgePlausibility, type PlausibilityRow } from "./plausibility";
 import { autoAssignStation } from "./auto-assign";
+import {
+  countRenamedPairsByStation,
+  dismissRenamedPair,
+  listRenamedPairs,
+  mergeRenamedPair,
+  previewRenameMerge,
+} from "./point-merge";
+import type {
+  RenameDismissResult,
+  RenameMergePreview,
+  RenameMergeResult,
+  RenamedPairList,
+} from "./renamed-points";
 import { plausibilityLateral } from "./plausibility-sql";
 
 /**
@@ -163,8 +176,9 @@ function reachOf(row: StationRow): StationReach {
   return row.parent_station_name === null ? "unconfigured" : "via_parent";
 }
 
-function toStation(row: StationRow): SettingsStation {
+function toStation(row: StationRow, renamedPairs = 0): SettingsStation {
   return {
+    renamedPairs,
     stationId: row.station_id.toString(),
     hasOccupancyPoint: row.has_occupancy_point,
     niagaraStationName: row.niagara_station_name,
@@ -525,9 +539,14 @@ export async function getBasSettingsTree(
 
   const stationsBySite = new Map<string, SettingsStation[]>();
   const unassignedStations: SettingsStation[] = [];
+  // Renamed histories (2026-12-02): the pairs the rule proposes, per station.
+  // Computed by the rule in code, not in the tree's SQL, so the row's count
+  // and the list it opens are one decision; a station with no point no
+  // longer reported costs one indexed scan.
+  const renamed = await countRenamedPairsByStation(stations.map((s) => s.station_id));
 
   for (const row of stations) {
-    const station = toStation(row);
+    const station = toStation(row, renamed.get(row.station_id.toString()) ?? 0);
     if (row.site_id === null) {
       unassignedStations.push(station);
       continue;
@@ -885,6 +904,52 @@ async function loadScopedStation(
     throw new BasError("station_not_found", "That station does not exist.");
   }
   return { stationId, siteId: found.site_id };
+}
+
+// --------------------------------------------------------------------------
+// Renamed histories (2026-12-02): the list, the preview, the merge and "Not
+// the same point", scoped to a station the viewer may see. The rules are in
+// renamed-points.ts and the database work in point-merge.ts; these are the
+// settings routes' doors to them, and the only ones.
+// --------------------------------------------------------------------------
+
+/** The pairs the rule proposes on one station. */
+export async function getRenamedPoints(viewer: Viewer, stationIdText: string): Promise<RenamedPairList> {
+  const { stationId } = await loadScopedStation(viewer, stationIdText);
+  return listRenamedPairs(stationId);
+}
+
+/** What Merge would do to one proposed pair. Writes nothing. */
+export async function previewRenamedPointMerge(
+  viewer: Viewer,
+  stationIdText: string,
+  input: { oldPointId: string; newPointId: string },
+): Promise<RenameMergePreview> {
+  const { stationId } = await loadScopedStation(viewer, stationIdText);
+  return previewRenameMerge(stationId, input.oldPointId, input.newPointId);
+}
+
+/** Merge one proposed pair, confirmed by the viewer. */
+export async function mergeRenamedPoint(
+  viewer: Viewer,
+  stationIdText: string,
+  input: { oldPointId: string; newPointId: string },
+): Promise<RenameMergeResult> {
+  const { stationId } = await loadScopedStation(viewer, stationIdText);
+  const result = await mergeRenamedPair(stationId, input.oldPointId, input.newPointId, viewer.id);
+  // A point changed name, role and state: Analyze's catalogue is stale.
+  resetSchemaContextCache();
+  return result;
+}
+
+/** "Not the same point": never propose this pair again. */
+export async function dismissRenamedPoint(
+  viewer: Viewer,
+  stationIdText: string,
+  input: { oldPointId: string; newPointId: string },
+): Promise<RenameDismissResult> {
+  const { stationId } = await loadScopedStation(viewer, stationIdText);
+  return dismissRenamedPair(stationId, input.oldPointId, input.newPointId, viewer.id);
 }
 
 interface RoleFactRow {

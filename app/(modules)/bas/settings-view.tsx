@@ -53,6 +53,8 @@ import { ToneBadge } from "./collection-health";
 import { TONE_INK, TONE_STYLE } from "./tone";
 import { NO_POINT_FILTERS, StationPoints } from "./settings-points";
 import { NIAGARA_DEFAULT_CAPACITY } from "@/lib/modules/bas/constants";
+import { describeRenamedPairs } from "@/lib/modules/bas/renamed-points";
+import { RenamedPointsPanel } from "./settings-points-renamed";
 // Re-exported so the tests that render the list statically keep one import path.
 export { PointsTable } from "./settings-points";
 
@@ -933,6 +935,13 @@ function StationRow({
   const [showPoints, setShowPoints] = useState(historyLink);
   // "N hidden as duplicate copies" opens the list on them (2026-11-23).
   const [copiesLink, setCopiesLink] = useState(0);
+  // "N points look renamed" opens the renamed pairs under this row
+  // (2026-12-02). The panel lives HERE, not in the Points list: a merge
+  // reloads the tree and can remount the list, and the panel and its notice
+  // must survive that.
+  const [showRenamed, setShowRenamed] = useState(false);
+  // Bumped after a merge or a dismissal, so an open Points list refetches.
+  const [renamedChanges, setRenamedChanges] = useState(0);
   const reach = describeReach(station);
   const activity = describeActivity(station.activity);
   const login = describeLogin(station);
@@ -1142,6 +1151,22 @@ function StationRow({
             </button>
           </>
         )}
+        {/* Histories the station renamed (2026-12-02); the list opens under this row. */}
+        {station.renamedPairs > 0 && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              className="underline decoration-dotted"
+              data-testid="bas-station-renamed"
+              aria-expanded={showRenamed}
+              title="Points whose history the station renamed: the old name stopped, a new one started, and one sensor has two points. Click to list the pairs, each with Preview, Merge and Not the same point."
+              onClick={() => setShowRenamed((open) => !open)}
+            >
+              {describeRenamedPairs(station.renamedPairs)}
+            </button>
+          </>
+        )}
         {station.historyUnknown > 0 && (
           <>
             {" · "}
@@ -1189,11 +1214,23 @@ function StationRow({
         </p>
       )}
 
+      {showRenamed && (
+        <RenamedPointsPanel
+          stationId={station.stationId}
+          onChanged={() => {
+            setRenamedChanges((n) => n + 1);
+            // Reload the tree, so the count on this row is the database's.
+            void run(async () => {});
+          }}
+        />
+      )}
+
       {showPoints && (
         <StationPoints
           // Remounted (and so refetched) when a run of the assignment changes
-          // the counts, so the list under the row never shows the old roles.
-          key={`${station.autoAssigned}:${station.needDecision}:${station.hiddenDuplicates}:${copiesLink}`}
+          // the counts, so the list under the row never shows the old roles -
+          // and after a merge, which removes a point and renames another.
+          key={`${station.autoAssigned}:${station.needDecision}:${station.hiddenDuplicates}:${copiesLink}:${renamedChanges}`}
           stationId={station.stationId}
           stationName={station.niagaraStationName}
           expectedTotal={station.totalPoints}

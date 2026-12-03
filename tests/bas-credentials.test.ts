@@ -30,6 +30,10 @@ import { POST as createEquipment } from "@/app/api/modules/bas/settings/equipmen
 import { POST as equipmentFromNames } from "@/app/api/modules/bas/settings/stations/[stationId]/equipment-from-names/route";
 import { POST as applySuggestions } from "@/app/api/modules/bas/settings/stations/[stationId]/suggestions/apply/route";
 import { POST as runAssignment } from "@/app/api/modules/bas/settings/stations/[stationId]/auto-assign/route";
+import { GET as renamedList } from "@/app/api/modules/bas/settings/stations/[stationId]/renamed/route";
+import { GET as renamedPreview } from "@/app/api/modules/bas/settings/stations/[stationId]/renamed/preview/route";
+import { POST as renamedMerge } from "@/app/api/modules/bas/settings/stations/[stationId]/renamed/merge/route";
+import { POST as renamedDismiss } from "@/app/api/modules/bas/settings/stations/[stationId]/renamed/dismiss/route";
 import {
   DELETE as deleteEquipment,
   PATCH as patchEquipment,
@@ -334,8 +338,9 @@ describe("no settings route ever returns the password or the ciphertext", () => 
     // two name-derived actions (2026-11-19): stations/[id]/equipment-from-names
     // and stations/[id]/suggestions/apply. 19: "Run assignment now" (the same
     // day), stations/[id]/auto-assign. 20: Hide / Show on a selection
-    // (2026-11-20), points/bulk-visibility.
-    expect((await routeFiles()).length).toBe(20);
+    // (2026-11-20), points/bulk-visibility. 24: renamed histories
+    // (2026-12-02), stations/[id]/renamed and its preview, merge and dismiss.
+    expect((await routeFiles()).length).toBe(24);
   });
 
   it("returns neither the plaintext nor the ciphertext from ANY of them", async () => {
@@ -458,6 +463,17 @@ describe("no settings route ever returns the password or the ciphertext", () => 
       await (await applySuggestions(json({ pointIds: [pointId] }), stationParams(id))).text(),
       await (await applySuggestions(json({ pointIds: [] }), stationParams(id))).text(),
       await (await runAssignment(new Request("http://localhost", { method: "POST" }), stationParams(id))).text(),
+      // Renamed histories (2026-12-02): the list, a preview, a merge and a
+      // dismissal of a pair that is not proposed, and a rejected body. All
+      // read bas_points, bas_readings, bas_data_gaps and bas_sync_checkpoints
+      // and join nothing that could carry a credential; this keeps that true.
+      await (await renamedList(new Request("http://localhost"), stationParams(id))).text(),
+      await (
+        await renamedPreview(new Request(`http://localhost/x?old=${pointId}&new=999999`), stationParams(id))
+      ).text(),
+      await (await renamedMerge(json({ oldPointId: pointId, newPointId: "999999" }), stationParams(id))).text(),
+      await (await renamedMerge(json({ oldPointId: pointId, newPointId: pointId }), stationParams(id))).text(),
+      await (await renamedDismiss(json({ oldPointId: pointId, newPointId: "999999" }), stationParams(id))).text(),
       // Occupied hours (Reports, Phase 2): a save and a rejected save on the
       // building. Neither joins bas_station_credentials; this keeps that true.
       await (

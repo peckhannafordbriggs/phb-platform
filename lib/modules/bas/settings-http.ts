@@ -24,6 +24,9 @@ type SettingsErrorCode = Extract<
   | "equipment_in_use"
   | "station_unassigned"
   | "preview_stale"
+  | "rename_not_proposed"
+  | "rename_readings_conflict"
+  | "rename_already_merged"
 >;
 
 /**
@@ -72,6 +75,12 @@ const STATUS: Record<SettingsErrorCode, number> = {
   station_unassigned: 409,
   // 2026-11-19. The request was well-formed; the station moved under it.
   preview_stale: 409,
+  // 2026-12-02. Renamed histories: each is the world refusing a well-formed
+  // request - the pair is no longer proposed, its readings disagree, or the
+  // merge already happened.
+  rename_not_proposed: 409,
+  rename_readings_conflict: 409,
+  rename_already_merged: 409,
 };
 
 function isSettingsError(code: BasErrorCode): code is SettingsErrorCode {

@@ -1,0 +1,15 @@
+# Office (PHBoffice) histories renamed on the station. Read from production on 2026-12-02,
+# read-only. Columns: station, old history name, its last reading (UTC), new history name,
+# its first reading (UTC). The ten VAV zone temperatures were renamed on 6 November 2026.
+# Unit Status stopped on 25 October 2026; its pair is proposed by name and not yet confirmed.
+PHBoffice	VAV$2d1$20130$2d132_ZoneTemperature	2026-11-06T13:15:00.007Z	VAV_1_ZoneTemperature	2026-11-14T10:45:00.074Z
+PHBoffice	VAV$2d2$20122$2d125_ZoneTemperature	2026-11-06T13:15:00.072Z	VAV_2_ZoneTemperature	2026-11-14T10:45:00.090Z
+PHBoffice	VAV$2d3$20120$2d121_ZoneTemperature	2026-11-06T13:15:00.133Z	VAV_3_ZoneTemperature	2026-11-14T10:45:00.104Z
+PHBoffice	VAV$2d4$20114$2d115_ZoneTemperature	2026-11-06T13:15:00.196Z	VAV_4_ZoneTemperature	2026-11-14T10:45:00.124Z
+PHBoffice	VAV$2d5$20117$2d118_ZoneTemperature	2026-11-06T13:15:00.258Z	VAV_5_ZoneTemperature	2026-11-14T10:45:00.146Z
+PHBoffice	VAV$2d6$20113_ZoneTemperature	2026-11-06T13:15:00.322Z	VAV_6_ZoneTemperature	2026-11-14T10:45:00.160Z
+PHBoffice	VAV$2d7$20111$2d112_ZoneTemperature	2026-11-06T13:15:00.384Z	VAV_7_ZoneTemperature	2026-11-14T10:45:00.178Z
+PHBoffice	VAV$2d8$20104$2d105_ZoneTemperature	2026-11-06T13:15:00.448Z	VAV_8_ZoneTemperature	2026-11-14T10:45:00.198Z
+PHBoffice	VAV$2d9$20106_ZoneTemperature	2026-11-06T13:15:00.504Z	VAV_9_ZoneTemperature	2026-11-14T10:45:00.213Z
+PHBoffice	VAV$2d10$20107_ZoneTemperature	2026-11-06T13:15:00.566Z	VAV_10_ZoneTemperature	2026-11-14T10:45:00.227Z
+PHBoffice	Unit$20Status	2026-10-25T14:44:19.946Z	UnitStatus	2026-11-08T22:14:07.836Z
