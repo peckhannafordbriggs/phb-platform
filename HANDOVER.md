@@ -34,13 +34,11 @@ the building controllers every 15 minutes and writes it to the platform's Azure 
 The module browses it, answers questions about it (Analyze), and writes scheduled health
 reports from it (Reports).
 
-**Cost Intelligence** (module 3) and **Freeze Protection** (module 5) — built by Karthik
-(`krachamolla@phb1899.com`) in this same repository. Cost Intelligence runs its work in an
-Azure job of its own; Freeze Protection holds each job's equipment schedule and its freeze
-protection verification. How far each is in day-to-day use is Karthik's to say. They were
-the first modules built by someone other than the platform's original author, which is
-the point: the module contract in `PLATFORM-CONTEXT.md` was written to be followed rather
-than explained in person. A Knowledge Base page is registered as well.
+**Cost Intelligence**, **Knowledge Base** and **Freeze Protection** were built by Karthik
+(`krachamolla@phb1899.com`) in this same repository. § 11 says what each does and needs;
+`TODO.md` has their open work. They were the first modules built by someone other than
+the platform's original author, which is the point: the module contract in
+`PLATFORM-CONTEXT.md` was written to be followed rather than explained in person.
 
 ### Why it exists
 
@@ -523,7 +521,7 @@ Nothing to do with the platform. Worth understanding if you ever work on that fl
 | Mailbox permissions, M365 access | Brenda Bolten |
 | The change-order process itself | Whoever is operating it |
 | BAS / Niagara / the building controller | Building Controls & Solutions (the lab station's licence holder) |
-| The Cost Intelligence and Freeze Protection modules | Karthik (`krachamolla@phb1899.com`) |
+| Cost Intelligence, Knowledge Base, Freeze Protection, Wire Sheets | Karthik (`krachamolla@phb1899.com`); after he leaves, § 11 and `TODO.md` |
 | What a BAS health report should ask | Jim, the author of `docs/BAS Health Report Build Spec.md` |
 
 The change-order automation has its own nineteen-document handoff set in SharePoint under
@@ -540,6 +538,49 @@ corpus is about the automation; this repository's `docs/` is about the platform.
    neglect destroys something irrecoverable.
 3. **Read `WHY-ITS-BUILT-THIS-WAY.md` before your first change.** Most of what looks odd is
    odd on purpose.
+
+---
+
+## 11 · Cost Intelligence, Knowledge Base, Freeze Protection
+
+Open work: `TODO.md`. Failures: `runbook.md`, by symptom.
+
+| Module | What it does | Runs on |
+|---|---|---|
+| Cost Intelligence | Runs Claude skills on a project's bid documents and saves the output in the project's `AI FILES` folder in SharePoint | The web app, and the Azure job `phbplat-prod-cip-worker`, which does the runs |
+| Knowledge Base | Search and cited answers over past project documents in SharePoint | The web app, and the Azure job `phbplat-prod-kb-worker`, which indexes and checks SharePoint for changes each morning |
+| Freeze Protection | Each job's equipment schedule and its freeze protection verification | The web app only |
+
+### What each needs
+
+| Module | Key Vault secret | Microsoft access | Parameters file |
+|---|---|---|---|
+| Cost Intelligence | `ANTHROPIC-API-KEY-CIP` | CIP app registration, scoped to the skills folder and the BID-DOC projects folder | `enableCipWorker`, `cipWorkerImage`, `cipAppTenantId`, `cipAppClientId`, `cipSharePointSkillsFolder`, `cipSharePointProjectsFolder` |
+| Knowledge Base | `KB-ANTHROPIC-API-KEY` | KB app registration, read on `+++CURATED_FOLDERS` (KB-3). Azure OpenAI `text-embedding-3-small` (KB-2). pgvector on the server (KB-1) | `enableKbWorker`, `kbWorkerImage`, `kbAppTenantId`, `kbAppClientId`, `kbSharePointLibraryUrl`, `kbEmbeddingEndpoint`, `kbEmbeddingDeployment`, `kbAnthropicApiKeyInKeyVault` |
+| Freeze Protection | `FP-ANTHROPIC-API-KEY` | None | `fpAnthropicApiKeyInKeyVault` |
+
+Both app registrations sign in with the platform's managed identity; there is no secret in
+Azure. The repository variables `AZURE_CIP_WORKER_JOB` and `AZURE_KB_WORKER_JOB` make every
+merge to `main` rebuild the worker's image. The KB requests are in `runbook.md` ->
+*Knowledge Base: what to ask IT for*.
+
+### Must not break
+
+- Cost Intelligence only adds new files in `<project>/AI FILES`. It never replaces a file
+  or writes anywhere else.
+- The KB index (`kb_projects`, `kb_documents`, `kb_chunks`, `kb_sync_runs`) can be rebuilt
+  from SharePoint. The KB history (`kb_conversations`, `kb_questions`,
+  `kb_question_sources`, `kb_answer_reports`) cannot. Never drop it.
+- Every database the platform runs on needs pgvector allowed, a restored copy included.
+- The KB embeddings resource is `krachamolla-6408-resource`, in the platform's resource
+  group. A second one, `phb-platform-openai`, looks unused; `TODO.md` has the decision.
+
+### Not merged
+
+- Wire Sheets (Tridium Niagara), on the branch `feat/wire-sheets`.
+- Admin -> Usage (AI spend per module), PR #152.
+
+Both are in `TODO.md`.
 
 ---
 

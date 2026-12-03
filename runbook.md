@@ -16015,8 +16015,8 @@ quiet, and the next press continues with the files still `pending`. It costs
 nothing while idle. Image: `Dockerfile.kb-worker` (Node and the repo; no Python,
 unlike the CIP worker).
 
-**Built 2026-10-30, not yet turned on.** Nothing exists in Azure until the steps
-below are done.
+**Built 2026-10-30, deployed in November 2026** as `phbplat-prod-kb-worker`. The steps
+below are how it was done, kept as the procedure for an empty resource group.
 
 **Turning it on, once, in this order.**
 
