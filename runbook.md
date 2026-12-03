@@ -10510,6 +10510,8 @@ kept in the point's `notes` and in `tags.renamedFrom`. Not touched: audit
 rows, the stored HTML and PDF of finished reports, `roll_horizon_s` (its
 trigger recomputes it).
 
+**Report findings:** every finding on the new point moves to the surviving point with its fingerprint recomputed and none is deleted, so the next report shows the item as still open; if both points had the same finding in one run, both rows stay and the next report counts them as one open item, dated from the earlier.
+
 **For the collector nothing changes.** It finds the surviving point by
 station and its new name and continues from the carried checkpoint. Do not
 change the collector or re-run `discover` for this.

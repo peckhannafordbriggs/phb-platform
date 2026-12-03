@@ -12,6 +12,10 @@ import { resetBasAvailabilityCache } from "@/lib/modules/bas/route-helpers";
 import { getPointExplorer } from "@/lib/modules/bas/service";
 import { mergeRenamedPair } from "@/lib/modules/bas/point-merge";
 import { fingerprintOf } from "@/lib/modules/bas/reports/engine/compare";
+import { executeReportRun } from "@/lib/modules/bas/reports/engine/run";
+import { createFixedNarrator } from "@/lib/modules/bas/reports/engine/narrative";
+import { createReport } from "@/lib/modules/bas/reports/service";
+import { seedBasReportLibrary } from "@/prisma/bas-report-library";
 import {
   describeRenameMerge,
   type RenameMergePreview,
@@ -712,5 +716,132 @@ describe("once, and only when asked", () => {
     expect((await merge(vav(10))).status).toBe(404);
     expect((await dismiss(vav(10))).status).toBe(404);
     expect(await testDb.basPoint.count({ where: { pointId: newId(vav(10)) } })).toBe(1);
+  });
+});
+
+/**
+ * Report findings across a merge (2026-12-03). The merge repoints a finding
+ * on the new point to the surviving one and recomputes its fingerprint; it
+ * keeps every row, never deletes or deduplicates one. What the NEXT report
+ * makes of that is decided by the real engine here: two runs of a Data
+ * Health report on the office, with VAV-1's new zone temperature held flat
+ * so the engine flags it.
+ */
+describe("report findings across a merge", () => {
+  /** A report on the office carrying the Data Health question alone. */
+  async function dataHealthReport(): Promise<string> {
+    await seedBasReportLibrary(testDb);
+    const question = await testDb.basLibraryQuestion.findFirstOrThrow({
+      where: { section: "data_health" },
+      select: { libraryQuestionId: true },
+    });
+    const created = await createReport(viewer, {
+      name: "ZZTEST office data health",
+      siteId: office.siteId.toString(),
+      schedule: { kind: "weekly", weekdays: [1] },
+      timeOfDay: "06:00",
+      questions: [{ kind: "library", libraryQuestionId: question.libraryQuestionId.toString() }],
+    });
+    return created.reportId;
+  }
+
+  const runReport = async (reportId: string, periodEnd: Date) => {
+    const outcome = await executeReportRun(reportId, {
+      periodEnd,
+      trigger: "manual",
+      startedById: employeeId,
+      narrator: createFixedNarrator(),
+    });
+    expect(["succeeded", "partial"]).toContain(outcome.status);
+    return BigInt(outcome.runId);
+  };
+
+  const findingsOf = (runId: bigint, subjectKey: string) =>
+    testDb.basReportFinding.findMany({ where: { runId, subjectKey }, orderBy: { findingId: "asc" } });
+
+  /** VAV-1's new name held at one value for its twelve hours, and a period that ends just after them. */
+  async function flatVav1(): Promise<Date> {
+    const r = vav(1);
+    await testDb.$executeRaw`UPDATE bas_readings SET value_num = 70.5 WHERE point_id = ${newId(r)}`;
+    return new Date(r.newFirst.getTime() + NEW_READINGS * STEP_MS);
+  }
+
+  it("different runs: after a merge, the next report treats the item as still open, not new", async () => {
+    const r = vav(1);
+    const reportId = await dataHealthReport();
+    const periodEnd = await flatVav1();
+
+    // The first report sees the new point (the old one is not collected) and flags it.
+    const first = await runReport(reportId, periodEnd);
+    const flagged = await findingsOf(first, `point:${newId(r)}`);
+    expect(flagged.length).toBeGreaterThan(0);
+    expect(flagged.every((f) => f.state === "new")).toBe(true);
+
+    expect((await merge(r)).status).toBe(200);
+    // Repointed, fingerprint recomputed, nothing deleted.
+    expect(await findingsOf(first, `point:${newId(r)}`)).toEqual([]);
+    const repointed = await findingsOf(first, `point:${oldId(r)}`);
+    expect(repointed.map((f) => f.findingId)).toEqual(flagged.map((f) => f.findingId));
+    for (const f of repointed) expect(f.fingerprint).toBe(fingerprintOf(f.questionKey, `point:${oldId(r)}`, f.issueCode));
+
+    // The next report: the same items on the surviving point are still open,
+    // dated from the first report - not new, and nothing cleared.
+    const second = await runReport(reportId, periodEnd);
+    const next = await findingsOf(second, `point:${oldId(r)}`);
+    for (const before of repointed) {
+      const rows = next.filter((f) => f.fingerprint === before.fingerprint);
+      expect(rows, `${before.questionKey}/${before.issueCode}`).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ state: "still_open", firstSeenRunId: first });
+    }
+    expect(await testDb.basReportFinding.count({ where: { runId: second, subjectKey: `point:${newId(r)}` } })).toBe(0);
+  });
+
+  it("the same run: both finding rows are kept, and the next report counts one open item dated from the earliest", async () => {
+    const r = vav(1);
+    const reportId = await dataHealthReport();
+    const periodEnd = await flatVav1();
+
+    const first = await runReport(reportId, periodEnd);
+    const engineRow = (await findingsOf(first, `point:${newId(r)}`))[0]!;
+    expect(engineRow.firstSeenRunId).toBe(first);
+
+    // The rare window: a discover registered the new name and failed before
+    // marking the old one, and a report ran in between - so the same run
+    // holds the same item on BOTH halves. The old half's row is the earlier
+    // one. Positions are set so that neither table order nor index order
+    // puts the earliest row last: only the ORDER BY on the load can.
+    const earliest = new Date("2026-11-10T12:00:00Z");
+    await testDb.basReportFinding.update({ where: { findingId: engineRow.findingId }, data: { position: 1000 } });
+    await testDb.basReportFinding.create({
+      data: {
+        runId: first,
+        position: 0,
+        questionKey: engineRow.questionKey,
+        section: engineRow.section,
+        subjectKey: `point:${oldId(r)}`,
+        subjectName: r.oldName,
+        issueCode: engineRow.issueCode,
+        priority: engineRow.priority,
+        evidence: engineRow.evidence ?? {},
+        fingerprint: fingerprintOf(engineRow.questionKey, `point:${oldId(r)}`, engineRow.issueCode),
+        state: "new",
+        firstSeenAt: earliest,
+      },
+    });
+
+    expect((await merge(r)).status).toBe(200);
+
+    // Both rows kept: one subject, one fingerprint, two rows.
+    const both = (await findingsOf(first, `point:${oldId(r)}`)).filter((f) => f.issueCode === engineRow.issueCode);
+    expect(both).toHaveLength(2);
+    expect(new Set(both.map((f) => f.fingerprint)).size).toBe(1);
+    const fingerprint = both[0]!.fingerprint;
+
+    // The next report: ONE open item for that fingerprint, still open, dated
+    // from the earliest row; no second row, nothing cleared.
+    const second = await runReport(reportId, periodEnd);
+    const rows = await testDb.basReportFinding.findMany({ where: { runId: second, fingerprint } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ state: "still_open", firstSeenRunId: null, firstSeenAt: earliest });
   });
 });
