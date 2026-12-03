@@ -482,6 +482,28 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
     return `${who} showed the point ${name}${station === null ? "" : ` on ${station}`} again, no longer hidden as a duplicate copy: ${why}`;
   },
 
+  // 2026-12-02. Both names, always: the one the point had and the one the
+  // station gave it, because the merge is the only record that they are one.
+  "bas.point_rename_merged": ({ actor, meta }) => {
+    const previous = stringField(meta, "previousName") ?? "a point";
+    const current = stringField(meta, "niagaraHistoryName") ?? "its new name";
+    const station = stringField(meta, "stationName");
+    const moved = typeof meta.readingsMoved === "number" ? meta.readingsMoved : 0;
+    const gap = meta.gap !== null && typeof meta.gap === "object" ? stringField(meta.gap as Record<string, unknown>, "kind") : null;
+    const gapWords = gap === "extend" ? "; the recorded gap was extended" : gap === "record" ? "; the gap was recorded" : "";
+    return (
+      `${actor} merged ${current} into ${previous}${station === null ? "" : ` on ${station}`}: the station had ` +
+      `renamed the history. ${moved.toLocaleString("en-US")} reading${moved === 1 ? "" : "s"} moved${gapWords}`
+    );
+  },
+
+  "bas.point_rename_dismissed": ({ actor, meta }) => {
+    const name = stringField(meta, "label") ?? stringField(meta, "niagaraHistoryName") ?? "a point";
+    const other = stringField(meta, "notName") ?? "another point";
+    const station = stringField(meta, "stationName");
+    return `${actor} said ${other} is not ${name} under a new name${station === null ? "" : ` on ${station}`}; the pair will not be proposed again`;
+  },
+
   // 2026-11-19. One sentence for the whole action; the per-point rows beside
   // it carry each point's own history.
   "bas.equipment_from_names": ({ actor, meta }) => {
@@ -1195,6 +1217,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "bas.auto_assignment_ran": "BAS automatic assignment ran",
   "bas.point_auto_hidden": "BAS point hidden automatically as a duplicate copy",
   "bas.point_auto_shown": "BAS duplicate copy shown again automatically",
+  "bas.point_rename_merged": "BAS renamed point merged",
+  "bas.point_rename_dismissed": "BAS renamed-point pair dismissed",
   "bas.equipment_updated": "BAS equipment updated",
   "bas.equipment_deleted": "BAS equipment deleted",
   "bas.question_asked": "BAS question asked",
