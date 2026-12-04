@@ -5,14 +5,15 @@ import { COV_LIKE_FACTOR, DOWNSAMPLE_ABOVE } from "../reports/engine/scope";
 import { holdMsFor, known, segments, totalMs } from "../reports/engine/series";
 import type { Interval, PointSeries } from "../reports/engine/types";
 import type { RelatedCandidate, VocabRole } from "./related";
-import { OUTDOOR_ROLES } from "./related";
+import { OUTDOOR_ROLES, PLANT_SUPPLY_ROLES } from "./related";
 
 /**
  * The database reads behind the diagnostic trend summary (2026-11-30), beside
  * the page's own read (`getPointExplorer`), which has already decided the
  * viewer may see this point. Everything here stays inside that point's
  * building: the related points are on its equipment, its parent equipment,
- * or (outdoor air only) elsewhere in the same building.
+ * or (outdoor air, and the plant supply temperatures for the plant fallback
+ * in related.ts) elsewhere in the same building.
  *
  * The platform's own client, as the page uses - not the `bas_analyze` role,
  * which exists for SQL the model writes. No SQL here is written by a model.
@@ -149,10 +150,12 @@ export async function loadVocabulary(): Promise<Map<string, VocabRole>> {
 
 /**
  * The points the rules may choose from: shown and collected, with a role, on
- * the point's equipment or its parent, or outdoor air anywhere in the
- * building - and how many readings each has in the range. Named the way the
- * picker names them (label, then Niagara's display name, then the history
- * name).
+ * the point's equipment or its parent, or outdoor air or a plant supply
+ * temperature anywhere in the building - and how many readings each has in
+ * the range. Every plant supply point in the building is offered, so the
+ * fallback can count them: it reads one only when there is exactly one.
+ * Named the way the picker names them (label, then Niagara's display name,
+ * then the history name).
  */
 export async function loadRelatedCandidates(ctx: PrimaryContext, from: Date, to: Date): Promise<RelatedCandidate[]> {
   const equipment = [ctx.equipmentId, ctx.parentEquipmentId].filter((id): id is bigint => id !== null);
@@ -172,7 +175,7 @@ export async function loadRelatedCandidates(ctx: PrimaryContext, from: Date, to:
        AND p.is_active AND p.is_visible
        AND p.point_role IS NOT NULL
        AND p.point_id <> ${ctx.pointId}
-       AND (${onEquipment} OR p.point_role IN (${Prisma.join([...OUTDOOR_ROLES])}))
+       AND (${onEquipment} OR p.point_role IN (${Prisma.join([...OUTDOOR_ROLES, ...PLANT_SUPPLY_ROLES])}))
      ORDER BY p.point_id`;
   return rows.map((r) => ({
     pointId: r.point_id.toString(),

@@ -2156,6 +2156,44 @@ so RFI 267.1 of 29 October stood in. `WHY-ITS-BUILT-THIS-WAY.md` §§ 99-100;
 sent from a note and the note did not move to Trash*, *A message looks
 different in the pane than in Outlook*.
 
+**One page frame for Freeze Protection, Change Orders and Building
+Automation (2026-12-01).** Freeze Protection's columns - header in 88rem
+with its padding inside the cap, body in 88rem with its padding outside,
+1.5rem between - are the kit's `PageFrame`, in three scroll modes: `body`
+(Freeze Protection, switched only after byte-identical captures), `fill`
+(Change Orders' panes) and `page` (Building Automation, whose window still
+scrolls; Analyze reads `window.scrollY`). At 1600 px nothing moves - every
+module's title is at x = 290 and its rule 272-1568 - because the cap bites
+only above ~1,712 px; at 1920 all three put the title at 426, the rule at
+408-1752 and the body at 376-1784. Each rule stays the module's accent
+(Freeze Protection's is orange, not grey); Change Orders keeps its compact
+header. Cost Intelligence, Knowledge Base and Admin untouched.
+`WHY-ITS-BUILT-THIS-WAY.md` § 101; `runbook.md` -> *A module's title, rule
+or content sits in a different place from another module's*.
+
+**A history renamed on the station is merged, one confirmed pair at a time
+(2026-12-02).** The collector keys a point by (station, history name), so a
+rename is a new point and the old one `no_longer_reported`. Read from
+production: the office's ten VAV zone temperatures (6 November) and Unit
+Status (~25 October), `docs/fixtures/office-renamed-points.txt`.
+`lib/modules/bas/renamed-points.ts` PROPOSES pairs - one station, the old
+point no longer reported with readings, the new one collected with readings
+and first seen after it, same name (escapes, separators, case, leading zeros
+ignored) or same equipment and role, one partner each - and Settings ->
+General shows *N points look renamed*, opening a list with Preview, Merge and
+*Not the same point*. **Nothing merges without a click.** The merge
+(`lib/modules/bas/point-merge.ts`) is one transaction under a lock on both
+rows, re-checking the pair: the OLD id survives with its label, role,
+equipment and notes and takes the new name, readings (identical duplicates
+kept once; a different value at one instant refuses the whole merge),
+checkpoint, gaps, links, duplicate partners, report findings (fingerprints
+recomputed) and trend summaries (cleared by signature, kept for Usage); the
+stretch between is recorded once, extending the collector's own gap. The old
+name is in `notes` and `tags.renamedFrom`; dismissals in `tags.renameNotSameAs`.
+No migration, no collector change. `WHY-ITS-BUILT-THIS-WAY.md` § 102;
+`runbook.md` -> *A point's trend stops on one date and a near-identical
+point's starts later*.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---

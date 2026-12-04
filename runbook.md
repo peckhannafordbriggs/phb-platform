@@ -2039,12 +2039,15 @@ mailbox lookup - the mail routes will say the same.
 **Fix.** The note itself is complete: WHAT THEY WROTE quotes the message. Open
 *The whole note, as written* and check the `Subject:` line against the
 mailbox; the Mailbox tab's subject search finds the thread. A matched email is
-a match, not an identity: the pane says whether the message id or only the
-subject matched, and the message's own sender and time are shown beside the
-note's so a wrong pairing is visible. Two replies from ONE sender within the
-same minute are the one case the rule cannot tell apart, and the bracket does
-not help there; the sentence *N messages with this subject arrived that day*
-is the cue to check.
+a match, not an identity: the message's own sender and time are shown under
+its subject, beside the note's, so a wrong pairing is visible. When the match
+is less than certain, one muted line with an info icon says so (since
+2026-12-01; hover it for the full sentence): *N messages with this subject
+that day; showing the last before the note*, or *Matched by subject and time
+only*. A match by the message id with one candidate says nothing. Two replies
+from ONE sender within the same minute are the one case the rule cannot tell
+apart, and the bracket does not help there; the *N messages* line is the cue
+to check.
 
 ### A note's sections are missing and it says it could not be picked out
 
@@ -2127,6 +2130,46 @@ applies: a reply to a real change order is refused as on the Mailbox tab.
 
 **Fix.** Refresh the tab. If the note has gone from the folder, reply from
 the Mailbox tab, where no note is involved.
+
+### The note is cut off at the top of the pane, or the email looks short
+
+**Symptom.** On Needs Review the note stops partway (often mid-section) above
+the email, and *The whole note, as written* or *Open in SharePoint* is not in
+sight.
+
+**Cause.** By design (2026-12-01). The pane is two regions: the note at the
+top, up to 45% of the pane's height, scrolling inside itself when it is
+longer; and the email below, taking everything else, its body scrolling on
+its own. Before that the whole pane scrolled as one, and at a laptop window
+the note alone filled it - none of the email body was visible without
+scrolling (measured at 1366x657, 1440x789 and 1920x969).
+
+**Fix.** Scroll inside the note's area. The email body cannot share one
+scroll with the note: it renders in a sandboxed frame whose content height
+the page cannot read, so it is sized to the space left. The 45% is the
+`max-h-[45%]` on `review-note-area` in
+`app/(modules)/change-orders/review-workspace.tsx`.
+
+### The Change Orders description ends in "…"
+
+**Symptom.** The line beside *CHANGE ORDERS* at the top of the Mailbox or
+Needs Review tab stops with an ellipsis.
+
+**Cause.** By design (2026-12-01). The Change Orders header is `compact`: the
+tab's description sits on the title's row as one line, cut where the window
+ends, so the tabs and the panes start ~80 px higher (the tab bar's bottom
+moved from 188 px to 106 px on Needs Review at 1366x657). Each description
+is written to fit a 1366-wide laptop whole; narrower than that it is cut, and
+the Needs Review line is ordered so the cut takes *Trash and Done change only
+this list, not SharePoint* before it takes *Replies sent here are real
+email*.
+
+**Fix.** Hover the line: the whole sentence is its tooltip, and a screen
+reader reads all of it. To change a description, edit `blurb` in
+`app/(modules)/change-orders/tabs.ts`; a test holds it to `BLURB_MAX_CHARS`
+(130). Every other module's header is unchanged - `compact` is opt-in on
+`ModuleHeader` and `TabBar`, and `tests/module-header.test.tsx` pins the
+default to its markup before.
 
 ### Trash says a note has "1 day left", or a Trash entry vanished early
 
@@ -3941,7 +3984,24 @@ the PostgreSQL server's `activeDirectoryAuth`, `dataEncryption`, `replica`,
 `principalId` as a reference expression with `principalType` *NoEffect*, the
 budget's `endDate` and the date format of `startDate`, and three
 `Microsoft.CognitiveServices` accounts in the group as *Ignore* (not in the
-template, not touched).
+template, not touched). Added 2026-12-02, from the what-if run before the
+Part E collector image went out:
+- Since the backup was turned on: the blob service's
+  `allowPermanentDelete`, and the `dumps` container's
+  `defaultEncryptionScope` and `denyEncryptionScopeOverride`, as *Delete*.
+- A third role assignment, the backup's, shown the same way as the other
+  two.
+- The backup job's image as a `[format(…)]` expression; it is the same
+  `db-backup:pg17`.
+- Every job and the app in the group report the registry `server`, their
+  `keyVaultUrl`s and the identity's client id as `[reference(…)]`, as the
+  app does.
+- The two Manual jobs created by hand for the Part E reader probes,
+  `<baseName>-co-readerprobe` and `<baseName>-co-trackerread`, as *Ignore*
+  (not in the template, not touched).
+
+A real change shows as a literal value on both sides, like an `image`
+going from one tag to another.
 
 **What-if itself can fail before it shows anything.** With `enableDbBackup`
 true in the parameters file and the backup not yet deployed, the template
@@ -10359,6 +10419,127 @@ the change is the real off switch. `WHY-ITS-BUILT-THIS-WAY.md` § 95.
 
 ---
 
+## A point's trend stops on one date and a near-identical point's starts later ("N points look renamed")
+
+Built 2026-12-02. **Symptom:** a sensor's history is split across two
+points. One reads *Not collected · no longer reported*, its last reading on
+some date; another, first seen days or weeks later, starts after a hole.
+Settings → General shows *N points look renamed* on the station's row.
+
+**Cause: the history was renamed on the station.** The collector keys a
+point by station and history name (phb-bas `collector/db.py`,
+`upsert_point`), so a history renamed in Workbench is a NEW point at the next
+`discover`, and the old name is marked `no_longer_reported`. The station
+holds the new history's records only as far back as its capacity reaches;
+everything between the rename and that point - and anything collected
+before `discover` found the new name - is gone from the station for good.
+The office (PHBoffice) lost its ten VAV zone temperatures this way on
+6 November 2026, about 08:15 local (`VAV$2d1$20130$2d132_ZoneTemperature`
+became `VAV_1_ZoneTemperature`, and so on), and Unit Status on or about
+25 October (`Unit$20Status` became `UnitStatus`):
+`docs/fixtures/office-renamed-points.txt` is the list as production held it.
+The collector itself kept running until 11 November; it was `discover` not
+running that left the new names uncollected until 19 November.
+
+**What the platform does: proposes, never merges.**
+`lib/modules/bas/renamed-points.ts` pairs, on ONE station, a point no longer
+reported (with readings) with a collected point first seen after the old
+one's last reading, when their data types and units do not disagree and they
+have the same name once Niagara's escapes, separators, case and leading zeros
+are ignored, OR the same equipment and the same role. One partner per point;
+an ambiguous point proposes nothing. Nothing is merged on a schedule.
+
+**The fix: Settings → General → the station's *N points look renamed* →
+the list.** Each row is old name → new name, the old name's last reading,
+the new name's first, and both reading counts. Then:
+
+- **Preview** - what Merge will do, in sentences: the readings that move, any
+  duplicates dropped, the gap that will be recorded or extended, what the
+  point will be called, and what else moves. Writes nothing.
+- **Merge** - the same sentences and a confirmation that says it cannot be
+  undone from the screen. The OLD point survives (its id, label, role,
+  equipment, visibility, notes and first-seen date), takes the new name, the
+  new point's readings and its collector checkpoint, and is collected again;
+  the new point is removed. One transaction.
+- **Not the same point** - a confirmation, then the pair is never proposed
+  again. Both points stay exactly as they are.
+
+Only BAS module admins (anyone who can edit points in Settings) see the list
+or can merge.
+
+**Running the office's merges.** Settings → General → PHB Steel Place →
+PHBoffice → *11 points look renamed*. For each VAV row: Preview, read the four
+sentences (1,600-odd readings move; the gap from 6 Nov 08:15 to 14 Nov 05:25
+is extended to 14 Nov 05:45; the point keeps its label, Zone Temperature and
+its VAV; the checkpoint carries), then Merge and confirm. Unit Status is
+proposed by name only and stopped on 25 October rather than 6 November -
+Preview it, and choose Merge or *Not the same point* on what it says. After
+each merge, check:
+
+1. the notice says *Merged … moved N readings, extended the recorded gap*,
+   and the row is gone from the list;
+2. Point Explorer on that VAV, *Custom* 1 September to today: one line from
+   September to now, with the 6-14 November hole outlined as a gap;
+3. the station's Points list shows one row for that VAV, under the new name,
+   collected;
+4. after the next collector pass (fifteen minutes), the point's newest
+   reading is newer than before the merge - the carried checkpoint worked.
+
+**When Merge is refused:**
+
+| Message | Cause | What to do |
+|---|---|---|
+| *… hold N readings at the same instant with different values* (`rename_readings_conflict`) | Both points have a reading at one timestamp and the values differ. Two values for one instant means they may not be one sensor. | Look at both in Point Explorer (*Add point*). If they are one sensor and one half is wrong, that is a database job; otherwise *Not the same point*. Nothing was written. |
+| *… are not proposed as one renamed point any more* (`rename_not_proposed`) | One of them changed since the list loaded (a rediscovery, another admin's merge, a dismissal). | Reload the list. |
+| *That pair was already merged* (`rename_already_merged`) | A second click, or another tab. | Nothing - it is one point. |
+
+**What the merge changes**, all in one transaction under a row lock on both
+points (`lib/modules/bas/point-merge.ts`): the new point's readings move to
+the old id (a reading at the same instant with the same value is kept once);
+its recorded gaps move; the stretch between the names is recorded ONCE -
+the collector's own `roll_overwrite` gap is extended to the new name's first
+reading if it stops short (the office's do, by about 20 minutes: the
+collector inferred their end from 500 × 15 min), a new `roll_overwrite` gap
+is written if there is none, nothing if one covers it - with *History renamed
+on the station: <old> … is now <new> …* in its notes; the checkpoint becomes
+the new point's; point links, duplicate-copy partners and report findings
+(`point:<id>`, fingerprint recomputed so the next report keeps an open item
+open) move; cached trend summaries are CLEARED by rewriting their cache
+signature, not deleted, so their cost stays on the Usage page. The old name is
+kept in the point's `notes` and in `tags.renamedFrom`. Not touched: audit
+rows, the stored HTML and PDF of finished reports, `roll_horizon_s` (its
+trigger recomputes it).
+
+**Report findings:** every finding on the new point moves to the surviving point with its fingerprint recomputed and none is deleted, so the next report shows the item as still open; if both points had the same finding in one run, both rows stay and the next report counts them as one open item, dated from the earlier.
+
+**For the collector nothing changes.** It finds the surviving point by
+station and its new name and continues from the carried checkpoint. Do not
+change the collector or re-run `discover` for this.
+
+**Who merged what:**
+
+```sql
+SELECT a.occurred_at, e.email, a.metadata->>'previousName' AS was,
+       a.metadata->>'niagaraHistoryName' AS now_named, a.metadata->>'pointId' AS point_id,
+       a.metadata->>'mergedPointId' AS removed_point_id, a.metadata->>'readingsMoved' AS moved,
+       a.metadata->'gap' AS gap
+  FROM audit_events a LEFT JOIN employees e ON e.id = a.actor_employee_id
+ WHERE a.action IN ('bas.point_rename_merged', 'bas.point_rename_dismissed')
+ ORDER BY a.occurred_at DESC;
+```
+
+**Undoing a merge** has no button, by design. The audit row and
+`tags.renamedFrom` hold the old name, the removed point's id and the two
+dates, so a person with `psql` can split the readings back at the rename date
+into a new row; the new point's id itself is gone.
+
+**Undoing "Not the same point":** remove the entry from the old point's
+`tags.renameNotSameAs` (`UPDATE bas_points SET tags = tags - 'renameNotSameAs'
+WHERE point_id = <old id>` clears them all for that point).
+`WHY-ITS-BUILT-THIS-WAY.md` § 102.
+
+---
+
 ## Bulk assign refused the whole selection
 
 **Symptom.** *Apply to N points* on the Points list answers with a red banner
@@ -11067,8 +11248,10 @@ and says which line it describes; a new one needs one line.
 packet (`facts.ts`) over the point and up to six **related points chosen by
 rule** (`related.ts`, the `RELATED_ROLES` table: the setpoint partner and the
 command/status partner from the role vocabulary, then relevant roles on the
-same equipment, on the parent equipment, and outdoor air) for this period and
-the one before it. The model is given only that packet and interprets it. Every
+same equipment, on the parent equipment - or, for a valve whose equipment has
+no parent, the building's one plant supply temperature (*No serving unit is
+recorded* below) - and outdoor air) for this period and the one before it.
+The model is given only that packet and interprets it. Every
 judgement threshold is the reports engine's, imported (comfort band, discharge
 air band, static tolerance, airflow fraction, at-full and closed lines, the
 short-cycling limit, the persistence rule, the 80% coverage floor). Occupied
@@ -11081,11 +11264,12 @@ Settings. A point with no role is described, never diagnosed.
 | *withheld: it used numbers that are not in the data (…)* | The model wrote, twice, a number that is not in the facts it was given. Never shown; both calls metered | Refresh once. If it keeps happening on one point, read the chart and the related points directly. |
 | *withheld: it used points that are not in the data (…)* | A check named a point that is not the point, a related point, or one trended and not used | Refresh once. |
 | *withheld: it used statements about a schedule this building does not have set* | The building has no rows in `bas_site_occupancy`, so nothing may be said about occupied or unoccupied hours, schedules, setback or weekends - and the model said it twice. Point names are exempt (the office's `Occupied` point) | If the building has a schedule, enter its hours (Settings → General → the building's row → *Occupied hours*); the occupied/unoccupied split is then computed. Otherwise Refresh. |
+| *withheld: it used findings resting on a point not linked to this unit (…)* | Twice, the headline or a finding named a **building-wide plant** point or its equipment. Such a point is read only because no serving unit is recorded (*No serving unit is recorded* below). Nothing links it to this unit, so it may support a cause at *Likely* and no higher, and the headline and findings read as *Observed* | Refresh once. The lasting fix is the unit's parent: then the plant's point is read as the serving unit's, with no limit. |
 | *Data quality is poor* first, then *Inconclusive* | Readings cover less than the reports' 80% of the period (an interval trend by the page's own missing share; a change-of-value trend by the collector's recorded gaps), or the value is stuck, or a reading is outside physical range. A gap is the collector receiving nothing, never the equipment stopping, and poor data is never called *Normal* | Collection Health and the breaks list under the chart; ask for a period with readings. |
 | *Based on this point alone.* | The point has no role, or nothing on its equipment, its parent or the building carries a relevant role and is shown and collected | Settings → Points: give the point a role and equipment, and the related points theirs. |
 | A point you expected under *Based on* is not there | It is hidden, not collected, has no role, is on other equipment, or the cap of six took it (it is then in the facts as trended and not used, and the summary may suggest plotting it) | Settings → Points; the rules are `RELATED_ROLES` in `related.ts`. |
 | The summary says a role *is not trended* that is | That point is hidden, not collected, or not on the equipment (or its parent) with that role - the rules see only shown, collected points with a role | Settings → Points. |
-| *No serving unit is recorded for …* | The equipment has no parent, so the serving unit's roles were not looked for | Settings → Points → the equipment panel: set the parent. |
+| *No serving unit is recorded for …* | The equipment has no parent, so no serving unit's roles are looked for. **One exception, the plant fallback (2026-12-02):** for a cooling or heating valve, the chilled or hot water supply temperature is then looked for across the building, and read **only if the building has exactly one** shown, collected point with that role. *One:* it is read, shown on *Based on* as, at CEI, *Clg_Plant_Chws_Temp (chilled water supply temperature, building-wide on PLANT, not linked to AHU_7)*, with the line *The … read is the building's only one … It is not linked to …, so it can support a cause but not confirm one.* A cause resting on it is *Likely* at most - lowered by code if the model says *Observed*. *Two or more:* none is read, never the one with more readings, and the card says *The building has N … points and none is linked to …, so none was read.* *None:* nothing more on the card; the summary is told the role is not trended at this building. A hidden or uncollected point is not counted | Settings → Points → the equipment panel: set the parent (for an air handler, the plant). The parent's point is then read as the serving unit's, and the fallback and its limit no longer apply. |
 | *+ chart* is missing beside a related point | It is already on the chart, or the chart has six lines | — |
 | *could cost about $…, over the module's safety ceiling* | The estimate (two calls at most, each at the reply ceiling) is over the dollars of the Reports safety ceiling | Reports → Usage → Safety ceiling (module admins). |
 | *Six summaries a minute is the limit* | Per person, in memory, like Analyze. A cached summary does not count | Wait the seconds it names. |
@@ -11094,16 +11278,21 @@ Settings. A point with no role is described, never diagnosed.
 
 **The checks.** Every text field of a reply is checked before it is shown
 (`violationsIn` in `narrator.ts`): numbers must appear in the facts (or the
-same numbers rounded), a check's point must be one in the facts, and with no
-occupied hours set nothing may speak of a schedule. A reply that fails is sent
-back once naming what is wrong, then withheld. What passes is normalised:
-*Normal* keeps its headline and nothing else, poor data cannot be *Normal*, a
-point with no role gets no causes, and each list is capped.
+same numbers rounded), a check's point must be one in the facts, with no
+occupied hours set nothing may speak of a schedule, and the headline and
+findings may not name a building-wide plant point or its equipment. A reply
+that fails is sent back once naming what is wrong, then withheld. What passes
+is normalised: *Normal* keeps its headline and nothing else, poor data cannot
+be *Normal*, a point with no role gets no causes, a cause marked *observed*
+that rests on a building-wide plant point (names it, its equipment, or the
+water it reads) is lowered to *Likely*, and each list is capped.
 
 **The cache.** A stored summary is served for the same point, range and newest
 reading only when its **signature** matches - the prompt version
-(`TREND_SUMMARY_VERSION`), the point's role, whether occupied hours are set,
-and the related points by id. It rides in the row's `stats` JSON, beside the
+(`TREND_SUMMARY_VERSION`, 3 since 2026-12-02), the point's role, whether
+occupied hours are set, the related points by id, and, where the plant
+fallback ran, how many plant supply points the building holds
+(`|plant:chw_supply_temp=2`). It rides in the row's `stats` JSON, beside the
 facts as sent. A summary written before 2026-11-30 has no signature and is
 never served. A new reading on a related point does not make the summary stale
 (the point's own newest reading does); Refresh does.
@@ -12983,6 +13172,40 @@ a scrolling page is covered to its last line. `tests/design-tokens.test.ts`
 `min-h-screen` row and every shell's `-mx-8 -my-8`, and refuses a `100vh`
 on any ground element. If a band comes back, something put a height on a
 ground element or a padding on `<main>` that the shell does not bleed into.
+
+### A module's title, rule or content sits in a different place from another module's
+
+**Symptom.** On a wide window one module's title starts further left than
+another's, its rule under the title runs further right, or its content is
+wider than the header above it.
+
+**Cause.** By design for some, a fault for others. Since 2026-12-01 Freeze
+Protection, Change Orders and Building Automation draw their page through
+one kit component, `PageFrame` (`components/ui/PageFrame.tsx`): the header
+in an 88rem column with its 2rem padding INSIDE the cap, the body in an
+88rem column with its padding OUTSIDE it. So on a window wider than about
+1,712 px (88rem + 4rem + the 15rem sidebar) the body sits 2rem outside the
+header on each side - that is Freeze Protection's own look, not a fault.
+Narrower than that, header and body are the same width and every module
+lines up: at 1600 px the title starts at x = 290 and the rule runs 272 to
+1568 on all three; at 1920, 426 and 408 to 1752, the body 376 to 1784.
+Cost Intelligence draws the same values in its own copy, held to the kit by
+`tests/page-frame.test.tsx`. Two modules are deliberately different, not
+broken: Knowledge Base is one 64rem column on the flat page (`max-w-5xl`),
+and Admin is one 104rem column. The rule under each title is the module's
+own colour (Freeze Protection orange, Change Orders red, BAS cyan), not
+grey. Change Orders' header is `compact` - the description on the title's
+row - so its tabs sit higher than the others'.
+
+**Fix.** If a module that uses `PageFrame` is out of line, something passed
+it a class that sets a width or padding, or wrapped its children in a
+second capped box: the frame decides both columns. If Cost Intelligence has
+drifted, `tests/page-frame.test.tsx` -> *one geometry* says which class
+moved. The three ways a frame scrolls are `body` (Freeze Protection: the
+header stays, the body scrolls), `fill` (Change Orders: the panes scroll on
+their own) and `page` (Building Automation: the window scrolls, because
+Analyze measures against `window.scrollY`); changing a module's mode
+changes its scrolling, not just its look.
 
 ### The Reports tab shows a bar of its own, and the module tabs are gone
 
@@ -14960,16 +15183,64 @@ the reader changed the item during the run, and the manifest
 `classify_request.json` or a queue folder changing is the laptop or a flow
 at work in the same minute: compare the times, record it, remove `STOP`.
 
-**`eTag` and `cTag` moved by exactly one, with `lastModifiedDateTime` and
-size unchanged** is most likely SharePoint itself: the first time an
-Office file's content is served, SharePoint processes it and moves both
-tags without a save. Seen once, on 2026-11-30, on the master tracker's
-first download (`docs/phase-12-part-e-verification.md` → *Day one*); a
-second download moved nothing. Read the item's version history (`GET
-/drives/<drive>/items/<id>/versions`, metadata only): no new version and
-no new modified time means nobody saved it. Record it, remove `STOP`, and
-let the next run read the item again. If the same item moves a second
-time, it is not this.
+**SharePoint changes an Office file the first time its content is
+served**, and the reader's download is such a time. What it does depends
+on the column schema embedded in the file (a `customXml` part,
+`ct:contentTypeSchema`). If that schema matches the library's current
+one, only the tags move. If it is stale, SharePoint rewrites the file
+before serving it. Both were seen, and they need opposite handling.
+
+- **Tags moved by one; size, modified time and version unchanged.** The
+  file's schema was current, so nothing in it changed. Seen once, on the
+  master tracker on 2026-11-30, and a second download moved nothing.
+  - Confirm with the item's version history (`GET
+    /drives/<drive>/items/<id>/versions`, metadata only): no new version and
+    no new modified time means nobody saved it.
+  - Record it, remove `STOP`, and let the next run read the item again.
+  - If the same item moves a second time, it is not this case.
+- **Tags moved by one and the size GREW; modified time, modifier and
+  version count unchanged.** SharePoint replaced the stale schema with the
+  library's current one. With version 12, the current schema since late
+  August 2026, every file grows by exactly **2,623 bytes**; a folder grows
+  by that times its Office files. This is not harmless when the file is a
+  CO's **Inbox workbook** (directly in a CO folder under `1 - New
+  Requests`). The laptop decides whether an intake was resubmitted from the
+  SHA-1 of the whole workbook, so at its next run it scrubs an incomplete CO
+  again and Intake 2 drafts a second PM resend, or it logs a false duplicate
+  for a complete CO. Seen on 2026-12-01, on 13 files of the test CO ZZ FLOW2
+  PR-03 (`docs/phase-12-part-e-verification.md` → *Day one*, the 2026-12-01
+  entry). Do this:
+  1. **Leave `STOP` in place.**
+  2. From `captures/<run>.json`, list the changed files. For each, note
+     whether it is an Inbox workbook (an input) or a file in an `NN`
+     attempt folder.
+  3. Confirm it is the schema rewrite, from the copy and not the live tree:
+     - Open the copied file as a zip. Its last entry is `customXml/item1.xml`
+       (a document: `item2.xml`), holding `ct:contentTypeSchema` with
+       `ma:contentTypeVersion="12"`.
+     - There is a `[trash]/NNNN.dat` entry that is four `0xFF` bytes and
+       then zeros.
+     - The size grew by exactly that appended entry's span plus 62.
+     - The manifest's byte count equals the after size: the reader only
+       ever receives the rewritten file.
+  4. For each Inbox workbook, read the laptop's next run report
+     (`AI Files/CO Intake Engine/run_reports/Workflow_Run_Report_<date>_<time>.md`).
+     - If the CO is under *Processed this run* when nobody resubmitted it, a
+       second PM resend draft exists in `changeorder@`, with the subject
+       `[<CO>] Change Order Request - Additional Information Needed …`.
+     - Tell the person working the mailbox. It is theirs to delete, and it
+       is never sent by itself.
+  5. Record the event in the verification record, then delete `STOP`. The
+     rule is the owner's, decided 2026-12-02: the feed keeps stopping on any
+     size change, and the person deciding to resume does steps 2-4 first.
+     Nothing in the feed treats this case as benign by itself. The cause is
+     fixed at cutover, not here (`docs/PHASE-14.md` item 1.13).
+
+  Today every Office file the feed reads carries the current schema, so no
+  rewrite is expected from them. The case comes back in two ways: a stale
+  file enters a CO folder (an intake placed by hand, or a CO moved out of
+  `Archive/`), or someone changes the library's columns, which makes every
+  file in it stale.
 
 **A tracker's fingerprint changing any other way on a snapshot run, with
 nothing else writing it** - a new version, a new modified time, or the
@@ -14978,6 +15249,57 @@ schedule (the flag off), repeat the hand-run read with the fields
 recorded, and find the writer before the next run. The read has been a
 download since 2026-11-30 (plan § 2c step 3); there is no other read
 path to switch to.
+
+### Symptom: the laptop scrubbed an incomplete CO again although nobody resubmitted it, and a second PM resend draft appeared
+
+The run report lists the CO under *Processed this run* with a new attempt
+folder. The PM sent nothing new. In `changeorder@` there is another
+`[<CO>] Change Order Request - Additional Information Needed …` draft. For
+a complete CO the run report says *new intake file but CO is already
+complete/transferred - marked duplicate* instead.
+
+**Cause.** The intake workbook's bytes changed without a new submission.
+The laptop's engine detects a resubmission from the SHA-1 of the whole Inbox
+workbook (`_file_sig`; `extra.intake_sig` in `Change Order
+Intake/state/<CO>__*.json`), so any change to the file counts as one.
+SharePoint makes that change the first time it serves an Office file whose
+embedded column schema is older than the library's: it replaces the schema
+inside the file, and the size grows by about 2.6 KB while the modified time
+and version stay the same. Observed for the shadow reader's Graph download
+on 2026-12-01. It is inferred, not tested, for anything else that has
+SharePoint serve the file, such as opening it in the browser.
+
+**Fix.**
+- The new draft is a duplicate. The person working the mailbox deletes it;
+  nothing sends it.
+- Check the workbook's server size against an older copy. In the state
+  record, the CO's `intake_sig` will have changed with no new `intake_*.json`
+  in the Inbox folder.
+- If the shadow window is running, its `STOP` entry for that run names the
+  file. Follow *a report says `live items changed during the read`* above.
+
+Do not edit the state record to restore the old signature. The laptop's
+state belongs to the laptop. Signing an intake by its content instead of
+its bytes was decided on 2026-12-02 as a cutover item, for the laptop's
+engine and the cloud's (`docs/PHASE-14.md` item 1.13). Until then the
+laptop's engine signs the whole file, and this can happen again.
+
+### Symptom: the collector fails with `No module named 'shadow_intake_replay'` and `reports/` stays empty
+
+Every `<baseName>-co-shadow-collect` execution fails within seconds with
+that `ModuleNotFoundError`, and no report or `WINDOW.md` is written. The
+feed is unaffected.
+
+**Cause.** The image predates `phb-co-engine` #23. Before it, the collector
+looked for its intake instrument three directories above itself
+(`/app/AI Files/tests`) instead of four (`/app/tests`). The suites never
+noticed, because each one runs with `tests/` already on the path. Seen on
+every collector run of 2026-12-01.
+
+**Fix.** Build the image from `phb-co-engine` `main` at or after #23 (step
+3 under *Turning it on*). Its own `docker run --rm <image>` check now loads
+the instrument and fails if it cannot. Put the tag in `coEngineImage` and
+deploy with the routine command.
 
 ### Symptom: the feed's log reads `READER APP PRESENT:` with nothing after it, or every read answers 403
 
@@ -15814,8 +16136,8 @@ quiet, and the next press continues with the files still `pending`. It costs
 nothing while idle. Image: `Dockerfile.kb-worker` (Node and the repo; no Python,
 unlike the CIP worker).
 
-**Built 2026-10-30, not yet turned on.** Nothing exists in Azure until the steps
-below are done.
+**Built 2026-10-30, deployed in November 2026** as `phbplat-prod-kb-worker`. The steps
+below are how it was done, kept as the procedure for an empty resource group.
 
 **Turning it on, once, in this order.**
 

@@ -6,6 +6,7 @@ import type { ReviewNote } from "@/lib/modules/change-orders/review/notes";
 import {
   ReviewWorkspace,
   describeLifecycleResult,
+  describeMatchCaveat,
 } from "@/app/(modules)/change-orders/review-workspace";
 
 /**
@@ -99,6 +100,8 @@ interface Call {
 }
 
 let calls: Call[] = [];
+/** How many messages the note's lookup found that day; 2 makes the match worth a word. */
+let matchCandidates = 1;
 
 function respondWith(path: string, method: string): { status: number; payload: unknown } {
   if (method === "GET" && path === "/api/modules/change-orders/review") return { status: 200, payload: { data: LISTING } };
@@ -109,7 +112,7 @@ function respondWith(path: string, method: string): { status: number; payload: u
         data: {
           note: N1,
           lifecycle: { status: "active" },
-          mailbox: { status: "matched", message: MESSAGE.message, candidates: 1, day: "2026-11-30", matchedBy: "message_id_and_time" },
+          mailbox: { status: "matched", message: MESSAGE.message, candidates: matchCandidates, day: "2026-11-30", matchedBy: "message_id_and_time" },
         },
       },
     };
@@ -144,6 +147,7 @@ let container: HTMLDivElement;
 
 beforeEach(() => {
   calls = [];
+  matchCandidates = 1;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     const url = new URL(input, "http://localhost");
@@ -263,6 +267,72 @@ describe("a selection can only trash, finish or restore notes", () => {
     for (const name of ["Reply", "Reply all", "Forward", "Send", "Move…", "Delete…"]) {
       expect(hasButton(name), name).toBe(false);
     }
+  });
+});
+
+describe("the reading pane's layout (2026-12-01)", () => {
+  async function openFirst() {
+    await mount();
+    await click(button(/unmatched reply/));
+  }
+
+  it("puts the note in its own capped region and gives the email the rest, with no explainer band between them", async () => {
+    await openFirst();
+
+    const noteArea = container.querySelector('[data-testid="review-note-area"]')!;
+    const emailArea = container.querySelector('[data-testid="review-email-area"]')!;
+    expect(noteArea.querySelector("article")).not.toBeNull();
+    // The note scrolls on its own, and only up to its cap...
+    expect(noteArea.className).toContain("overflow-y-auto");
+    expect(noteArea.className).toContain("max-h-[45%]");
+    expect(noteArea.className).toContain("shrink-0");
+    // ...and the email, header and body frame, fills what is left.
+    expect(emailArea.className).toContain("flex-1");
+    expect(emailArea.className).toContain("min-h-0");
+    expect(emailArea.querySelector('iframe[title="Message body"]')).not.toBeNull();
+    expect(noteArea.contains(emailArea)).toBe(false);
+    // Nothing between the two scrolls them together any more.
+    expect(noteArea.parentElement!.className).not.toContain("overflow-auto");
+
+    expect(container.textContent).not.toContain("The email, from the mailbox.");
+    expect(container.textContent).not.toContain("Matched by the message id");
+    expect(container.querySelector('[data-testid="review-match-caveat"]')).toBeNull();
+  });
+
+  it("says the match is uncertain in one short line, with the full sentence on hover, only when it is", async () => {
+    matchCandidates = 2;
+    await openFirst();
+
+    const caveat = container.querySelector('[data-testid="review-match-caveat"]')!;
+    expect(caveat.textContent).toBe("2 messages with this subject that day; showing the last before the note");
+    expect(caveat.getAttribute("title")).toBe(
+      "Matched by the message id in the note's name and the note's time: 2 messages with this subject arrived that day, and the last one received before the note was written is shown.",
+    );
+    expect(caveat.querySelector("svg")).not.toBeNull();
+  });
+
+  it("puts the sender, the time and the other recipients on two short lines under the subject and the replies", async () => {
+    await openFirst();
+    const emailArea = container.querySelector('[data-testid="review-email-area"]')!;
+    expect(emailArea.textContent).toContain("A Vendor");
+    expect(emailArea.textContent).toContain("To changeorder");
+    expect(emailArea.querySelector("dl")).toBeNull();
+  });
+});
+
+describe("the match caveat's wording", () => {
+  it("says nothing for the certain case, and the short and full forms otherwise", () => {
+    expect(describeMatchCaveat({ candidates: 1, matchedBy: "message_id_and_time" })).toBeNull();
+    expect(describeMatchCaveat({ candidates: 3, matchedBy: "message_id_and_time" })?.short).toBe(
+      "3 messages with this subject that day; showing the last before the note",
+    );
+    expect(describeMatchCaveat({ candidates: 2, matchedBy: "subject_and_time" })?.short).toBe(
+      "Matched by subject; 2 that day, showing the last before the note",
+    );
+    expect(describeMatchCaveat({ candidates: 1, matchedBy: "subject_and_time" })).toEqual({
+      short: "Matched by subject and time only; check the sender",
+      full: "Matched by subject and the note's time. Check the sender and time against the note.",
+    });
   });
 });
 

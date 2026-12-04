@@ -287,6 +287,11 @@ const MATTERS_WORDS: Record<MattersFor, string> = {
 /** How a related point is described on the "Based on" line. */
 export function basedOnWords(b: BasedOnPoint): string {
   if (b.relationship === "serving unit") return `${b.role.toLowerCase()}, serving unit`;
+  if (b.relationship === "building-wide plant") {
+    // Read only because no serving unit is recorded: said so wherever it is named.
+    const on = b.buildingWide?.equipment == null ? "" : ` on ${b.buildingWide.equipment}`;
+    return `${b.role.toLowerCase()}, building-wide${on}, not linked to ${b.buildingWide?.notLinkedTo ?? "this unit"}`;
+  }
   if (b.relationship === "same equipment" || b.relationship === "outdoor air") return b.role.toLowerCase();
   return b.relationship;
 }

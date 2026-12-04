@@ -25,6 +25,12 @@ Your module will live in this same repo alongside Change Orders and Building Aut
   (about 170 MB, into your user profile). The BAS Reports worker prints a report to PDF
   with it, and `tests/bas-reports-pdf.test.ts` does the same; until it is there that test
   fails with *Executable doesn't exist*, which is the message and not a bug
+- **Optional, only for the module you work on:**
+  - Knowledge Base: **LibreOffice**, to read old Word `.doc` files. Found on `PATH` or in
+    its default install folder; without it those files fail with a sentence saying so
+  - Cost Intelligence worker: **Python 3** with `pip install openpyxl reportlab pypdf Pillow`,
+    **poppler** (`pdftotext`), and `npm install -g docx pptxgenjs`. The skills call these;
+    it is what `Dockerfile.cip-worker` installs
 
 ## 2 · Clone the repo
 
@@ -61,13 +67,13 @@ comes from. Short version:
 | `MIGRATE_DEV_DATABASE_URL` | Same but ending `/phb_platform_dev` |
 | `AUTH_SECRET` | Run `npx auth secret` — yours alone, doesn't need to match anyone's |
 | `AUTH_URL` | `http://localhost:3000` |
-| `BOOTSTRAP_ADMIN_EMAIL` | `krachamolla@phb1899.com` — this makes you admin on your own machine |
+| `BOOTSTRAP_ADMIN_EMAIL` | Your own `@phb1899.com` address. This makes you admin on your own machine |
 | `ALLOWED_EMAIL_DOMAINS` | `phb1899.com` |
 | `PHB_ALLOW_SEND` | `false` — leave it false, see the warning below |
 | `BAS_ASK_DATABASE_URL` | **Optional.** Only for the BAS Analyze tab. Run `npm run bas:analyze:role` and paste what it prints; leave it out and the tab says it is not configured while everything else works. Needs `ANTHROPIC_API_KEY` beside it. `runbook.md` → *Analyze says it is not configured* |
 | `CO_MAILBOX` | `changeorder@phb1899.com` |
 
-**Ask Karthik (`krachamolla@phb1899.com` or platform admin) for these** — they're the same for everyone, they're just not in the repo:
+**Ask the platform owner for these.** They're the same for everyone, just not in the repo:
 
 - `AUTH_MICROSOFT_ENTRA_ID_ID` (client ID, not secret)
 - `AUTH_MICROSOFT_ENTRA_ID_TENANT_ID`
@@ -76,6 +82,18 @@ comes from. Short version:
 The `GRAPH_*` variables are only needed if you're working on the Change Orders mailbox.
 Leave them empty otherwise — the app runs fine without them and that module just reports
 itself as not configured.
+
+### Module settings (optional)
+
+Only for the module you work on. Leave the rest empty: each module says it is not
+configured and everything else works. Values come from the platform owner over Teams;
+`.env.example` explains every variable.
+
+| Module | Set | Without it |
+|---|---|---|
+| Cost Intelligence | `CIP_SKILLS_DIR` and `CIP_PROJECTS_DIR` (your OneDrive copies), or `CIP_SHAREPOINT_SKILLS_FOLDER`, `CIP_SHAREPOINT_PROJECTS_FOLDER` and `PHB_PLATFORM_CIP_APP_*`. The worker also needs `ANTHROPIC_API_KEY` | Sync says not configured; runs stay Queued |
+| Knowledge Base | Source: `KB_LOCAL_SOURCE_DIR` (your OneDrive `KB` folder), or `KB_SHAREPOINT_LIBRARY_URL` and `PHB_PLATFORM_KB_APP_*`. Search: `KB_EMBEDDING_ENDPOINT`, `KB_EMBEDDING_DEPLOYMENT`, `KB_EMBEDDING_API_KEY`. Answers: `KB_ANTHROPIC_API_KEY` | Nothing to index; search by words only; no answers |
+| Freeze Protection | `FP_ANTHROPIC_API_KEY` | The schedule import is off; add equipment by hand |
 
 ## 5 · Set up the database
 
@@ -132,13 +150,21 @@ Open `http://localhost:3000`, sign in with your PH+B account, complete your prof
 You should land on Home as an admin. Go to Admin, find yourself, and toggle on whichever
 modules you want to look at.
 
+Two modules do their work in a background worker. Run it in a second terminal only when
+you need it:
+
+| Command | Does |
+|---|---|
+| `npm run cip:worker` | Cost Intelligence runs. Without it a new run stays Queued |
+| `npm run kb:worker` | Knowledge Base **Index now** and **Check now**. `npm run kb:source:check -- "<folder URL>"` checks the SharePoint source first |
+
 ## 7 · Check the tests pass
 
 ```bash
 npm test
 ```
 
-1,274 of them as of September 2026, against your real test database. If they pass,
+About 3,800 of them as of December 2026, against your real test database. If they pass,
 you're set up correctly. One file prints a PDF with Chromium: if
 `tests/bas-reports-pdf.test.ts` says the executable doesn't exist, run
 `npx playwright install chromium` once (step 1) and run it again.

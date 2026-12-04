@@ -3,9 +3,12 @@
 Internal platform for Peck Hannaford + Briggs. One sign-in, one frontend,
 internal systems as modules, access granted per employee by an admin.
 
-Three modules: **Change Orders** (a company-owned interface to the
+Five modules on `main`: **Change Orders** (a company-owned interface to the
 `changeorder@phb1899.com` mailbox), **BAS** (building-automation sensor data),
-and **Cost Intelligence**, in progress.
+**Cost Intelligence** (Claude skills run on a project's bid documents),
+**Knowledge Base** (search and cited answers over past project documents) and
+**Freeze Protection** (each job's equipment schedule and its freeze protection
+verification).
 
 ---
 
@@ -25,6 +28,7 @@ Then, depending on what you are about to do:
 | Work on anything at all | [`CLAUDE.md`](CLAUDE.md) — the rules, short |
 | Fix something broken | [`runbook.md`](runbook.md) — organised by symptom |
 | Inherit this whole thing | [`HANDOVER.md`](HANDOVER.md) |
+| Pick up unfinished work | [`TODO.md`](TODO.md) |
 
 Environment variables are listed in `.env.example`, and where each value comes
 from is [`runbook.md` → *Filling in `.env.local` on a new
@@ -49,6 +53,13 @@ commands, database conventions, testing, and layout.
 | `npm run db:test:setup` | Creates and migrates the test database. Idempotent; run after a new migration. |
 | `npm run seed` | Modules, positions, departments, bootstrap admin. Idempotent, safe in production. |
 | `npm run seed:dev` | 130 fake employees for search and pagination testing. Refuses to run with `NODE_ENV=production`, or against any `DATABASE_URL` that is not localhost. |
+| `npm run cip:worker` | Cost Intelligence run worker. Without it a run stays Queued. |
+| `npm run kb:worker` | Knowledge Base worker: **Index now**, **Check now** and the daily SharePoint check. |
+| `npm run kb:sync` | One Knowledge Base sync, in the foreground. |
+| `npm run kb:check` | One SharePoint change check (what **Check now** does). |
+| `npm run kb:source:check -- "<folder URL>"` | Checks the KB app can read a SharePoint folder and prints the value for `KB_SHAREPOINT_LIBRARY_URL`. |
+| `npm run kb:embed:check` | Checks the embeddings settings with one call. |
+| `npm run kb:eval` | Scores search against `.kb-eval/questions.json`. |
 
 Run `npm run seed` before `npm run seed:dev`.
 

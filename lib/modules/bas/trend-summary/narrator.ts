@@ -3,7 +3,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { NARRATIVE_MODEL } from "../reports/engine/narrative";
 import { costOf, estimateCost, type Usage } from "../reports/engine/pricing";
-import type { TrendFacts } from "./facts";
+import type { RelatedFacts, TrendFacts } from "./facts";
 import type { TrendDiagnosis } from "./types";
 
 /**
@@ -18,14 +18,18 @@ import type { TrendDiagnosis } from "./types";
  *   - a check that names a point must name one in the packet - the point
  *     itself, a related point, or one trended and not used;
  *   - when the building has no occupied hours set, nothing may speak of
- *     occupied or unoccupied hours, schedules, setback or weekends.
+ *     occupied or unoccupied hours, schedules, setback or weekends;
+ *   - a building-wide plant point (related.ts, the plant fallback) is not
+ *     linked to this unit, so neither it nor its equipment may be named in
+ *     the headline or a finding - both read as Observed on the card.
  *
  * A reply that breaks any of these is sent back ONCE, naming what is wrong;
  * a second such reply is withheld and the card says why. Then code
  * normalises what passed (`normaliseDiagnosis`): a normal point keeps its
- * headline and nothing else, poor data cannot be called normal, and a point
- * with no role gets no causes. Nothing the model writes is shown unchecked,
- * and a withheld reply is metered like any other call.
+ * headline and nothing else, poor data cannot be called normal, a point
+ * with no role gets no causes, and a cause that rests on a building-wide
+ * plant point is "likely" at most. Nothing the model writes is shown
+ * unchecked, and a withheld reply is metered like any other call.
  *
  * Structured output, one turn, no tools, the same model and effort as the
  * report narrative - and the BAS module's key, passed explicitly, never the
@@ -40,7 +44,7 @@ export const TREND_SUMMARY_MODEL = NARRATIVE_MODEL;
  * written under an earlier prompt is never served as one written under
  * this. Bump it whenever TREND_SUMMARY_SYSTEM or DiagnosisSchema changes.
  */
-export const TREND_SUMMARY_VERSION = 2;
+export const TREND_SUMMARY_VERSION = 3;
 const MAX_OUTPUT_TOKENS = 4_096;
 
 /** The most of each list the card shows; the schema cannot say so, so code does. */
@@ -61,6 +65,7 @@ Rules:
 8. A check on a point names it exactly, in point. When the useful point is in notTrended, say it is not trended and put null in point.
 9. Use only numbers that appear in the facts, as written (you may round to one decimal or a whole number). Do not compute differences, ratios or counts of your own. Quote a number in prose only where it supports a conclusion; put supporting numbers in evidence.
 10. Do not repeat the facts' limitations; the page already shows them. Add only other limits.
+11. A related point with buildingWide set is the building's only point of its kind, read because no serving unit is recorded; nothing links it to this equipment. It is supporting evidence only: do not name it or its equipment in the headline or a finding, and a cause that rests on it is "likely" at most, never "observed". A check may name it.
 
 Assessment: "normal" - behaving as expected; "worth_a_look" - something unusual a person should check; "concerning" - a sustained problem affecting comfort, energy, reliability or control (any reportsLevel of action_needed is concerning); "inconclusive" - the data cannot support a judgement.
 
@@ -189,24 +194,64 @@ export function knownPointNames(facts: TrendFacts): Set<string> {
   return new Set([facts.point.name, ...facts.related.map((r) => r.name), ...facts.trendedNotUsed]);
 }
 
+// ------------------------------------------- the building-wide plant point
+
+/** The related points read building-wide (related.ts, the plant fallback): not linked to this unit. */
+function buildingWidePoints(facts: TrendFacts): RelatedFacts[] {
+  return facts.related.filter((r) => r.buildingWide !== undefined);
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Whether `text` holds `name` whole, as written - not inside a longer identifier. */
+function holdsName(text: string, name: string): boolean {
+  return name.trim() !== "" && new RegExp(`(^|[^A-Za-z0-9_])${escapeRegExp(name)}($|[^A-Za-z0-9_])`).test(text);
+}
+
+/** The building-wide points `text` names, by the point's name or its equipment's. */
+export function buildingWideNamedIn(text: string, facts: TrendFacts): string[] {
+  return buildingWidePoints(facts)
+    .filter((r) => holdsName(text, r.name) || (r.equipment !== null && holdsName(text, r.equipment)))
+    .map((r) => r.name);
+}
+
+/**
+ * Whether a cause rests on a building-wide point: it names the point or its
+ * equipment, or speaks of the water it reads ("chilled water"). Wider than
+ * the naming check on purpose - it only ever lowers a cause to "likely".
+ */
+export function restsOnBuildingWide(text: string, facts: TrendFacts): boolean {
+  if (buildingWideNamedIn(text, facts).length > 0) return true;
+  return buildingWidePoints(facts).some((r) => {
+    const water = r.buildingWide!.water.trim().split(/\s+/).map(escapeRegExp).join("[- ]");
+    return water !== "" && new RegExp(`\\b${water}\\b`, "i").test(text);
+  });
+}
+
 export interface Violations {
   numbers: string[];
   points: string[];
   schedule: string[];
+  /** Building-wide points named in the headline or a finding, which the card shows as Observed. */
+  buildingWide: string[];
 }
 
-/** What is wrong with a reply, by the three checks; all empty when nothing is. */
+/** What is wrong with a reply, by the four checks; all empty when nothing is. */
 export function violationsIn(reply: DiagnosisWire, facts: TrendFacts): Violations {
   const text = replyText(reply);
   const numbers = [...new Set(text.flatMap((t) => inventedNumbers(t, facts)))];
   const names = knownPointNames(facts);
   const points = [...new Set(reply.checks.map((c) => c.point).filter((p): p is string => p !== null && p.trim() !== "" && !names.has(p.trim())))];
   const schedule = facts.schedule.configured ? [] : [...new Set(text.filter((t) => speaksOfSchedule(t, facts)))];
-  return { numbers, points, schedule };
+  const stated = [reply.headline, ...reply.findings.flatMap((f) => [f.seen, f.meaning, f.normal_if ?? ""])];
+  const buildingWide = [...new Set(stated.flatMap((t) => buildingWideNamedIn(t, facts)))];
+  return { numbers, points, schedule, buildingWide };
 }
 
 export function hasViolations(v: Violations): boolean {
-  return v.numbers.length > 0 || v.points.length > 0 || v.schedule.length > 0;
+  return v.numbers.length > 0 || v.points.length > 0 || v.schedule.length > 0 || v.buildingWide.length > 0;
 }
 
 /** The one message sent back with a reply that broke a rule. */
@@ -215,6 +260,11 @@ export function violationMessage(v: Violations): string {
   if (v.numbers.length > 0) parts.push(`These numbers are not in the data: ${v.numbers.join(", ")}. Use only numbers that appear in the data block, as they appear there; describe anything else without a number.`);
   if (v.points.length > 0) parts.push(`These are not points in the data: ${v.points.join(", ")}. Name only points that appear in the data, exactly; use null when the useful point is not trended.`);
   if (v.schedule.length > 0) parts.push("This building has no occupied hours set, so say nothing about occupied or unoccupied hours, schedules, setback or weekends.");
+  if (v.buildingWide.length > 0) {
+    parts.push(
+      `${v.buildingWide.join(", ")} ${v.buildingWide.length === 1 ? "is" : "are"} building-wide and not linked to this unit: supporting evidence only. Do not name it or its equipment in the headline or a finding; put what it suggests in a cause, "likely" at most.`,
+    );
+  }
   return `${parts.join(" ")} Rewrite the whole reply in the same shape.`;
 }
 
@@ -224,13 +274,15 @@ export function withheldMessage(v: Violations): string {
   if (v.numbers.length > 0) parts.push(`numbers that are not in the data (${v.numbers.join(", ")})`);
   if (v.points.length > 0) parts.push(`points that are not in the data (${v.points.join(", ")})`);
   if (v.schedule.length > 0) parts.push("statements about a schedule this building does not have set");
+  if (v.buildingWide.length > 0) parts.push(`findings resting on a point not linked to this unit (${v.buildingWide.join(", ")})`);
   return `The summary was withheld: it used ${parts.join(" and ")}.`;
 }
 
 /**
  * The reply, as the card shows it. A normal point keeps its headline and
  * nothing else; poor data is never called normal; a point with no role has
- * no causes; every list is held to DIAGNOSIS_CAPS; empty text is dropped.
+ * no causes; a cause that rests on a building-wide plant point is "likely"
+ * at most; every list is held to DIAGNOSIS_CAPS; empty text is dropped.
  */
 export function normaliseDiagnosis(reply: DiagnosisWire, facts: TrendFacts): TrendDiagnosis | null {
   const clean = (s: string) => s.trim();
@@ -260,7 +312,10 @@ export function normaliseDiagnosis(reply: DiagnosisWire, facts: TrendFacts): Tre
         : reply.causes
             .filter((c) => clean(c.cause).length > 0)
             .slice(0, DIAGNOSIS_CAPS.causes)
-            .map((c) => ({ cause: clean(c.cause), evidence: c.evidence })),
+            .map((c) => ({
+              cause: clean(c.cause),
+              evidence: c.evidence === "observed" && restsOnBuildingWide(c.cause, facts) ? ("likely" as const) : c.evidence,
+            })),
     checks: reply.checks
       .filter((c) => clean(c.check).length > 0)
       .slice(0, DIAGNOSIS_CAPS.checks)

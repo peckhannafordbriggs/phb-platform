@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CHANGE_ORDERS_MODULE_KEY } from "@/lib/modules/change-orders/constants";
 import { ModuleHeader } from "@/components/module-header";
-import { TabBar } from "@/components/ui";
+import { PageFrame, TabBar } from "@/components/ui";
 import { REVIEW_CHANGED_EVENT, fetchReviewCount } from "./review-client";
 import { CO_TABS, REVIEW_TAB_HREF, activeTabHref } from "./tabs";
 
@@ -19,6 +19,19 @@ import { CO_TABS, REVIEW_TAB_HREF, activeTabHref } from "./tabs";
  *
  * The tab bar is navigation, not authorization: every page behind it and
  * every API route those pages call repeats the grant check.
+ *
+ * Compact (2026-12-01): the blurb sits on the title's row as one line, whole
+ * on hover, and the tabs sit closer under it. Both tabs are panes that fill
+ * the window, and every pixel the header keeps is a pixel of email body: at
+ * a 1366x768 laptop the header and its three-line description took ~200 px.
+ *
+ * The frame is the kit's PageFrame (2026-12-01), Freeze Protection's columns:
+ * the header in an 88rem column, the panes in the 88rem body column beneath,
+ * 1.5rem apart. `fill`, because the workspace is `h-full` and its panes
+ * scroll on their own; a body that scrolled as a whole would take the panes
+ * off the screen together. No tinted ground and no page-wide accent scope:
+ * the mail screens have always been on the flat page, and the header sets
+ * its own accent, as it always has.
  */
 export function CoShell({
   blurb,
@@ -28,12 +41,16 @@ export function CoShell({
   children?: React.ReactNode;
 }) {
   return (
-    <>
-      <ModuleHeader moduleKey={CHANGE_ORDERS_MODULE_KEY} title="Change Orders" blurb={blurb}>
-        <CoTabBar />
-      </ModuleHeader>
+    <PageFrame
+      scroll="fill"
+      header={
+        <ModuleHeader moduleKey={CHANGE_ORDERS_MODULE_KEY} title="Change Orders" blurb={blurb} compact>
+          <CoTabBar />
+        </ModuleHeader>
+      }
+    >
       {children}
-    </>
+    </PageFrame>
   );
 }
 
@@ -111,6 +128,7 @@ function CoTabBar() {
 
   return (
     <TabBar
+      compact
       label="Change Orders sections"
       tabs={CO_TABS.map((tab) => ({
         href: tab.href,

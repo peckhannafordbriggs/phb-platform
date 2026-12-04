@@ -4532,6 +4532,58 @@ guess from names. Write a threshold here and the card and the reports drift
 apart. Drop the schedule check and buildings with no hours set get told
 their nights are wrong. Drop the signature and summaries from the old prompt
 are served as new.
+
+**Amendment, 2026-12-02: the plant fallback - exactly one, and Likely at
+most.** The serving-unit step asks the parent equipment, and CEI's air
+handlers have none: the plant is equipment of its own on its own station
+(`CEI_PLANT`), so a cooling valve's `chw_supply_temp` and a heating valve's
+`hw_supply_temp` were never read, and the card said only *No serving unit is
+recorded for AHU_7*. Now, when the equipment has no parent and a rule wants
+one of those two roles from the serving unit (`PLANT_SUPPLY_ROLES` in
+`related.ts`), the candidate query offers every shown, collected point with
+that role in the building, and the selection reads one **only when the
+building holds exactly one**. It takes the serving unit's place in the
+order, under the same cap of six, as relationship *building-wide plant*, and
+is said to be unlinked everywhere it appears: in the facts (`buildingWide`),
+on the *Based on* line (*building-wide on PLANT, not linked to AHU_7*) and in
+a limitation (*… can support a cause but not confirm one*). With two or more,
+none is read and a limitation says the building has N and none is linked to
+the unit; with none, the role is *not trended at this building*. A unit with
+a parent is unchanged. If the building's one point sits on the unit's own
+equipment, it is linked to the unit and reads as *same equipment*. On a unit
+with five relevant points of its own, the plant point takes the sixth place
+and outdoor air goes past the cap - the existing order, serving unit before
+outdoor air.
+
+**Why exactly one, and never the busiest.** With two plants, which one
+serves this coil is a fact nobody has recorded. The one with more readings
+is a guess, and a confident diagnosis on the wrong plant's water is worse
+than none. One point in the building very probably serves the coil, but
+that is still not known, which is why the next rule exists. The fix for both
+cases is the same: set the unit's parent in Settings → Points, and the
+plant's point is read as the serving unit's, with no limit.
+
+**Why Likely at most, and why in code as well as the prompt.** Nothing links
+the point to this coil, so nothing explained from it may be stated above
+*Likely*. The prompt says so (rule 11), and code holds it, because a model
+told not to does it anyway sometimes. A headline or finding that names the
+point or its equipment is sent back once, then withheld: both read as
+*Observed* on the card. A cause marked *observed* that names the point, its
+equipment or the water it reads ("chilled water") is lowered to *likely* -
+wider than the naming check on purpose, because lowering is the safe
+direction. Measured on a synthetic week shaped like CEI's AHU_7, three calls
+each: before, every reply rated the chilled water *Cannot tell*; after,
+every reply rated it *Likely*, named the plant point only in a check, and
+cost about $0.053 a summary against $0.047 (+11%: 145 more input tokens and
+slightly longer replies). `TREND_SUMMARY_VERSION` is 3, and the signature
+carries the fallback's count, because none and several give the same related
+set but different facts.
+
+**What breaks if you undo it.** Drop the exactly-one rule and a building with
+two plants gets a diagnosis on whichever logged more. Drop the cap and a
+point nothing links to this unit becomes an observed cause. Drop the count
+from the signature and a building that goes from no plant point to two keeps
+serving the summary that called it not trended.
 ## 99 · Needs Review notes are trashed, finished and replied to in the platform's own database; SharePoint is still only read
 
 (§ 98 is the BAS trend summary, on its own branch at the time of writing.)
@@ -4662,3 +4714,127 @@ between messages vanish; admit `opacity` or a `background` with a URL and
 the pane gains an invisible link and a read receipt.
 `tests/mail-sanitize-outlook.test.ts` holds both halves with synthetic
 Outlook-shaped markup - never real mail.
+
+
+## 101 · One page frame: Freeze Protection's columns, in the kit, for Change Orders and Building Automation
+
+**Decision (2026-12-01).** The frame Freeze Protection drew for itself -
+the header in an 88rem column with its 2rem padding inside the cap, the
+body in an 88rem column with its padding outside, 2rem above, 1.5rem
+between, 2rem below - is the kit's `PageFrame`, and Freeze Protection,
+Change Orders and Building Automation all draw through it. Before, Change
+Orders had no frame (its title at the window's left, its rule and panes to
+the right edge) and Building Automation had one 104rem column for header
+and body alike. Freeze Protection was switched to the kit only because its
+captures came out byte-identical at 390, 1280, 1600 and 1920 px;
+`tests/page-frame.test.tsx` pins its markup class for class.
+
+**Three scroll modes, one geometry.** Freeze Protection is `body` (one
+screen, the body scrolls under a still header). Change Orders is `fill`
+(one screen, the body exactly the height left, because its workspace is
+`h-full` and its panes scroll on their own). Building Automation is `page`
+(the window scrolls, header and all), because its screens always have and
+Analyze measures its panel against `window.scrollY`; moving it into a
+scrolling box would change behaviour, not layout. Only the one-screen
+header column is `position: relative`, as Freeze Protection's was.
+
+**What was asked and not done, and why.** The request said the rule under
+the title should be "the neutral grey Freeze Protection uses". Freeze
+Protection's rule is its accent colour (orange, `rgb(243,161,30)`
+measured), as every module's is; making Change Orders' and BAS's grey
+would have made them the only two that differ. Each module keeps its
+accent rule. Change Orders keeps the `compact` header it was given
+earlier the same day (PR #150: the description on the title's row, the tabs
+closer) rather than Freeze Protection's vertical spacing, because that was
+asked for after this layout and for a reason - the reading pane's height.
+Removing `compact` from `co-shell.tsx` gives it Freeze Protection's spacing.
+
+**Not changed, by instruction.** Cost Intelligence draws the same values
+in its own copy and was left alone; a drift guard holds it to the kit.
+Knowledge Base is one 64rem column on the flat page, and Admin one 104rem
+column; both are references here and differ from the frame.
+
+**What breaks if you undo it.** Drop the kit frame from Change Orders and
+its panes run to the window's right edge again; give BAS back its 104rem
+column and on a 1920 window its title sits 136 px left of every other
+module's; switch BAS to `body` and Analyze scrolls its answers to the
+wrong place.
+
+## 102 · A renamed history is merged into the point it used to be, one confirmed pair at a time, and the old point survives
+
+**Decision (2026-12-02).** A history renamed on the station is two points
+to the platform, because the collector keys a point by (station, history
+name). The platform now PROPOSES such pairs (`lib/modules/bas/renamed-points.ts`)
+and a person MERGES one at a time from the station's row in Settings
+(`lib/modules/bas/point-merge.ts`), in one transaction. Read from production
+on 2026-12-02: the office's ten VAV zone temperatures, renamed 6 November,
+and Unit Status, renamed about 25 October.
+
+**Why the old point survives, not the new one.** Everything that names a
+point by id - a bookmarked Point Explorer link, an audit row, a report
+finding from September, a person's label and role - names the old one, which
+has carried the sensor for months. The new one is a few weeks old and was
+classified by the automatic pass. Keeping the old id means only the new id
+has to be repointed, and nothing a person wrote is lost.
+
+**Why proposals and never an automatic merge.** A merge cannot be undone
+from the screen, and the rule can be wrong: two VAV zone temperatures on one
+VAV, or a history that stopped while an unrelated one started. The cost of a
+person reading four sentences per pair is small; the cost of an automatic
+merge of two sensors is a trend that lies and cannot be separated without
+`psql`. So the rule is narrow - one station; the old point no longer
+reported and holding readings; the new one collected, holding readings and
+first seen after the old one stopped; types and units that do not disagree;
+the same name once escapes, separators, case and leading zeros are ignored,
+or the same equipment and role (the duplicate-copy exclusions apply) - and
+one partner each, with an ambiguous point proposing nothing.
+
+**Why the merge re-checks the pair under a lock.** The collector writes the
+new point every fifteen minutes, a second admin could merge or dismiss the
+same pair, and a double click sends two requests. Locking both rows and
+asking the rule again inside the transaction makes all three either wait or
+be refused, and the collector's foreign-key insert waits on the lock rather
+than writing to a row about to vanish.
+
+**Why the collector's gap is extended, not a second row written.** The
+collector already recorded the office's loss (6 Nov 13:15 to 14 Nov 10:25
+UTC), with its end inferred from 500 × 15 min; the new histories begin at
+10:45. Writing a second gap beside it would count the loss twice; leaving it
+leaves twenty minutes unmarked. Extending is the collector's own rule for a
+loss seen again (`record_gap`: extend, never duplicate, never shrink). When
+there is no gap, one is written as `roll_overwrite` - the readings between
+were on the station under the new name and rolled off before anyone
+collected them, which is what that cause means - and the rename goes in its
+notes, because no cause names a rename and none is invented. Its
+`detected_at` is when the new name was first seen, not the merge, so the
+health check does not alarm on a weeks-old loss.
+
+**Why trend summaries are cleared by signature, not deleted.** Each
+summary row is also what the call cost, and the Usage page sums them. The
+cache matches on the row's signature, so rewriting it to `cleared: …` stops
+every future hit and keeps the spend.
+
+**Interpretations the request did not settle.**
+
+- *"Takes the new row's capacity and interval"*: the new row's value wins
+  where it has one, and the old row's stays where the new row has none -
+  `discover`'s own rule for a point it sees again. The office's new VAV
+  points have no capacity or interval entered (the collector never writes
+  them); taking NULL would have thrown away 500 and 900 s, entered by hand,
+  and turned a configured horizon into an assumed one.
+- *Label*: kept, and taken from the new row only when the old row has none,
+  as for role and equipment.
+- *Report findings*: `point:<id>` subjects are repointed and their
+  fingerprints recomputed with the engine's own formula, so next week's
+  report sees an open item as still open. The stored HTML and PDF of a
+  finished report are documents as sent and are not rewritten; nor are audit
+  rows.
+- *"Not the same point" without a migration*: the old point's `tags`, a JSON
+  column nothing else writes.
+
+**What breaks if you undo it.** Merge automatically and two sensors on one
+VAV become one trend nobody can separate. Keep the new id and every link to
+the old point, its label and its findings goes dead. Skip the re-check and a
+double click merges a removed point, or a dismissed pair is merged anyway.
+Write a second gap and every gap total counts the office's loss twice.
+Delete trend summaries and the Usage page under-reports what was spent.

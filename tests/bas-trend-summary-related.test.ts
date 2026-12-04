@@ -229,7 +229,7 @@ describe("selection, by the role on screen", () => {
   it("an unclassified point: nothing at all, and never a guess from its name", () => {
     for (const role of [null, "unclassified"]) {
       const s = selectRelated({ ...vavPoint(null), role }, candidates, vocab);
-      expect(s).toEqual({ selected: [], notTrended: [], overCap: [], reason: "no_role", noServingUnit: false });
+      expect(s).toEqual({ selected: [], notTrended: [], overCap: [], reason: "no_role", noServingUnit: false, plantFallback: [] });
     }
   });
 
@@ -277,5 +277,128 @@ describe("selection, by the role on screen", () => {
     const s = picked(vavPoint("zone_temp"), pool);
     expect(s.roles).not.toContain("zone_temp_sp:setpoint");
     expect(s.notTrended).toEqual(["Zone Temperature Setpoint on V4_22"]);
+  });
+});
+
+describe("the plant fallback: a valve on a unit with no serving unit recorded", () => {
+  // CEI's shape: AHU_7 has no parent; the plant is equipment of its own, on its own station.
+  const PLANT = "30";
+  const PLANT_2 = "31";
+  const plantAt = (equipmentId: string, role: string, readings = 336, name?: string): RelatedCandidate => {
+    nextId += 1;
+    return {
+      pointId: String(nextId),
+      name: name ?? `${equipmentId === PLANT ? "PLANT" : "PLANT_2"}/${role}`,
+      role,
+      equipmentId,
+      equipmentName: equipmentId === PLANT ? "PLANT" : "PLANT_2",
+      readings,
+    };
+  };
+  const chws = plantAt(PLANT, "chw_supply_temp", 336, "Clg_Plant_Chws_Temp");
+  // The valve rule's same-equipment list leaves room for one more under the cap.
+  const ahuPool = candidates.filter((c) => c.equipmentId === AHU && ["supply_air_temp", "supply_fan_status", "heating_valve_cmd", "mixed_air_temp"].includes(c.role));
+  const roof = candidates.filter((c) => c.equipmentId === null);
+
+  it("one plant point in the building: read in the serving unit's place, labelled building-wide, before the outdoor air", () => {
+    const s = picked(ahuPoint("cooling_valve_cmd"), [...ahuPool, ...roof, chws]);
+    expect(s.roles).toEqual([
+      "supply_air_temp:same equipment",
+      "supply_fan_status:same equipment",
+      "heating_valve_cmd:same equipment",
+      "mixed_air_temp:same equipment",
+      "chw_supply_temp:building-wide plant",
+      "outside_air_temp:outdoor air",
+    ]);
+    const pick = s.selected.find((p) => p.role === "chw_supply_temp")!;
+    expect(pick).toMatchObject({ name: "Clg_Plant_Chws_Temp", equipmentName: "PLANT", relationship: "building-wide plant" });
+    expect(s.plantFallback).toEqual([{ role: "chw_supply_temp", forEquipment: "AHU_7", inBuilding: 1, used: pick }]);
+    expect(s.notTrended.join(" ")).not.toMatch(/Chilled Water Supply Temperature/);
+    // Still true, and still said: nothing records what serves AHU_7.
+    expect(s.noServingUnit).toBe(true);
+  });
+
+  it("keeps the cap of six: a full list puts the plant point in the serving unit's slot and the outdoor air past the cap", () => {
+    const s = picked(ahuPoint("cooling_valve_cmd"), [...candidates, chws]);
+    expect(s.selected).toHaveLength(MAX_RELATED);
+    expect(s.roles).toEqual([
+      "supply_air_temp:same equipment",
+      "supply_air_temp_sp:same equipment",
+      "supply_fan_status:same equipment",
+      "heating_valve_cmd:same equipment",
+      "mixed_air_temp:same equipment",
+      "chw_supply_temp:building-wide plant",
+    ]);
+    expect(s.overCap).toEqual(["Roof/outside_air_temp", "Roof/outside_air_humidity"]);
+  });
+
+  it("a heating valve reads the building's one hot water supply the same way", () => {
+    const hws = plantAt(PLANT, "hw_supply_temp", 336, "Htg_Plant_Hws_Temp");
+    const s = picked(ahuPoint("heating_valve_cmd"), [...ahuPool.filter((c) => c.role !== "heating_valve_cmd"), chws, hws]);
+    expect(s.roles).toContain("hw_supply_temp:building-wide plant");
+    // A cooling valve's water is not a heating valve's: the chilled water point is not read.
+    expect(s.roles.join(" ")).not.toMatch(/chw_supply_temp/);
+    expect(s.plantFallback).toMatchObject([{ role: "hw_supply_temp", inBuilding: 1 }]);
+  });
+
+  it("two plant points: none is read, never the one with more readings, and the selection is the valve's own", () => {
+    const busy = plantAt(PLANT_2, "chw_supply_temp", 9_000, "PLANT_2/CHWS");
+    const s = picked(ahuPoint("cooling_valve_cmd"), [...ahuPool, ...roof, chws, busy]);
+    expect(s.roles).toEqual([
+      "supply_air_temp:same equipment",
+      "supply_fan_status:same equipment",
+      "heating_valve_cmd:same equipment",
+      "mixed_air_temp:same equipment",
+      "outside_air_temp:outdoor air",
+      "outside_air_humidity:outdoor air",
+    ]);
+    expect(s.plantFallback).toEqual([{ role: "chw_supply_temp", forEquipment: "AHU_7", inBuilding: 2, used: null }]);
+    // Trended, so never "not trended"; not read, so never "trended and not used" either.
+    expect(s.notTrended.join(" ")).not.toMatch(/Chilled Water Supply Temperature/);
+    expect(s.overCap).toEqual([]);
+  });
+
+  it("no plant point: the role is listed as not trended at this building", () => {
+    const s = picked(ahuPoint("cooling_valve_cmd"), [...ahuPool, ...roof]);
+    expect(s.notTrended).toContain("Chilled Water Supply Temperature at this building");
+    expect(s.plantFallback).toEqual([{ role: "chw_supply_temp", forEquipment: "AHU_7", inBuilding: 0, used: null }]);
+    expect(picked(ahuPoint("heating_valve_cmd"), [...ahuPool, ...roof]).notTrended).toContain("Hot Water Supply Temperature at this building");
+  });
+
+  it("a unit that has a parent is unchanged: the parent is asked, and the building is not", () => {
+    const withParent = (parent: string, parentName: string): PrimaryForSelection => ({ ...ahuPoint("cooling_valve_cmd"), parentEquipmentId: parent, parentEquipmentName: parentName });
+    // The parent is the plant: its point is the serving unit's, as before.
+    const served = picked(withParent(PLANT, "PLANT"), [...ahuPool, ...roof, chws]);
+    expect(served.roles).toContain("chw_supply_temp:serving unit");
+    expect(served.plantFallback).toEqual([]);
+    expect(served.noServingUnit).toBe(false);
+    // The parent is another plant with no such point: not trended on the parent,
+    // though the building holds exactly one elsewhere.
+    const other = picked(withParent(PLANT_2, "PLANT_2"), [...ahuPool, ...roof, chws]);
+    expect(other.roles.join(" ")).not.toMatch(/chw_supply_temp/);
+    expect(other.notTrended).toContain("Chilled Water Supply Temperature on PLANT_2, the unit serving AHU_7");
+    expect(other.plantFallback).toEqual([]);
+  });
+
+  it("is only for the plant supply roles: a space's serving-unit roles are still not looked for without a parent", () => {
+    const orphan = { ...vavPoint("space_humidity"), parentEquipmentId: null, parentEquipmentName: null };
+    const s = picked(orphan, [...candidates, chws]);
+    expect(s.roles.join(" ")).not.toMatch(/serving unit|building-wide/);
+    expect(s.plantFallback).toEqual([]);
+    expect(s.noServingUnit).toBe(true);
+  });
+
+  it("a point on no equipment is not offered the fallback", () => {
+    const s = selectRelated({ ...ahuPoint("cooling_valve_cmd"), equipmentId: null, equipmentName: null }, [...roof, chws], vocab);
+    expect(s.reason).toBe("no_equipment");
+    expect(s.selected.map((p) => p.role)).toEqual(["outside_air_temp", "outside_air_humidity"]);
+    expect(s.plantFallback).toEqual([]);
+  });
+
+  it("the building's one plant point on the unit's own equipment is linked to it, so it is not building-wide", () => {
+    const own: RelatedCandidate = { ...plantAt(PLANT, "chw_supply_temp"), equipmentId: AHU, equipmentName: "AHU_7", name: "AHU_7/CHWS" };
+    const s = picked(ahuPoint("cooling_valve_cmd"), [...ahuPool, own]);
+    expect(s.roles).toContain("chw_supply_temp:same equipment");
+    expect(s.roles.join(" ")).not.toMatch(/building-wide/);
   });
 });

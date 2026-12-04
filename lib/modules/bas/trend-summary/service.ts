@@ -14,7 +14,7 @@ import { getPointExplorer, type CustomRangeRequest } from "../service";
 import { buildFacts, describeDataQuality, type TrendFacts } from "./facts";
 import { loadPointSeries, loadPrimaryContext, loadRelatedCandidates, loadVocabulary, type PrimaryContext } from "./load";
 import { createAnthropicTrendNarrator, TREND_SUMMARY_VERSION, type TrendNarrator } from "./narrator";
-import { selectRelated, type RelatedPick } from "./related";
+import { selectRelated, type PlantFallback, type RelatedPick } from "./related";
 import { computeTrendStats, longestRuns, type OccupiedInterval } from "./stats";
 import type { BasedOnPoint, TrendDiagnosis, TrendSummaryResult, TrendSummaryState } from "./types";
 
@@ -82,10 +82,18 @@ export function rangeKeyOf(request: Pick<TrendSummaryRequest, "windowDays" | "ra
 /**
  * What else, beside the point, range and newest reading, decides whether a
  * stored summary still answers: the prompt version, the point's role, whether
- * occupied hours are set, and the related points in the order chosen.
+ * occupied hours are set, the related points in the order chosen, and - where
+ * the plant fallback ran - how many plant supply points the building held,
+ * since none and several read alike in the related set but not in the facts.
  */
-export function cacheSignature(role: string | null, related: ReadonlyArray<Pick<RelatedPick, "pointId">>, scheduleConfigured: boolean): string {
-  return `v${TREND_SUMMARY_VERSION}|role:${role ?? "none"}|sched:${scheduleConfigured ? 1 : 0}|rel:${related.map((r) => r.pointId).join(",")}`;
+export function cacheSignature(
+  role: string | null,
+  related: ReadonlyArray<Pick<RelatedPick, "pointId">>,
+  scheduleConfigured: boolean,
+  plantFallback: ReadonlyArray<Pick<PlantFallback, "role" | "inBuilding">> = [],
+): string {
+  const plant = plantFallback.length === 0 ? "" : `|plant:${plantFallback.map((f) => `${f.role}=${f.inBuilding}`).join(",")}`;
+  return `v${TREND_SUMMARY_VERSION}|role:${role ?? "none"}|sched:${scheduleConfigured ? 1 : 0}|rel:${related.map((r) => r.pointId).join(",")}${plant}`;
 }
 
 /** A stored diagnosis, read back; a row that does not fit is treated as a miss. */
@@ -196,12 +204,13 @@ export async function summariseTrend(
     candidates,
     vocab,
   );
-  const signature = cacheSignature(ctx.role, selection.selected, ctx.scheduleConfigured);
+  const signature = cacheSignature(ctx.role, selection.selected, ctx.scheduleConfigured, selection.plantFallback);
   const basedOn: BasedOnPoint[] = selection.selected.map((p) => ({
     pointId: p.pointId,
     name: p.name,
     role: vocab.get(p.role)?.displayName ?? p.role,
     relationship: p.relationship,
+    ...(p.relationship === "building-wide plant" ? { buildingWide: { equipment: p.equipmentName, notLinkedTo: ctx.equipmentName } } : {}),
   }));
 
   // --- the cache --------------------------------------------------------

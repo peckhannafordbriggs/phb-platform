@@ -18,7 +18,7 @@ worker loop and its Container Apps Job, and the worker image's text tools.
 | 4 | Embeddings | **Done** (2026-11-10) |
 | 5 | Retrieval: hybrid vector + keyword, project ranking, evaluation set | **Built** (2026-11-10): hybrid, copies collapsed, `npm run kb:eval`. Not yet tuned on a real question set |
 | 6 | Answers with Claude: citations, conflicts, versions, missing evidence, follow-ups | **Built** (2026-11-11): Haiku re-sort, Sonnet answers, history. Rules are a first version |
-| 7 | Automatic sync job, admin view of indexing issues and reported answers | Partly: Index now button, worker job (built, `enableKbWorker` off), clear index. No schedule, no issue or report views |
+| 7 | Automatic sync job, admin view of indexing issues and reported answers | Partly: Index now, the worker job (deployed), a daily SharePoint change check, clear index, the reported-answers queue. No view of indexing issues. Open work: `TODO.md` |
 
 ---
 

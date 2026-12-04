@@ -43,7 +43,7 @@ import {
   VALVE_OPEN_PCT,
 } from "../reports/engine/analysis/thresholds";
 import { unitSymbol } from "../units";
-import type { RelatedPick, RelatedSelection, Relationship, VocabRole } from "./related";
+import { PLANT_SUPPLY_WATER, type RelatedPick, type RelatedSelection, type Relationship, type VocabRole } from "./related";
 import { formatLocal, roundValue, type TrendStats } from "./stats";
 
 /**
@@ -223,6 +223,13 @@ export interface RelatedFacts {
   role: string;
   relationship: Relationship;
   equipment: string | null;
+  /**
+   * Set on a "building-wide plant" point (related.ts, the plant fallback):
+   * the building's only point of its kind, read because no serving unit is
+   * recorded - NOT linked to this unit, so supporting evidence only. `water`
+   * is what it reads, for the narrator's cap on causes.
+   */
+  buildingWide?: { onlyOneInBuilding: true; notLinkedTo: string; supportingEvidenceOnly: true; water: string };
   unit: string | null;
   kind: "numeric" | "boolean" | "text";
   coveragePercent: number;
@@ -789,6 +796,16 @@ export function buildFacts(input: FactsInput): TrendFacts {
       role: r.roleLabel,
       relationship: r.pick.relationship,
       equipment: r.pick.equipmentName,
+      ...(r.pick.relationship === "building-wide plant"
+        ? {
+            buildingWide: {
+              onlyOneInBuilding: true,
+              notLinkedTo: input.selection.plantFallback.find((f) => f.used?.pointId === r.pick.pointId)?.forEquipment ?? "this unit",
+              supportingEvidenceOnly: true,
+              water: PLANT_SUPPLY_WATER[r.pick.role] ?? r.roleLabel.toLowerCase(),
+            },
+          }
+        : {}),
       unit: s === null ? null : unitSymbol(s.unit),
       kind: s === null || isTextSeries(s) ? "text" : isBooleanSeries(s) ? "boolean" : "numeric",
       coveragePercent: s === null ? 0 : r1(s.coverage * 100),
@@ -925,6 +942,16 @@ export function buildFacts(input: FactsInput): TrendFacts {
   if (role === null) limitations.push("No role is assigned to this point, so it is described, not diagnosed. Assigning one in Settings -> Points would allow a diagnosis.");
   else if (input.selection.reason === "no_equipment") limitations.push("The point is not assigned to equipment, so its setpoint and partner points cannot be found.");
   if (input.selection.noServingUnit) limitations.push(`No serving unit is recorded for ${input.primary.equipmentLabel ?? "its equipment"}.`);
+  for (const f of input.selection.plantFallback) {
+    const what = (input.vocab.get(f.role)?.displayName ?? f.role).toLowerCase();
+    const unit = f.forEquipment ?? "this unit";
+    if (f.used !== null && f.used.relationship === "building-wide plant") {
+      const on = f.used.equipmentName === null ? "" : `, on ${f.used.equipmentName}`;
+      limitations.push(`The ${what} read is the building's only one${on}. It is not linked to ${unit}, so it can support a cause but not confirm one.`);
+    } else if (f.inBuilding > 1) {
+      limitations.push(`The building has ${f.inBuilding} ${what} points and none is linked to ${unit}, so none was read.`);
+    }
+  }
   if (!schedule.configured) limitations.push("Occupied hours are not set for this building, so nothing here can say whether it should run at night or at weekends.");
   if (primary.bucketMs !== null) limitations.push("The period is long enough that readings were averaged into buckets.");
 

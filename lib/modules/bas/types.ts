@@ -1188,6 +1188,14 @@ export interface SettingsStation {
    */
   hiddenDuplicates: number;
   /**
+   * Pairs of points the renamed-history rule proposes on this station
+   * (2026-12-02, lib/modules/bas/renamed-points.ts): one no longer reported,
+   * one first seen after it with the same name or the same equipment and
+   * role. "N points look renamed" opens the list; nothing merges without a
+   * person.
+   */
+  renamedPairs: number;
+  /**
    * The history capacity assumed for this station's points whose own
    * capacity is not entered (2026-11-20). 500, Niagara's default, unless a
    * person changed it here.
