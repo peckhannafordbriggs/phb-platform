@@ -19,8 +19,6 @@ per item; delete it when it is done. What each module is and needs:
 - [ ] Model choice per run. Edit skills from the platform.
 - [ ] Clean up the Claude logs in a run: fewer raw commands, readable lines.
   Logging for development.
-- [ ] Once PR #152 merges: remove the module's own Usage page. Admin -> Usage
-  covers it.
 
 ## Knowledge Base
 
@@ -53,8 +51,3 @@ extraction, comparison with an overall result. Analyze uses BAS's
   accent colour.
 - [ ] Create wire sheets, not only analyse them: generate a wire sheet from the
   SOO. The plan left "logic generation" out of the first version.
-
-## Admin -> Usage: PR #152, not merged
-
-- [ ] Add `app/(platform)/admin/usage/loading.tsx` to the list in
-  `tests/activity.test.ts`. CI fails without it.
