@@ -15358,6 +15358,50 @@ on the cutover diff. `only on the laptop` of a PDF or a flow-written file is
 set aside and said in the notes; anything else only on one side is a
 finding. `ENGINE FAILED` carries the stderr tail.
 
+### Symptom: every intake replay reads `ENGINE FAILED`, and the stderr is `unrecognized arguments: --managed-identity-client-id`
+
+The report's *Intake replays* section shows `run_workflow.py exited 2` for
+each attempt, with the engine's usage text, and the same lines come back in
+every later report although no replay is listed as run.
+
+**Cause.** The image predates `phb-co-engine` #24. The replay instrument
+passed the managed identity to the engine under the collector's name for
+it; the engine's parser calls it `--graph-identity-client-id`, so it
+refused the command before doing anything. Seen on 2026-12-02 and 12-03.
+The repeat is the second half: an attempt with a record was never retried.
+
+**Fix.** Build the image from an engine checkout that has #24, set
+`coEngineImage` in the parameters file, deploy (*The change-order shadow
+run*, step 3). Nothing in the copy needs deleting. From #24 on, a record
+whose command the parser refused (exit 2, usage text) is still pending,
+and the next collector run replays it from `intake/<CO>/inputs`, in a new
+timestamped folder under `batches/`. Any other `ENGINE FAILED` is the
+engine's own failure on that input: it is recorded once and stays.
+
+### Symptom: a CO the laptop scrubbed as complete never appears under *Intake replays*
+
+The copy has `intake/<CO>/inputs` and `state.json` and no `attempts/`
+folder, and no report names the CO.
+
+**Cause.** A complete CO is transferred within minutes of its scrub, and
+the transfer moves the laptop's attempt folder to
+`CO In Progress/<CO>/AI FILES/NN`. The capture reads attempts only under
+the three intake buckets, so the hourly feed arrives after the folder has
+gone. Seen on `CCHMC Temp Lab CD`, 2026-12-03
+(`docs/phase-12-part-e-verification.md` → *Week 1*).
+
+**Fix.** None yet: the capture has to read the attempt from where the
+transfer puts it, which changes what the reader reads in the live tree and
+is the owner's decision. Until then, a missing complete CO is this, not a
+failed job. The laptop's files are still in the live folder.
+
+### Symptom: `WINDOW.md` counts laptop run days before any clean batch
+
+`laptop run days seen` rises on every day the laptop's `run_summary.md`
+changes. The floor counts from the first clean batch (plan § 8), which the
+line does not check. Take the floor's count from the verification record's
+*Day one* table and *Week by week*, not from this line.
+
 ### Symptom: a row reads `not comparable`, with a cause
 
 The cause is one of the scorer's named ones: *captured after the laptop's
