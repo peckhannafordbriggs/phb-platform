@@ -1565,12 +1565,16 @@ describe("the nightly database backup is conditional, identity-only, and holds n
     // Every plain value is configuration by name; none is a secret, a
     // password or a connection string.
     const values = job.split("\n").filter((line) => /^\s*value:/.test(line));
-    expect(values.length).toBe(3);
+    expect(values.length).toBe(4);
     for (const line of values) {
       expect(line).not.toMatch(/password|secret|databaseUrl|authSecret|Password/);
     }
     const names = [...job.matchAll(/name:\s*'([A-Z_]+)'\s*\n\s*value:/g)].map((m) => m[1]);
-    expect(names.sort()).toEqual(["AZURE_CLIENT_ID", "BACKUP_BLOB_ENDPOINT", "BACKUP_CONTAINER"]);
+    expect(names.sort()).toEqual(["AZURE_CLIENT_ID", "BACKUP_BLOB_ENDPOINT", "BACKUP_CONTAINER", "BACKUP_MIN_BYTES"]);
+    // The size floor travels as text, from a parameter (2026-12-04): an
+    // environment variable is a string, and a number typed into the job by
+    // hand is the drift a template deployment silently undoes.
+    expect(job).toMatch(/name:\s*'BACKUP_MIN_BYTES'\s*\n\s*value:\s*string\(dbBackupMinBytes\)/);
     // One element: the script. An argument would be on every execution's record.
     const command = job.match(/command: \[([^\]]*)\]/)?.[1] ?? "";
     expect(command.trim().split(/\s+/)).toEqual(["'/usr/local/bin/phb-db-backup'"]);
@@ -1711,6 +1715,8 @@ describe("the nightly database backup is conditional, identity-only, and holds n
       expect(container?.command).toEqual(["/usr/local/bin/phb-db-backup"]);
       const env = container?.env ?? [];
       expect(env.find((e) => e.name === "DATABASE_URL")).toEqual({ name: "DATABASE_URL", secretRef: "database-url" });
+      expect(arm.parameters.dbBackupMinBytes).toMatchObject({ type: "int", defaultValue: 10000000 });
+      expect(env.find((e) => e.name === "BACKUP_MIN_BYTES")?.value).toBe("[string(parameters('dbBackupMinBytes'))]");
       for (const e of env) {
         if (e.value !== undefined) expect(e.value, e.name).not.toMatch(/[pP]assword|[sS]ecret/);
       }

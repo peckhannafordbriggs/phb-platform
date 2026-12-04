@@ -1384,6 +1384,30 @@ live before a deployment like `containerImage`. `runbook.md` → *Nightly
 database backup* has turning it on, the nightly check, the restore steps
 and the cost; `WHY-ITS-BUILT-THIS-WAY.md` § 72.
 
+**The nightly backup was turned on on 2026-11-23 and failed every night until
+2026-12-04 - thirteen executions, no dump, nobody told.** Read from the logs,
+not guessed: the console log of every run ended at `archive readable` with no
+`FAILED:` line, and the system log said `OOMKilled`, exit code 137. The upload
+was `curl --data-binary @file`, which holds the file in memory twice over -
+1,025 MiB for the first night's 510 MiB dump, in a job with 1 GiB. It is
+`--upload-file` now (5 MiB at any size, measured at the 803 MB of 4
+December), every step logs that it is starting, and a dump under
+`dbBackupMinBytes` (10 MB, the script's default too, held equal by a test) is
+refused. **Nothing in `infra/db-backup/` reaches the job until a person
+rebuilds the image** (`az acr build … db-backup:pg17`); no workflow builds
+it, the job pulls the tag at every execution, and no template deployment is
+needed. `npm run db:backup:verify` had been run once, against a near-empty
+database, and could not run at all after the Knowledge Base migration (no
+pgvector); it now uses `pgvector/pgvector:pg17`, **holds the backup container
+to less memory than the dump**, restores the uploaded bytes with the
+runbook's command, and runs in CI (job `db-backup-image`). Live on
+2026-12-04: point-in-time retention reads **35 days** (the template default
+is still 7; the owner's parameters file carries 35), and the dump must fit
+the job's 2 GiB of temporary disk - raise the job's CPU before it does not.
+Still true: nothing alerts on a failed night. `runbook.md` → *The nightly
+backup failed*, *After a change to the script or the image*, *Restoring from
+a dump*; `WHY-ITS-BUILT-THIS-WAY.md` § 72 amendment.
+
 **The custom domain `platform.phb1899.com` is in the template (2026-10-21).**
 `customDomainName` puts the hostname on the container app's ingress beside the
 `azurecontainerapps.io` address, which keeps working, with a free managed

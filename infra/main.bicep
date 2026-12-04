@@ -597,6 +597,17 @@ param dbBackupCron string = '30 8 * * *'
 @description('Days a dump is kept in blob storage before the lifecycle rule deletes it.')
 param dbBackupRetentionDays int = 90
 
+// An empty, freshly migrated platform database dumps to 0.4 MB and no
+// production dump has been under 534 MB (2026-11-23), so ten megabytes is far
+// from both. Deliberately not tight: a refused dump is a night with no
+// backup. The same number is the script's own default
+// (infra/db-backup/backup.sh), so the job behaves the same before and after
+// the deployment that first passes it; tests/db-backup-script.test.ts holds
+// the two to each other.
+@minValue(1)
+@description('The smallest dump, in bytes, the backup job will upload. A dump under it is too small to be this database: nothing is uploaded and the execution is Failed. See runbook.md, "The nightly backup failed".')
+param dbBackupMinBytes int = 10000000
+
 // ---------------------------------------------------------------------------
 // Budget
 // ---------------------------------------------------------------------------
@@ -1955,8 +1966,9 @@ resource dbBackupJob 'Microsoft.App/jobs@2024-03-01' = if (enableDbBackup) {
     environmentId: managedEnvironment.id
     configuration: {
       triggerType: 'Schedule'
-      // A dump of this database takes seconds; half an hour is the ceiling
-      // for a server under load, after which the execution is Failed.
+      // A dump of this database took about five minutes at 800 MB
+      // (2026-12-04) and the upload a few seconds more; half an hour is the
+      // ceiling, after which the execution is Failed.
       replicaTimeout: 1800
       // One retry, for a transient refusal from the server or the storage
       // endpoint. Both attempts failing is a Failed execution, as it should be.
@@ -1991,6 +2003,13 @@ resource dbBackupJob 'Microsoft.App/jobs@2024-03-01' = if (enableDbBackup) {
           command: [
             '/usr/local/bin/phb-db-backup'
           ]
+          // The memory does not have to grow with the database: the script
+          // streams the dump to disk and from disk to the blob, and holds
+          // none of it (it did, until 2026-12-04, and every execution was
+          // OOM-killed). What does grow is the file itself, in the replica's
+          // ephemeral storage - 2 GiB at half a CPU. A dump nearing that
+          // needs more CPU here, which is what raises it (runbook.md ->
+          // "The nightly backup failed").
           resources: {
             cpu: json('0.5')
             memory: '1Gi'
@@ -2022,6 +2041,11 @@ resource dbBackupJob 'Microsoft.App/jobs@2024-03-01' = if (enableDbBackup) {
             {
               name: 'AZURE_CLIENT_ID'
               value: identity.properties.clientId
+            }
+            // The size floor: a dump under it is not uploaded.
+            {
+              name: 'BACKUP_MIN_BYTES'
+              value: string(dbBackupMinBytes)
             }
           ]
         }

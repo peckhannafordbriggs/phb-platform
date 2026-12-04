@@ -15464,43 +15464,56 @@ roll their history off after about 42 hours; so until this job existed, losing
 the server meant losing everything older than two days. `docs/08-bas-and-niagara.md`
 says why that is a correctness problem and not hygiene.
 
-**Built 2026-10-21, not yet turned on.** The resources are in the template
-behind `enableDbBackup`, which is `false`; nothing exists in Azure until the
-steps under *Turning it on* are done. The image, the script and the upload
-were verified end to end on 2026-10-21 against a throwaway PostgreSQL 17 and
-a fake of the two Azure endpoints (`npm run db:backup:verify`, 26 checks),
-and `tests/deploy-guards.test.ts` and `tests/db-backup-script.test.ts` pin
-the properties below. The first execution in Azure is a step in *Turning it
-on*, and its date goes here when it has run.
+**Turned on 2026-11-23. It did not write one dump until the fix of
+2026-12-04.** The job was created on 23 November and every execution from
+then to 4 December ended **Failed**: eleven scheduled nights and two started
+by hand, thirteen in all, and nobody was told. The dump itself was good every
+time - 534 MB on the first night, 803 MB on the last, read back by
+`pg_restore` - and the container was then killed at the upload, for memory. A
+kill prints nothing, so the console log simply stopped after `archive
+readable`. *The nightly backup failed*, below, has how that was read and what
+it was. The fix is in the script and **reaches the job only when the image is
+rebuilt by hand** - *After a change to the script or the image*. Write the
+date of the first execution that wrote a dump here when it has run.
 
-**What it costs, roughly, per month.** Under a dollar at this database's size,
-and most of that is rounding:
+**How it is checked.** `npm run db:backup:verify` runs the real image end to
+end with nothing in Azure, and CI runs it on every pull request (job *Backup
+image dumps, uploads and restores*): a throwaway PostgreSQL 17 with pgvector,
+the platform's real migrations, a fake of the two Azure endpoints, **the
+backup container held to less memory than the dump it has to send**, and a
+restore of the uploaded bytes with the command under *Restoring from a dump*.
+Needs Docker and nothing else. Before 2026-12-04 it was run by hand, once,
+against an almost empty database - which is why the memory fault was never
+seen - and from 2026-10-27 it could not run at all, because its throwaway
+database had no pgvector and the Knowledge Base migration needs it.
+`tests/deploy-guards.test.ts` and `tests/db-backup-script.test.ts` pin the
+properties below.
+
+**What it costs, roughly, per month.** A few dollars, nearly all of it the
+stored dumps, and it rises with the database:
 
 | | Basis | About |
 |---|---|---|
-| Blob storage | A platform dump was 0.7 MB on 2026-09-22 with 87,100 readings; call it 3 MB by the end of the year. 90 dumps × 3 MB is 270 MB, geo-redundant hot storage at roughly $0.04 per GB | **$0.01** |
-| The job | Consumption plan, 0.5 vCPU and 1 GiB for about 30 seconds a night: 450 vCPU-seconds and 900 GiB-seconds a month at $0.000024 and $0.000003 | **$0.02**, and the environment's free grant covers it |
+| Blob storage | A dump was 803 MB on 2026-12-04 (534 MB on 2026-11-23). Ninety of them is about 72 GB, plus fourteen nights of soft-deleted ones, in geo-redundant hot storage at roughly $0.04 per GB | **$3 to $4** once ninety nights are held |
+| The job | Consumption plan, 0.5 vCPU and 1 GiB for about six minutes a night: about 5,400 vCPU-seconds and 10,800 GiB-seconds a month at $0.000024 and $0.000003 | **$0.16**, and the environment's free grant covers it |
 | The image | One more repository in the Basic registry, inside its 10 GB | **$0** |
 | The storage account itself | No minimum charge; transactions are a few hundred a month | **$0** |
 
-If a dump ever reached 100 MB the storage line would be about **$0.35** a
-month. The server's own point-in-time retention is a separate cost: backup
-storage up to the server's provisioned size (32 GB) is free, and
-`backup_storage_used` read **7.9 GB at 7 days of retention** on 2026-10-21,
-so **35 days would be about 30 to 40 GB** and the part above 32 GB is billed
-at roughly $0.10 per GB - a dollar or two.
+The storage line is the dump's size × 90 × $0.04, so a 2 GB dump would be
+about **$7** a month. The server's own point-in-time retention is a separate
+cost: backup storage up to the server's provisioned size (32 GB) is free, and
+the part above it is billed at roughly $0.10 per GB - a dollar or two at 35
+days.
 
-**The server's point-in-time retention is 7 days, not 35 - and it is now a
-parameter.** `az postgres flexible-server show` on 2026-10-21 read
-`backupRetentionDays: 7` and `earliestRestoreDate` of 2026-10-15; if it was
-raised to 35 in the portal, it did not take, or it was raised on something
-else. The template said `7` as a literal, so a template deployment would have
-put 7 back silently even if the portal had held 35 - the drift that put the
-placeholder image back on 2026-10-13, in another property. It is
-`postgresBackupRetentionDays` now, default 7 (the live value), range 7 to 35.
-**Read the live value before every deployment and pass it**, the same way as
-`containerImage`; to go to 35, set it in `infra/main.parameters.json` and
-deploy.
+**The server's point-in-time retention is 35 days (read 2026-12-04), and it
+is a parameter.** `az postgres flexible-server show` on 2026-12-04 read
+`backupRetentionDays: 35` and an `earliestRestoreDate` of 2026-11-01; on
+2026-10-21 it had read 7. It is `postgresBackupRetentionDays` in the
+template, range 7 to 35, and **the template's default is still 7**: the
+owner's `infra/main.parameters.json` carries 35, and a deployment from any
+parameters file that does not would put 7 back and discard every restore
+point older than a week, for good. **Read the live value before every
+deployment and pass it**, the same way as `containerImage`.
 
 **Why pg_dump runs as the administrator and not a backup role.** The office
 PC's dump runs as `bas_backup`, a member of `pg_read_all_data`
@@ -15551,10 +15564,12 @@ Four steps, in this order. The job names an image in the platform's
 registry, and a deployment that references an image that is not there fails
 at the job.
 
-1. **Build the image, once.** Nothing in it is application code: `pg_dump`
-   17, `curl`, `openssl` and `infra/db-backup/backup.sh`. It is rebuilt only
-   when the PostgreSQL major changes - the tag is the major, and the template
-   names it from `postgresVersion`, so the client cannot drift from the server.
+1. **Build the image.** Nothing in it is application code: `pg_dump`
+   17, `curl`, `openssl` and `infra/db-backup/backup.sh`. No workflow builds
+   it; it is rebuilt by hand when `infra/db-backup/` changes (*After a change
+   to the script or the image*) or the PostgreSQL major does - the tag is the
+   major, and the template names it from `postgresVersion`, so the client
+   cannot drift from the server.
    Needs `AcrPush` (or Contributor) on the registry; `az acr build` runs the
    build in Azure, so Docker is not needed locally.
 
@@ -15596,9 +15611,62 @@ at the job.
    new assignment on the data plane. Start it again. Record the date of the
    first successful execution at the top of this section.
 
-A rebuild of the image (`az acr build` again, same tag) takes effect on the
-next execution; nothing else changes. Changing the PostgreSQL major is: raise
-`postgresVersion`, build `db-backup:pg<new>`, deploy.
+Changing the PostgreSQL major is: raise `postgresVersion`, build
+`db-backup:pg<new>`, deploy.
+
+### After a change to the script or the image
+
+**Merging does not rebuild this image.** `deploy.yml` builds the web app, the
+two workers and the Reports jobs; nothing builds `db-backup`. A merge to
+`main` that changes `infra/db-backup/` changes nothing in Azure until a person
+does this, from a checkout of `main` that has the merge:
+
+1. **Build and push, same tag.**
+
+   ```bash
+   git checkout main && git pull
+   az acr build --registry <registry-name> --image db-backup:pg17 infra/db-backup
+   # The build runs in Azure. If the log stream dies on a Windows terminal
+   # with UnicodeEncodeError, the build has not died: read its result.
+   az acr task list-runs --registry <registry-name> --top 3 \
+     --query "[].{run:runId, status:status, image:outputImages[0].tag, digest:outputImages[0].digest}" -o table
+   ```
+
+   `<registry-name>` is `az acr list -g <resource-group> --query "[].name" -o tsv`.
+
+2. **Nothing else: no template deployment, no job update.** The job names the
+   tag, and it pulls the tag at the start of every execution - each one's
+   system log has `Pulling image "…/db-backup:pg17"` and `Successfully
+   pulled` - so the next run, scheduled or by hand, is the rebuilt image.
+   (The app is different: its image is a per-commit tag a deployment has to
+   name. This one is a fixed tag on purpose - `WHY-ITS-BUILT-THIS-WAY.md`
+   § 72.)
+
+3. **Start one execution by hand, and confirm a dump exists.** Do not wait
+   for the night to find out.
+
+   ```bash
+   az containerapp job start -n phbplat-prod-db-backup -g <resource-group>
+   # If the containerapp extension will not load, the same thing through ARM:
+   #   az rest --method post --url "https://management.azure.com/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.App/jobs/phbplat-prod-db-backup/start?api-version=2024-03-01"
+   ```
+
+   About six minutes at 800 MB. Then the two commands under *Did it run last
+   night?*: the execution reads `Succeeded`, and the newest blob carries
+   today's date and is hundreds of megabytes. Without **Storage Blob Data
+   Reader** the blob list is refused; the log's last line is evidence enough,
+   because the script prints it only after it has asked the storage service
+   for the blob and been told the same size back:
+
+   ```
+   OK: wrote dumps/phb_platform_2026-12-04_1530Z.dump, 803039270 bytes (765 MiB), 56 tables with data, md5 …
+   ```
+
+**To check an image without running the job** - the one in the registry
+included - `npm run db:backup:verify` takes it by name:
+`az acr login --name <registry-name>`, `docker pull <registry>/db-backup:pg17`,
+then `DB_BACKUP_VERIFY_IMAGE=<registry>/db-backup:pg17 npm run db:backup:verify`.
+An image built before 2026-12-04 fails it.
 
 ### Did it run last night?
 
@@ -15621,20 +15689,88 @@ data-plane role that Contributor and Owner on the resource group do not
 include (the same scope-not-role shape as the vault under *Deploying to
 Azure*), and `--auth-mode login` because the account refuses keys.
 
-**An execution shows `Failed`.** The log says which step, in one `FAILED:`
-line:
+**Watch the size as well as the status.** The dump has to fit in the job's
+temporary disk, which is 2 GiB at half a CPU, and it was 803 MB on
+2026-12-04 having been 534 MB eleven days earlier. When the list shows a dump
+past about 1.5 GB, give the job a whole CPU before the night it does not fit
+- *The log stops during `pg_dump`* in the table below has the two lines to
+change.
+
+### The nightly backup failed
+
+**Symptom.** The execution list shows `Failed` for a night, or no blob
+carries last night's date. A failed night has **two** runs in its log, about
+four minutes apart: the job retries once.
+
+**Read the console log first. Its last line says which of three things
+happened.** The script prints a line as each step starts and one `FAILED:`
+line when a step fails:
+
+| The console log ends with | It means |
+|---|---|
+| `OK: wrote dumps/<name>, <bytes> bytes (<n> MiB), …` | It worked. That line is printed only after the storage service confirmed the blob at the size sent |
+| `FAILED: <reason>` | The script stopped itself. The reason names the step - first table below |
+| Neither: the log just stops | The container was **killed from outside** - out of memory, out of time or out of disk - and a kill prints nothing. The last line is the step that was running, and the reason is in the **system** log - second table below |
 
 ```bash
-az containerapp job logs show -n <baseName>-db-backup -g <resource-group> \
+# The console log of one execution: the script's own lines.
+az containerapp job logs show -n phbplat-prod-db-backup -g <resource-group> \
   --execution <execution-name> --container db-backup
+
+# The same from Log Analytics, which keeps 30 days and is the only place the
+# SYSTEM log is - the one that says why a container was killed. Each query on
+# ONE line: Git Bash cuts a query at its first newline.
+WS=$(az containerapp env show -n phbplat-prod-env -g <resource-group> \
+      --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv)
+az monitor log-analytics query -w "$WS" --timespan P3D -o table --analytics-query "ContainerAppConsoleLogs_CL | where ContainerJobName_s == 'phbplat-prod-db-backup' | project TimeGenerated, ContainerGroupName_s, Log_s | order by TimeGenerated asc"
+az monitor log-analytics query -w "$WS" --timespan P3D -o table --analytics-query "ContainerAppSystemLogs_CL | where JobName_s == 'phbplat-prod-db-backup' and Type_s == 'Warning' | project TimeGenerated, ReplicaName_s, Reason_s, Log_s | order by TimeGenerated asc"
 ```
+
+A good night's console log, for comparison - seven lines, about six minutes:
+
+```
+database phb_platform on <server>:5432 as <admin>, sslmode=require
+pg_dump (PostgreSQL) 17.11 -> phb_platform_2026-12-05_0830Z.dump
+wrote 803039270 bytes
+archive readable: 56 tables with data
+asking the identity endpoint for a blob storage token
+uploading 803039270 bytes to dumps/phb_platform_2026-12-05_0830Z.dump
+OK: wrote dumps/phb_platform_2026-12-05_0830Z.dump, 803039270 bytes (765 MiB), 56 tables with data, md5 …
+```
+
+**What was found on 2026-12-04 - every night since the job was created.**
+The console log of all thirteen executions ended at `archive readable: 56
+tables with data` with no `FAILED:` line, and the system log had, for each:
+
+```
+Warning  OOMKilled  Pod - <replica> has a failed container with name: db-backup, exit code: 137, and reason: OOMKilled
+```
+
+The upload was `curl --data-binary @file`. That form reads the whole file
+into memory before it sends anything, and then copies it: measured in the
+job's own image, 1,025 MiB of memory for the 510 MiB dump of the first night,
+in a container that has 1,024. `curl --upload-file` reads the file as it
+sends it and stays at 5 MiB whatever the size - measured with the 803,039,270
+bytes of the 4 December dump inside the same 1 GiB. That one option is the
+fix, in `infra/db-backup/backup.sh`; the dump, the read-back, the identity
+and the role assignment were never the problem and were each checked
+(PostgreSQL and `pg_dump` both 17.11; the connection string's only query
+parameter is `sslmode`; Storage Blob Data Contributor on the `dumps`
+container for the job's identity; the storage account open to Azure
+networks). It was not caught before production because the one end-to-end
+check had only ever been run against a database whose dump was kilobytes.
+
+**The script stopped itself - the `FAILED:` line:**
 
 | The `FAILED:` line | Cause | Fix |
 |---|---|---|
+| `the dump is N bytes, under the floor of M (BACKUP_MIN_BYTES)` | The dump is too small to be the production database, so it was **not uploaded**. An empty database that has only been migrated dumps to 0.4 MB and passes every other check; the floor is 10 MB (`dbBackupMinBytes`), and no real dump has been under 534 MB. Either `DATABASE-URL` names a new or wrong database, or the data is gone | Look before anything else: `SELECT count(*), max(ts) FROM bas_readings`. If the database really is that small now and that is intended, lower `dbBackupMinBytes` in the parameters file and deploy; never by hand on the job, which the next deployment undoes |
+| `BACKUP_MIN_BYTES is not a whole number of bytes` | The job's variable was edited by hand to something like `10MB` | Deploy the template; the value comes from `dbBackupMinBytes` |
 | `DATABASE_URL is not set` (or any of the other five) | The job's env lost a variable - a by-hand `az containerapp job update` with `--replace-env-vars`, or a template without the flag | Deploy the template with `enableDbBackup` true |
 | `pg_dump exited non-zero` with `password authentication failed` | `DATABASE-URL` was rotated (a deployment that passed `postgresAdminPassword`) and the job's secret reference resolved the old version | Any `az containerapp job update` creates no new execution environment; start an execution (`job start`) - each execution resolves the reference afresh. If it still fails, the vault value is wrong: *A template deployment rotated the database administrator password* |
 | `pg_dump exited non-zero` with `server version mismatch` | The image's `pg_dump` major is older than the server's | Build `db-backup:pg<server major>` and deploy with `postgresVersion` set to it |
 | `pg_dump exited non-zero` with a connection timeout | The server's firewall rule for Azure services is missing, or the server is stopped | `az postgres flexible-server firewall-rule list`; `az postgres flexible-server show --query state` |
+| `pg_dump exited non-zero` with `No space left on device` | The dump has outgrown the job's temporary disk: 2 GiB at half a CPU, 4 GiB at one | *The log stops during `pg_dump`*, in the next table: the same two lines |
 | `the archive holds no _prisma_migrations table` | `DATABASE-URL` names a database that is not the platform's | Check `databaseName` and the vault value's path |
 | `the identity endpoint refused the token request` | The job lost its identity block (a by-hand update that dropped `--mi-user-assigned`) | Deploy the template |
 | `upload returned HTTP 403` | The role assignment is missing or not yet propagated; or the account's network rules changed | `az role assignment list --scope <container resource id>` should show the identity with Storage Blob Data Contributor; wait a few minutes after a fresh deployment and start again |
@@ -15643,36 +15779,119 @@ az containerapp job logs show -n <baseName>-db-backup -g <resource-group> \
 | `unexpected error at line N` | Something `set -e` stopped on that the script did not anticipate | Read the line in `infra/db-backup/backup.sh`; the exit code is the command's own |
 | The execution shows `Failed` and the log is empty | The image could not be pulled (`MANIFEST_UNKNOWN`: the tag is not in the registry; or `AcrPull` is missing) | `az containerapp job execution show` names the pull error; build the image, or check the `acrPull` assignment |
 
+**The container was killed - the log stops with no `FAILED:` and no `OK:`.**
+The system log query above gives the reason. Only the first row has
+happened; the others are what the same reading would show, and say so.
+
+| The console log stops after | The system log says | Cause | Fix |
+|---|---|---|---|
+| `archive readable …` or `uploading …` | `OOMKilled`, `exit code: 137` | **Seen on all thirteen executions, 2026-11-23 to 2026-12-04.** The upload is holding the dump in memory. An image built before 2026-12-04 does that by design | Rebuild the image from `main` (*After a change to the script or the image*). With a rebuilt image it means a later change brought the fault back; `npm run db:backup:verify` reproduces it on a laptop, and `tests/db-backup-script.test.ts` names the options that cause it |
+| the `pg_dump … ->` line | `OOMKilled`, `exit code: 137` | Not seen. *The log stops during `pg_dump`*: the job's **Memory usage** chart climbs with the dump as it is written - 763 MiB at the end of the 4 December dump, which was 766 - because the file passes through the kernel's file cache. The kernel gives that back when memory is short, so it should never kill the job, and it did not in thirteen runs; a kill here would mean that reasoning is wrong for a dump bigger than the job's memory | Give the job more of both. In `infra/main.bicep`, `dbBackupJob` → `resources`: `cpu: json('1.0')` and `memory: '2Gi'`, then a template deployment |
+| the `pg_dump … ->` line | a warning naming ephemeral storage, or an eviction | Not seen. The dump has outgrown the job's temporary disk. Container Apps gives a replica 2 GiB at half a CPU and 4 GiB at one; `az containerapp job show` prints it as `resources.ephemeralStorage` | The same two lines. Do it before it happens: *Watch the size as well as the status*, above |
+| any line, half an hour after the first | a warning about the replica timeout | Not seen. `replicaTimeout` is 1800 seconds; the whole run took about six minutes at 800 MB | More CPU first - most of the time is `pg_dump` compressing - and `replicaTimeout` only after |
+
 **No execution for a night.** The job is paused, or the environment was
 down: `az containerapp job show --query "properties.{trigger:configuration.triggerType, cron:configuration.scheduleTriggerConfig.cronExpression, state:provisioningState}"`.
 A job that exists with the right cron and no execution is worth a support
 ticket; nothing in this platform stops it.
 
-**Nothing in the alerting notices a missed night.** There is no Azure Monitor
-alert on execution status in the template, on purpose: the budget is the one
-notification contact the template carries and an alert rule is another
-resource to maintain. The check above is a person's weekly look until that
-decision is revisited. `HANDOVER.md` lists it.
+**Nobody is told when it fails, and that is how eleven nights passed.** There
+is no Azure Monitor alert on this job in the template: the budget is the one
+notification contact the template carries. Until an alert exists the check
+under *Did it run last night?* is a person's - weekly at the least, and the
+morning after any change to `infra/db-backup/`. `HANDOVER.md` lists it. Ways
+to have a failed or missing night reach a person were put to the owner with
+the fix of 2026-12-04; none is built.
 
 ### Restoring from a dump
 
+**For anything in the last 35 days, the server's own point-in-time restore
+comes first - not a dump.** The server keeps 35 days of its own backups (read
+2026-12-04: `backupRetentionDays: 35`, earliest restore point 2026-11-01) and
+restores to any minute in that window; a dump is one moment a night, so it
+can be most of a day older than the mistake. A point-in-time restore builds a
+**new server** beside the live one and changes nothing on it:
+
+```bash
+# What the window is today.
+az postgres flexible-server show -g <resource-group> -n <server> \
+  --query "backup.{days:backupRetentionDays, earliest:earliestRestoreDate}"
+# A new server as the database was at that minute (UTC). Ten to thirty minutes.
+az postgres flexible-server restore -g <resource-group> --name <server>-restored \
+  --source-server <server> --restore-time "2026-12-03T14:00:00Z"
+```
+
+Take what is needed from the new server - one table with `pg_dump -t` and
+`pg_restore`, or everything by following steps 4 to 6 below against it - and
+delete it afterwards: it is billed as a second server for as long as it
+exists. This is Azure's documented command and **has not been run for this
+platform**; do it once, deliberately, before the day it is needed.
+
+**The nightly dump is for what that cannot answer:** the server itself is
+gone, or the region is (the dumps are geo-redundant and the server's backups
+are not); the moment wanted is older than 35 days (dumps are kept 90); or a
+copy is wanted somewhere that is not Azure.
+
 A backup nobody has restored is a hypothesis. **Never restore over the live
 database**: restore into a new database beside it, check it, then switch.
-Everything below is done as the server administrator, from a machine with
-`psql` and `pg_restore` 17 that the server's firewall admits - the Cloud Shell
-route with its temporary firewall rule is in the header of
-`scripts/setup-bas-analyze-role.sql`.
 
-1. **Get the dump.** Storage Blob Data Reader on the container, as above.
+1. **Get the dump.**
+
+   *Who can.* Reading the `dumps` container takes **Storage Blob Data
+   Reader** on the container (or the account). It is a data role: Owner and
+   Contributor on the resource group can manage the storage account and
+   still cannot list or download a blob, and the account has no key to fall
+   back on. The job's identity is the only holder by default. Someone who is
+   **Owner** or **User Access Administrator** grants it - Contributor cannot
+   - and it takes a few minutes to apply:
 
    ```bash
-   az storage blob download --account-name <storage-account> --container-name dumps \
-     --name phb_platform_2026-10-22_0830Z.dump --file phb_platform_2026-10-22_0830Z.dump --auth-mode login
-   pg_restore --list phb_platform_2026-10-22_0830Z.dump | grep -c " TABLE DATA "    # 32 on 2026-10-21
+   az role assignment create --assignee <person@phb1899.com> --role "Storage Blob Data Reader" \
+     --scope "$(az storage account show -g <resource-group> -n <storage-account> --query id -o tsv)/blobServices/default/containers/dumps"
    ```
+
+   *Download and check.* The newest name first; `--auth-mode login` because
+   the account refuses keys.
+
+   ```bash
+   az storage blob list --account-name <storage-account> --container-name dumps --auth-mode login \
+     --query "reverse(sort_by([].{name:name, bytes:properties.contentLength}, &name))[:5]" -o table
+   az storage blob download --account-name <storage-account> --container-name dumps \
+     --name phb_platform_2026-12-05_0830Z.dump --file phb_platform_2026-12-05_0830Z.dump --auth-mode login
+   # It is the size the list said, and pg_restore can read its contents:
+   pg_restore --list phb_platform_2026-12-05_0830Z.dump | grep -c " TABLE DATA "              # 56 on 2026-12-04
+   pg_restore --list phb_platform_2026-12-05_0830Z.dump | grep " TABLE DATA public bas_readings "
+   ```
+
+   `pg_restore` has to be version 17. Without one installed, the scratch
+   server in the next step has it.
 
    A deleted dump inside the 14-day soft-delete window:
    `az storage blob undelete --account-name <storage-account> --container-name dumps --name <name> --auth-mode login`.
+
+   **A scratch restore, to prove a dump or to look inside one, needs no
+   Azure at all** - a throwaway PostgreSQL 17 with pgvector in Docker, which
+   the dump needs because the Knowledge Base tables use it. This is what
+   `npm run db:backup:verify` does on every pull request, with these flags:
+
+   ```bash
+   docker run -d --name phb-restore-check -e POSTGRES_PASSWORD=scratch pgvector/pgvector:pg17
+   docker cp phb_platform_2026-12-05_0830Z.dump phb-restore-check:/tmp/restore.dump
+   docker exec phb-restore-check psql -U postgres -c "CREATE DATABASE phb_platform_restore WITH TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8'"
+   docker exec phb-restore-check pg_restore -U postgres --dbname phb_platform_restore \
+     --no-owner --no-privileges --exit-on-error --jobs 2 /tmp/restore.dump
+   docker exec phb-restore-check psql -U postgres -d phb_platform_restore \
+     -c "SELECT count(*), max(ts) FROM bas_readings" -c "SELECT count(*) FROM employees"
+   docker rm -f -v phb-restore-check       # when done. -v matters: without it the
+                                           # restored data stays behind in a volume
+   ```
+
+   Allow several gigabytes of disk and some minutes: an 800 MB dump is a
+   much larger database once restored. Steps 2 to 6 are the real thing, on
+   the Azure server, as its administrator, from a machine with `psql` and
+   `pg_restore` 17 that the server's firewall admits - the Cloud Shell route
+   with its temporary firewall rule is in the header of
+   `scripts/setup-bas-analyze-role.sql`.
 
 2. **Create an empty database to restore into**, with the platform's
    collation - *The database collation is set explicitly* is why.
