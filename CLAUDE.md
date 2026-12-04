@@ -553,6 +553,13 @@ and Part C already proved eight of eight (plan § 14a) — and the exit is
 path coverage, every other exit condition unchanged; any failure extends
 the window rather than shipping. `docs/phase-12-part-e-verification.md` is the
 record, to be filled week by week; `WHY-ITS-BUILT-THIS-WAY.md` § 76.
+**Amended by the owner on 2026-12-04 (plan § 14b):** day one still needs
+a clean batch; after it, a weekday whose snapshot preceded the laptop's
+run counts toward the five even with no new item; and a FAIL may be
+explained as *the laptop-side record is not classifier output, with
+evidence* - first used to exclude `ZZ-PMTEST-0001` and `ZZ FIX2 DT-01`,
+which the reports still print. As of 2026-12-04 there is no day one yet.
+`WINDOW.md`'s day count knows neither rule; the record is the count.
 
 **Two findings from cutover prep, 2026-11-02, both true today.** (1) The
 `phb-co-engine` image never carried `infra/`: the three shadow jobs in the

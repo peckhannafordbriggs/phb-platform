@@ -15390,10 +15390,28 @@ the three intake buckets, so the hourly feed arrives after the folder has
 gone. Seen on `CCHMC Temp Lab CD`, 2026-12-03
 (`docs/phase-12-part-e-verification.md` → *Week 1*).
 
-**Fix.** None yet: the capture has to read the attempt from where the
-transfer puts it, which changes what the reader reads in the live tree and
-is the owner's decision. Until then, a missing complete CO is this, not a
-failed job. The laptop's files are still in the live folder.
+**Fix.** Build the image from an engine checkout that has `phb-co-engine`
+#25 (approved by the owner, 2026-12-04). From it on, the feed also reads
+`CO In Progress/<CO>/AI FILES/NN` for every CO whose inputs the copy
+holds, with the same read-only reader, and the next collector replays the
+attempt. Nothing is lost by the wait: the laptop's files stay in the live
+folder, and an attempt the copy lacks is taken whenever the new image
+first runs. On an older image, a missing complete CO is this, not a failed
+job.
+
+**Reading the replay of such an attempt.** Its notes begin *captured after
+the transfer*. The folder holds one workbook under the transfer's name,
+compared as `<stem> - Review.xlsx`; the container's Vendor Copy and Intake
+Form are listed as *filed elsewhere ... not compared* and are not
+differences. `content differs` on the Review workbook of a transferred
+attempt has one extra cause to rule out first: that the transfer's
+workbook is not the Review workbook after all, which was inferred from one
+CO's file sizes (`docs/phase-12-part-e-verification.md` → *Week 1*).
+
+**A CO never seen in a bucket is still not captured.** The capture looks
+only for COs whose inputs it already holds. A CO that arrives, is scrubbed
+and is transferred all between two hourly feeds has no inputs in the copy
+and is not looked for.
 
 ### Symptom: `WINDOW.md` counts laptop run days before any clean batch
 
@@ -15401,6 +15419,28 @@ failed job. The laptop's files are still in the live folder.
 changes. The floor counts from the first clean batch (plan § 8), which the
 line does not check. Take the floor's count from the verification record's
 *Day one* table and *Week by week*, not from this line.
+
+The rule to count by, since 2026-12-04 (plan § 14b): day one is the day of
+the first clean batch. After it, a weekday counts when the laptop ran and
+a snapshot was taken that day before that run, whether or not any item
+arrived. Compare the day's `snapshots/<label>/snapshot.json` `taken_utc`
+with the *laptop's run_summary.md last modified* line of that day's
+reports.
+
+### Symptom: the report still lists a FAIL the record says is excluded
+
+`ZZ-PMTEST-0001` and `2026-07-16 - TEST Fix2 drain verify A [ZZ FIX2
+DT-01] 125455` appear under *FAIL rows* in every report, and `WINDOW.md`
+counts them.
+
+**Cause.** Their laptop-side results are test files written by hand in
+July, not classifier output. The owner excluded both on 2026-12-04 under
+plan § 8's sixth explanation (§ 14b). The exclusion is in the verification
+record; the scorer is not told, so it goes on scoring them.
+
+**Fix.** None needed. Read a report's FAIL count less these three rows. A
+FAIL on any other item is a real row: explain it in the record under one
+of § 8's words before anything else.
 
 ### Symptom: a row reads `not comparable`, with a cause
 
