@@ -11121,23 +11121,118 @@ longest 3.2 h, 4% of the period missing*, the five longest, and *Show all*.
    the range holds too few gaps — *(measured)*;
 4. none: the gaps are uneven (a change-of-value trend) or there are none.
 
-A **break** is a gap longer than twice that interval, or longer than **four
-hours** when there is none. The pink bands, the line breaks and the list are
-all the same breaks; a break still open at the end of the range says *now
-(nothing since)*. The percentage is of the part of the range the point
-existed in.
+A **break** is a gap longer than twice that interval. The pink bands, the line
+breaks and the list are all the same breaks; a break still open at the end of
+the range says *now (nothing since)*. The percentage is of the part of the
+range the point existed in, and what counts as missing in a break is the gap
+less one interval: the half hour after the last reading of a 30-minute trend
+would have passed without a reading anyway.
+
+**A point with no expected interval is "Not judged" (2026-12-04).** It logs on
+change, or has too few readings to measure. The page still breaks the drawn
+line across a silence of more than **four hours** and lists those as *quiet
+spells*, but it no longer calls them missing - the value may simply not have
+changed - and the tile reads **Not judged** where it used to read a
+percentage or *None missing*. Only what the collector recorded as lost
+(`bas_data_gaps`) is counted for such a point. This is the same rule the
+health reports and the trend summary use: *How trend coverage is decided*,
+next.
 
 **Why this changed.** CEI_JCI_N2's 334 histories report every 30 minutes and
 nobody had entered an interval, so the old rule (three entered intervals, a
 15-minute floor) made every reading a break: about 280 lines a week per point.
 
-**If the expectation is wrong.** An interval entered from Workbench always
-wins — check `collection_interval_s` on the point (Settings → Points shows the
-point; the value itself is set in the database, as before). A point the page
+**If the expectation is wrong.** An interval entered from Workbench wins —
+check `collection_interval_s` on the point (Settings → Points shows the
+point; the value itself is set in the database, as before) — with one
+exception since 2026-12-04, which the reports have had since 10 November: a
+point with **more readings than its interval allows** (half as many again),
+unevenly spaced, is read as *Logs on change* whatever is entered for it. The
+office's damper and static points declare 15 minutes and log on change; read
+as a 15-minute trend, every quiet spell was a break. A point the page
 calls *Logs on change* but that is an interval trend has uneven readings in
 this range: look for outages and late polls in the readings table; with more
 regular data it is measured again. Nothing here ever writes
 `collection_interval_s`.
+
+---
+
+## How trend coverage is decided — one rule for the reports, Point Explorer and the trend summary
+
+**What it is.** "Is this stretch a hole, and how much of the period does the
+point cover" is answered in one file, `lib/modules/bas/coverage.ts`
+(2026-12-04), and the health reports, Point Explorer's Data health tile and
+the *Explain this trend* card all read it. In a few lines:
+
+1. **The expected interval** is the list above: entered in Workbench, else
+   measured from the readings in the period when they are evenly spaced,
+   else the scheduler's stored measurement, else none.
+2. **A point with an interval.** A silence longer than twice the interval is
+   a **break**. In a break the last reading speaks for one more interval;
+   from there to the next reading nothing is known. That stretch is a
+   **hole**. Coverage is the share of the period outside holes.
+3. **A point with no interval** (it logs on change, or has too few readings
+   to measure). Silence alone is **not** a hole: the value may simply not
+   have changed, so the last reading holds until the next. A stretch the
+   collector **recorded** as lost (`bas_data_gaps`) is a hole. Nothing can
+   say whether the rest is complete, so its coverage is **not judged** -
+   never 100%, and never counted as "reporting".
+4. **No value is carried across a hole,** in any question. Time inside a hole
+   is left out of every average and every "hours above" figure, and the
+   question says how much of the period it could judge.
+5. **Before a point's first reading** nothing is known and nothing is a hole.
+   That time counts against the report's 80% rule (which is of the period)
+   and not against Data Health or the page's "missing".
+
+**Why it exists.** Until 2026-12-04 each of the three had its own rule. The
+reports read only the interval somebody had entered or the scheduler had
+stored, so a point with neither - every point on a newly added station - was
+taken to log on change: its last value was carried across a five-day hole and
+it was reported as 100% covered, with Data Health reading *Good*. The page
+measured the same point as a 30-minute trend with a hole. On the test
+building made for this (`tests/bas-reports-coverage-fixture.ts`) the old
+engine raised two **Action Needed** findings that were nothing but one
+reading carried across a missing day: a zone "out of range 20% of occupied
+hours, 6 °F over", and a fan "on for 26 h while unoccupied".
+
+**What a report shows now.**
+
+| On the report | It means |
+|---|---|
+| Data Health row **Stopped trending** / **No readings** on a point nobody entered an interval for | The interval was measured from the point's own readings, so a stop is seen. Before, such a point could not be offline or stale |
+| Data Health row **Gaps in trend** - *trend data for 71% of the period; the longest hole 2.0 days* | The point has holes that leave it under 80% of the time since its first reading, and it is reporting again by the end of the period. It is **not** dropped from the equipment questions the way a dead sensor is; the 80% rule decides that, and says *(coverage 71%)* |
+| **Collection gap on *station*** above the table, the points as rows | Three or more points on one station whose longest hole began within fifteen minutes of each other: one outage, one finding. The causes to check are the incident's - the trunk, the histories, the collector |
+| *Trend coverage was not judged for N points that log on change…* under Data Health and in the Point Inventory | Those points have no logging interval, so a quiet spell cannot be told from missing data. They are still read by the questions - their value holds - but nothing claims they were complete |
+| Data Health **Not Monitored** - *Trend coverage could not be judged for any point* | Not one point in scope has an interval, and nothing else was found. *Good* would be a claim nobody could check. It does not change the building status. Usually a station in its first hours, or a database with very few readings |
+| Under a question: *Trend data covered 86% of the period for VAV-3. Time with no trend data is left out of the figures here, not filled in.* | The share of the period in which every point the question read on that unit had a known value. The percentages in the finding are of the time that was judged |
+| *(coverage at most 60%)* beside a missing requirement | The point logs on change and the collector recorded 40% of the period as lost: a ceiling, not a measurement |
+
+**A finding vanished, or a status went from Action Needed to Watch, on the
+first run after 2026-12-04.** Expected where the old finding rested on a
+value held across a hole. Compare the two runs' evidence: the old one will
+show hours that the trend, on Point Explorer over the same dates, has no
+readings for. Nothing in a stored report changes; a finished run renders
+from its own document.
+
+**A report now reads Watch under Data Health where it read Good.** It has a
+*Gaps in trend* row, a *Collection gap*, or a stop on a point that used to be
+invisible to those checks. That is the change, and each row says what it saw.
+
+**What did not change.** No threshold in `analysis/thresholds.ts`, the 80%
+floor, the stale rule (six intervals or two hours), the flat and range
+tables, and how a finding's fingerprint is made. One number did change, and
+it is this rule's own: a reading used to hold for three intervals (fifteen
+minutes at least) before a value was unknown; it now holds across any gap
+up to two intervals and for one interval into a longer one - the page's
+break threshold, which is what makes the two agree. A two-day hole in a
+15-minute trend reads 71% covered where it read 72%.
+
+**Held by.** `tests/bas-coverage.test.ts` (the rule, and the page's
+arithmetic against the engine's over two hundred series),
+`tests/bas-reports-coverage.test.ts` (a report on the fixture building,
+with what `main` said about it kept beside each assertion), and fifteen
+mutations of the rule each failing a named test.
+`WHY-ITS-BUILT-THIS-WAY.md` § 103.
 
 ---
 

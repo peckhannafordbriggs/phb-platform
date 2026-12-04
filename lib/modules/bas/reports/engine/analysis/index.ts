@@ -69,7 +69,10 @@ export {
   dataHealth,
   incidentPoints,
   incidentMinute,
+  isIncident,
+  COLLECTION_GAP,
   COLLECTION_STOPPED,
+  TREND_GAPS,
   DATA_HEALTH_QUESTION,
   INCIDENT_CAUSES,
   INCIDENT_MIN_POINTS,
@@ -80,7 +83,9 @@ export {
 export { zoneComfort, COMFORT_QUESTION, WORST_ZONES_QUESTION, BAND_F, WATCH_PERCENT, ACTION_PERCENT, ACTION_DEVIATION_F } from "./comfort";
 export { manualOverrides, OVERRIDES_QUESTION, OVERRIDE_ROLES } from "./overrides";
 export { runOutsideSchedule, SCHEDULES_QUESTION, STATUS_ROLES, ACTION_HOURS } from "./schedules";
-export type { AnalysisContext, QuestionAnalysis, QuestionFn } from "./common";
+export type { AnalysisContext, PeriodJudged, QuestionAnalysis, QuestionFn } from "./common";
+export { ReadLog, mergePeriodJudged } from "./common";
+export type { CoverageTally } from "./data-health";
 export { CHOSEN_THRESHOLDS } from "./thresholds";
 export { datBand, staticTolerance } from "./air-handlers";
 export { cannotCountStarts, slidingStarts, stageStarts } from "./dx";

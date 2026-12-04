@@ -121,9 +121,15 @@ export interface TrendStats {
   } | null;
   breaks: {
     expected: string;
+    /** Breaks in the data. Zero when `judged` is false: a quiet spell is not a break. */
     count: number;
     longestHours: number | null;
+    /** The share of the period that is a hole; when `judged` is false, only what the collector recorded as lost. */
     missingPercent: number;
+    /** False when the point has no expected interval, so its coverage is not judged (2026-12-04). */
+    judged: boolean;
+    /** Quiet spells over the drawing threshold on a point that is not judged. Not missing data. */
+    quietSpells: number;
   };
   flags: {
     stuck: { distinctValues: number; readings: number } | null;
@@ -359,10 +365,13 @@ export function computeTrendStats(input: TrendStatsInput): TrendStats {
     breaks: {
       expected:
         describeExpectedInterval(input.expected) +
-        (input.expected.seconds === null ? `; a break is a gap over ${formatInterval(input.expected.breakThresholdS)}` : ""),
-      count: input.breaks.count,
-      longestHours: input.breaks.longestHours === null ? null : Math.round(input.breaks.longestHours * 10) / 10,
+        (input.breaks.judged ? "" : `; coverage not judged, and a quiet spell (a gap over ${formatInterval(input.expected.breakThresholdS)}) is not counted as missing`),
+      // With no expected interval the rows are quiet spells, never breaks.
+      count: input.breaks.judged ? input.breaks.count : 0,
+      longestHours: !input.breaks.judged || input.breaks.longestHours === null ? null : Math.round(input.breaks.longestHours * 10) / 10,
       missingPercent: percent(input.breaks.missingShare),
+      judged: input.breaks.judged,
+      quietSpells: input.breaks.judged ? 0 : input.breaks.count,
     },
     flags: {
       stuck: input.stuck ? { distinctValues: input.stats.distinctValues, readings: input.stats.readings } : null,

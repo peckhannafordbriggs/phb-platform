@@ -1,4 +1,5 @@
-import { describeDuration, holdMsFor, persistence, segments, whereTrue } from "../series";
+import { describeDuration, persistence, segments, whereTrue } from "../series";
+import { ReadLog, type PeriodJudged } from "./common";
 import type { Interval, PointSeries, RawFinding } from "../types";
 
 /**
@@ -24,16 +25,20 @@ export const OVERRIDE_ROLES: readonly string[] = ["occupancy_override"];
 export interface OverrideResult {
   findings: RawFinding[];
   judged: number;
+  /** How much of the period each override point was known (2026-12-04). */
+  periodJudged: PeriodJudged | null;
 }
 
 export function manualOverrides(points: PointSeries[], range: Interval, timezone: string, excluded: Set<string>): OverrideResult {
   const findings: RawFinding[] = [];
   let judged = 0;
+  const reads = new ReadLog();
 
   for (const p of points) {
     if (p.role === null || !OVERRIDE_ROLES.includes(p.role) || excluded.has(p.pointId)) continue;
     judged += 1;
-    const segs = segments(p, range, holdMsFor(p));
+    reads.record({ key: p.pointId, name: p.equipmentName !== null ? `${p.equipmentName} · ${p.name}` : p.name }, p);
+    const segs = segments(p, range);
     const active = whereTrue(segs, (v) => v >= 0.5);
     const persisted = persistence(active, timezone);
     if (active.length === 0 || !persisted.qualifies) continue;
@@ -65,7 +70,7 @@ export function manualOverrides(points: PointSeries[], range: Interval, timezone
   }
 
   findings.sort((a, b) => a.subjectName.localeCompare(b.subjectName));
-  return { findings, judged };
+  return { findings, judged, periodJudged: reads.summarise(range) };
 }
 
 function localTime(ms: number, timezone: string): string {

@@ -17,6 +17,7 @@ import {
 } from "@/lib/modules/bas/trend-summary/facts";
 import type { RelatedPick, RelatedSelection, VocabRole } from "@/lib/modules/bas/trend-summary/related";
 import { computeTrendStats, longestRuns } from "@/lib/modules/bas/trend-summary/stats";
+import { handmade } from "./bas-series-fields";
 
 /**
  * The facts packet (2026-11-30): what code computes before the model is
@@ -66,7 +67,7 @@ function series(
   const role = opts.role === undefined ? null : opts.role;
   const v = role === null ? undefined : vocab.get(role);
   ids += 1;
-  return {
+  return handmade({
     pointId: String(ids),
     name: opts.name ?? `P${ids}`,
     role,
@@ -87,7 +88,7 @@ function series(
     readingCount: samples.length,
     gaps: [],
     bucketMs: null,
-  };
+  });
 }
 
 /** Local hour of day in New York. */
@@ -206,7 +207,8 @@ function facts(b: Build): TrendFacts {
     },
     stuck: b.stuck ?? false,
     expected: expectedInterval({ enteredS: p.intervalS, range: { gaps: 0, medianS: null, withinTolerance: 0 }, storedMeasuredS: null }),
-    breaks: summariseBreaks({ breaks: b.breaks ?? [], rangeFromMs: WEEK.start, rangeToMs: WEEK.end, earliestMs: WEEK.start }),
+    // As the page does: by the point's expected interval, with what the collector recorded as lost.
+    breaks: summariseBreaks({ breaks: b.breaks ?? [], rangeFromMs: WEEK.start, rangeToMs: WEEK.end, earliestMs: WEEK.start, expectedS: p.intervalS, recordedGaps: p.gaps }),
     outOfRange: null,
     occupancy: b.occupied === undefined || b.occupied === null ? null : { source: "the building's occupied hours in Settings", intervals: b.occupied },
   });
@@ -381,11 +383,37 @@ describe("the packet", () => {
     expect(note).toContain("it does not mean the equipment stopped");
   });
 
-  it("a change-of-value trend is judged by the collector's recorded gaps, never by a quiet stretch", () => {
-    // Logs on change: two readings in the week, nothing recorded lost.
+  it("a point that logs on change is NOT JUDGED for coverage: a quiet stretch is not a gap, and it is never called 100% covered", () => {
+    // Logs on change: two readings in the week, nothing recorded lost. Until
+    // 2026-12-04 this read coveredPercent 100 with the quiet stretch counted
+    // as a collection break - complete and broken at once.
     const p = series((t) => (t === T0 ? 1 : t === T0 + 3 * DAY ? 0 : null), { role: "supply_fan_status", dataType: "bool", stepMs: 15 * MIN, intervalS: null });
     const f = facts({ primary: p, cov: true, breaks: [{ fromMs: T0, toMs: T0 + 3 * DAY, hours: 72 }] });
-    expect(f.dataQuality).toMatchObject({ coverageBasis: "change of value", coveredPercent: 100, verdict: "gaps" });
+    expect(f.dataQuality).toMatchObject({
+      coverageBasis: "not judged: logs on change",
+      coveredPercent: null,
+      collectionBreaks: 0,
+      missingPercent: 0,
+      recordedLossPercent: 0,
+      verdict: "good",
+    });
+    expect(f.detected).not.toContain("data: coverage under the reports' minimum");
+    expect(describeDataQuality(f).note).toBe(
+      "This point logs on change, so its coverage is not judged: a quiet spell is taken as no change, not as missing data.",
+    );
+  });
+
+  it("a point that logs on change with a RECORDED gap: the gap is the loss, said as such, and enough of it is poor data", () => {
+    const p = series((t) => (t === T0 ? 1 : t === T0 + 3 * DAY ? 0 : null), { role: "supply_fan_status", dataType: "bool", stepMs: 15 * MIN, intervalS: null });
+    p.gaps = [{ start: T0 + DAY, end: T0 + 1.5 * DAY }];
+    const some = facts({ primary: p, cov: true });
+    expect(some.dataQuality).toMatchObject({ coveredPercent: null, recordedLossPercent: 7.1, verdict: "gaps" });
+    expect(describeDataQuality(some).note).toContain("7.1% of the period is inside gaps the collector recorded as lost.");
+    // Two days of seven recorded as lost: under the reports' floor whatever else is true.
+    p.gaps = [{ start: T0 + DAY, end: T0 + 3 * DAY }];
+    const much = facts({ primary: p, cov: true });
+    expect(much.dataQuality).toMatchObject({ coveredPercent: null, verdict: "poor" });
+    expect(much.detected[0]).toBe("data: coverage under the reports' minimum");
   });
 
   it("a point with no role: shape only, no behaviour judged, and the limitation says a role would allow a diagnosis", () => {

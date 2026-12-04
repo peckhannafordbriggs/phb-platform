@@ -2,7 +2,6 @@ import { unitSymbol } from "../../../units";
 import {
   align,
   busiestWindow,
-  holdMsFor,
   hourOfDayProfile,
   intersect,
   normalise,
@@ -11,6 +10,7 @@ import {
   type Segment,
 } from "../series";
 import type { EquipmentUnit, Interval, RawFinding, ZoneResult } from "../types";
+import { ReadLog, type PeriodJudged } from "./common";
 
 /**
  * Questions 3 and 4, Space Comfort (Reports, Phase 2).
@@ -70,6 +70,8 @@ export interface ComfortResult {
    */
   zonesJudged: number;
   lowestPercentInBand: number | null;
+  /** How much of the period the temperature and its setpoint were both known, per zone (2026-12-04). */
+  periodJudged: PeriodJudged | null;
 }
 
 export function zoneComfort(
@@ -83,6 +85,7 @@ export function zoneComfort(
   const findings: RawFinding[] = [];
   const skipped: Array<{ name: string; reason: string }> = [];
   const occupiedIn = normalise(intersect(occupied, [range]));
+  const reads = new ReadLog();
 
   for (const unit of units) {
     const temp = unit.points.find((p) => p.role === "zone_temp" && !excluded.has(p.pointId));
@@ -94,13 +97,13 @@ export function zoneComfort(
 
     let setpoint: Setpoint;
     if (single !== null) {
-      setpoint = { kind: "single", single: segments(single, range, holdMsFor(single)), heating: null, cooling: null };
+      setpoint = { kind: "single", single: segments(single, range), heating: null, cooling: null };
     } else if (heating !== null && cooling !== null) {
       setpoint = {
         kind: "dual",
         single: null,
-        heating: segments(heating, range, holdMsFor(heating)),
-        cooling: segments(cooling, range, holdMsFor(cooling)),
+        heating: segments(heating, range),
+        cooling: segments(cooling, range),
       };
     } else {
       skipped.push({ name: unit.name, reason: "no setpoint trended" });
@@ -117,7 +120,9 @@ export function zoneComfort(
       continue;
     }
 
-    const tempSegs = segments(temp, range, holdMsFor(temp));
+    const subject = { key: unit.equipmentId, name: unit.name };
+    for (const point of [temp, single, ...(single === null ? [heating, cooling] : [])]) if (point !== null) reads.record(subject, point);
+    const tempSegs = segments(temp, range);
     const lists = setpoint.kind === "single" ? [tempSegs, setpoint.single!] : [tempSegs, setpoint.heating!, setpoint.cooling!];
     const aligned = align(lists, occupiedIn);
 
@@ -222,6 +227,7 @@ export function zoneComfort(
     skipped,
     zonesJudged: judgedZones.length,
     lowestPercentInBand: judgedZones.length === 0 ? null : Math.min(...judgedZones.map((z) => z.percentInBand as number)),
+    periodJudged: reads.summarise(range),
   };
 }
 

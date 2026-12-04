@@ -9,8 +9,10 @@ import {
   ANALYSIS_AVAILABILITY,
   EQUIPMENT_QUESTIONS,
   NOT_BUILT_NOTE,
+  ReadLog,
   dataHealth,
   manualOverrides,
+  mergePeriodJudged,
   runOutsideSchedule,
   zoneComfort,
   type AnalysisContext,
@@ -32,7 +34,7 @@ import { readSafetyCeiling } from "../ceiling-read";
 import { ReportRunError, enqueueRun } from "./queue";
 import { buildingStatus, sectionStatus, topFindings } from "./rollup";
 import { loadDefinition, resolveScope, type DefinitionForRun } from "./scope";
-import { TIME_CAP_NOTE, missingForSection, notApplicableLine, notMonitoredLine, notMonitoredSentence } from "./wording";
+import { TIME_CAP_NOTE, coverageNotJudgedSentence, missingForSection, notApplicableLine, notMonitoredLine, notMonitoredSentence } from "./wording";
 import type {
   Finding,
   Interval,
@@ -423,9 +425,12 @@ async function produce(
     // Data Health is already computed above, so the cap never skips it.
     if (q.key === "q20_data_health") {
       rawFindings.push(...health.findings);
-      // `flagged` counts POINTS (every flagged point is excluded); an
-      // incident of eighteen points is one finding and eighteen flagged.
-      results.push({ ...base, metrics: { judged: health.judged, flagged: health.excluded.size, findings: health.findings.length } });
+      // `flagged` counts POINTS (every excluded point, and every point with
+      // gaps); an incident of eighteen points is one finding and eighteen
+      // flagged. `coverage` (2026-12-04) says how many points' trend
+      // coverage could be judged at all - the positive line never counts
+      // the rest as reporting.
+      results.push({ ...base, metrics: { judged: health.judged, flagged: health.flagged, findings: health.findings.length, coverage: health.coverage } });
       continue;
     }
     if (availability === "derived") {
@@ -501,6 +506,7 @@ async function produce(
             skipped: parts.flatMap((p) => p.skipped),
             zonesJudged: parts.reduce((s, p) => s + p.zonesJudged, 0),
             lowestPercentInBand: lowest.length === 0 ? null : Math.min(...lowest),
+            periodJudged: mergePeriodJudged(parts.map((p) => p.periodJudged)),
           };
           comfortCache.set(cacheKey, comfort);
         }
@@ -515,6 +521,7 @@ async function produce(
               zones: comfort.zones,
               zonesJudged: comfort.zonesJudged,
               lowestPercentInBand: comfort.lowestPercentInBand,
+              periodJudged: comfort.periodJudged,
             },
           });
         } else {
@@ -522,7 +529,7 @@ async function produce(
             ...base,
             equipment: decision.qualified.map((u) => u.name),
             skipped: decision.skipped,
-            metrics: { worstZones: comfort.worst },
+            metrics: { worstZones: comfort.worst, periodJudged: comfort.periodJudged },
           });
         }
         break;
@@ -530,7 +537,12 @@ async function produce(
       case "q05_manual_overrides": {
         const r = manualOverrides(scope.points, range, tz, excluded);
         rawFindings.push(...r.findings);
-        results.push({ ...base, equipment: decision.qualified.map((u) => u.name), skipped: decision.skipped, metrics: { judged: r.judged } });
+        results.push({
+          ...base,
+          equipment: decision.qualified.map((u) => u.name),
+          skipped: decision.skipped,
+          metrics: { judged: r.judged, periodJudged: r.periodJudged },
+        });
         break;
       }
       case "q19_run_outside_schedule": {
@@ -555,6 +567,7 @@ async function produce(
             schedules: parts.flatMap((p) => p.results),
             judged: parts.reduce((s, p) => s + p.judged, 0),
             longestOutside: longest,
+            periodJudged: mergePeriodJudged(parts.map((p) => p.periodJudged)),
           },
         });
         break;
@@ -567,13 +580,16 @@ async function produce(
           partialReasons.push(`Q${q.position} could run but has no analysis yet`);
           break;
         }
-        const r = fn(decision.qualified, analysisContext);
+        // What the function reads, so the question can say how much of the
+        // period it could judge (2026-12-04).
+        const reads = new ReadLog();
+        const r = fn(decision.qualified, { ...analysisContext, onRead: reads.record });
         rawFindings.push(...r.findings);
         results.push({
           ...base,
           equipment: decision.qualified.map((u) => u.name),
           skipped: [...decision.skipped, ...r.skipped],
-          metrics: r.metrics,
+          metrics: { ...r.metrics, periodJudged: reads.summarise(range) },
         });
       }
     }
@@ -639,6 +655,22 @@ async function produce(
     const notRunSentence = questions.filter((q) => q.outcome === "not_run").every((q) => q.reason === TIME_CAP_NOTE)
       ? TIME_CAP_NOTE
       : NOT_BUILT_NOTE;
+    // Data Health is never "good" over points whose coverage nothing could
+    // judge (2026-12-04). With findings it is Watch as before. With none,
+    // and not one point whose silence could be told from a hole, it is Not
+    // Monitored and says why - "good" there would be a claim about trends
+    // nobody could check. Neither outcome moves the building status.
+    if (s.key === "data_health" && status === "good" && scope.points.length > 0 && health.coverage.judged === 0) {
+      sections.push({
+        key: s.key,
+        label: s.label,
+        status: "not_monitored",
+        statusSentence: coverageNotJudgedSentence(health.coverage),
+        questions,
+        findings,
+      });
+      continue;
+    }
     sections.push({
       key: s.key,
       label: s.label,
@@ -857,6 +889,8 @@ async function produce(
       occupancy: [...scope.occupancyByStation.values()].map((o) => ({ stationName: o.stationName, kind: o.kind, detail: o.detail })),
       pointsInScope: scope.points.length,
       equipmentInScope: scope.units.length,
+      // How many points' trend coverage could be judged, and how many could not.
+      coverage: health.coverage,
       // Points the assignment left for a person: no question reads them.
       unroled: scope.stations
         .map((s) => ({

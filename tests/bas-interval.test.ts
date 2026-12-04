@@ -169,15 +169,17 @@ describe("the breaks summary", () => {
   it("counts every break, finds the longest, and says how much of the period is missing", () => {
     const breaks = [
       { fromMs: from + 10 * HOUR, toMs: from + 13.2 * HOUR }, // 3.2 h
-      { fromMs: from + 30 * HOUR, toMs: from + 31 * HOUR },
+      { fromMs: from + 30 * HOUR, toMs: from + 31.5 * HOUR },
       { fromMs: from + 50 * HOUR, toMs: from + 52 * HOUR },
     ];
-    const summary = summariseBreaks({ breaks, rangeFromMs: from, rangeToMs: to, earliestMs: from - 30 * 24 * HOUR });
+    const summary = summariseBreaks({ breaks, rangeFromMs: from, rangeToMs: to, earliestMs: from - 30 * 24 * HOUR, expectedS: 1800 });
     expect(summary.count).toBe(3);
+    expect(summary.judged).toBe(true);
     expect(summary.longestHours).toBeCloseTo(3.2, 5);
-    expect(summary.missingShare).toBeCloseTo(6.2 / 168, 5);
+    // Each break's hole is its length less the one interval the last reading speaks for: 2.7 + 1 + 1.5.
+    expect(summary.missingShare).toBeCloseTo(5.2 / 168, 5);
     expect(describeBreaks(summary, expectedInterval({ enteredS: 1800, range: NONE, storedMeasuredS: null }))).toBe(
-      "3 breaks, longest 3.2 h, 3.7% of the period missing",
+      "3 breaks, longest 3.2 h, 3.1% of the period missing",
     );
   });
 
@@ -187,8 +189,10 @@ describe("the breaks summary", () => {
       rangeFromMs: from,
       rangeToMs: to,
       earliestMs: from - 24 * HOUR,
+      expectedS: 1800,
     });
-    // Six hours long, one of it inside the range.
+    // Six hours long, one of it inside the range - and the interval the last
+    // reading spoke for was spent before the range began.
     expect(summary.longestHours).toBeCloseTo(6, 5);
     expect(summary.missingShare).toBeCloseTo(1 / 168, 5);
 
@@ -198,9 +202,10 @@ describe("the breaks summary", () => {
       rangeFromMs: from,
       rangeToMs: to,
       earliestMs: from + 72 * HOUR,
+      expectedS: 1800,
     });
     expect(late.periodHours).toBeCloseTo(96, 5);
-    expect(late.missingShare).toBeCloseTo(4 / 96, 5);
+    expect(late.missingShare).toBeCloseTo(3.5 / 96, 5);
   });
 
   it("counts a break's missing time as its length less one expected interval", () => {
@@ -209,8 +214,50 @@ describe("the breaks summary", () => {
     const withInterval = summariseBreaks({ breaks, rangeFromMs: from, rangeToMs: to, earliestMs: from, expectedS: 1800 });
     expect(withInterval.longestHours).toBeCloseTo(2, 5);
     expect(withInterval.missingShare).toBeCloseTo(1.5 / 168, 6);
-    // With no expected interval the whole gap is missing.
-    expect(summariseBreaks({ breaks, rangeFromMs: from, rangeToMs: to, earliestMs: from, expectedS: null }).missingShare).toBeCloseTo(2 / 168, 6);
+  });
+
+  it("calls nothing missing for a point with no expected interval: a quiet spell is listed, not judged, and only a recorded gap is a hole", () => {
+    // Until 2026-12-04 the whole two hours counted as missing here, while the
+    // reports held the value across it and called the point 100% covered.
+    const breaks = [{ fromMs: from, toMs: from + 6 * HOUR }];
+    const quiet = summariseBreaks({ breaks, rangeFromMs: from, rangeToMs: to, earliestMs: from, expectedS: null });
+    expect(quiet).toMatchObject({ count: 1, judged: false, missingShare: 0 });
+    expect(quiet.longestHours).toBeCloseTo(6, 5);
+    const logsOnChange = expectedInterval({ enteredS: null, range: { gaps: 40, medianS: 600, withinTolerance: 3 }, storedMeasuredS: null });
+    expect(describeBreaks(quiet, logsOnChange)).toBe(
+      "1 quiet spell over 4 h, longest 6.0 h — not counted as missing: this point logs on change, so a quiet spell is not a gap",
+    );
+    // What the collector recorded as lost is a hole for any point.
+    const lost = summariseBreaks({
+      breaks,
+      rangeFromMs: from,
+      rangeToMs: to,
+      earliestMs: from,
+      expectedS: null,
+      recordedGaps: [{ start: from + 24 * HOUR, end: from + 36 * HOUR }],
+    });
+    expect(lost.judged).toBe(false);
+    expect(lost.missingShare).toBeCloseTo(12 / 168, 6);
+    expect(describeBreaks(lost, logsOnChange)).toContain("7.1% of the period is inside gaps the collector recorded");
+    // No quiet spell at all still says the coverage was not judged, never "nothing missing".
+    const silent = summariseBreaks({ breaks: [], rangeFromMs: from, rangeToMs: to, earliestMs: from, expectedS: null });
+    const tooFew = expectedInterval({ enteredS: null, range: NONE, storedMeasuredS: null });
+    expect(describeBreaks(silent, tooFew)).toBe(
+      "Coverage not judged — too few readings to measure an interval, so a quiet spell cannot be told from a gap",
+    );
+  });
+
+  it("counts a recorded gap once where it overlaps a break", () => {
+    const breaks = [{ fromMs: from + 10 * HOUR, toMs: from + 14 * HOUR }];
+    const summary = summariseBreaks({
+      breaks,
+      rangeFromMs: from,
+      rangeToMs: to,
+      earliestMs: from,
+      expectedS: 1800,
+      recordedGaps: [{ start: from + 11 * HOUR, end: from + 13 * HOUR }],
+    });
+    expect(summary.missingShare).toBeCloseTo(3.5 / 168, 6);
   });
 
   it("keeps an ongoing break marked, and says so in words when there is none", () => {
@@ -219,9 +266,10 @@ describe("the breaks summary", () => {
       rangeFromMs: from,
       rangeToMs: to,
       earliestMs: from,
+      expectedS: 1800,
     });
     expect(summary.breaks[0]).toMatchObject({ ongoing: true, hours: 6 });
-    const none = summariseBreaks({ breaks: [], rangeFromMs: from, rangeToMs: to, earliestMs: from });
+    const none = summariseBreaks({ breaks: [], rangeFromMs: from, rangeToMs: to, earliestMs: from, expectedS: 1800 });
     expect(describeBreaks(none, expectedInterval({ enteredS: 1800, range: NONE, storedMeasuredS: null }))).toBe(
       "No breaks — every gap is within 1 h",
     );

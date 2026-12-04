@@ -104,6 +104,46 @@ describe("the expected interval and the breaks", () => {
     // The fixture's gaps over four hours: 5 h, 10 h, 14 h, 7 h, 8.5 h, 11.7 h.
     expect(page.breaks.count).toBeGreaterThanOrEqual(6);
     expect(page.breaks.breaks.every((b) => b.hours > 4)).toBe(true);
+    // 2026-12-04: those are quiet spells, listed and drawn as breaks in the
+    // line, and NOT missing data. The point may simply not have changed, so
+    // its coverage is not judged - where it used to read as hours missing
+    // here and as 100% covered in the health report.
+    expect(page.breaks.judged).toBe(false);
+    expect(page.breaks.missingShare).toBe(0);
+  });
+
+  it("counts what the collector recorded as lost, and only that, for a point with no interval", async () => {
+    const start = new Date(fx.newestMs - 3 * 24 * 3_600_000);
+    await testDb.basDataGap.create({ data: { pointId: fx.occ, gapStart: start, gapEnd: new Date(start.getTime() + 12 * 3_600_000), cause: "roll_overwrite" } });
+    const page = await explore(fx.occ);
+    expect(page.breaks.judged).toBe(false);
+    expect(page.breaks.missingShare).toBeCloseTo(12 / 168, 3);
+    // And for an interval point a recorded gap inside a break is counted once.
+    await testDb.basDataGap.create({
+      data: { pointId: fx.spaceTemp, gapStart: new Date(fx.hole.fromMs + HALF_HOUR_MS), gapEnd: new Date(fx.hole.toMs), cause: "collector_down" },
+    });
+    expect((await explore(fx.spaceTemp)).breaks.missingShare).toBeCloseTo(2.5 / 168, 4);
+  });
+
+  it("reads a point that logs on change as one, whatever interval is declared for it - the rule the reports have used since November", async () => {
+    // The occupancy point has uneven readings. Declare 15 minutes for it, and
+    // give it more readings than 15 minutes allows: it still has no interval.
+    await testDb.basPoint.update({ where: { pointId: fx.occ }, data: { collectionIntervalS: 900 } });
+    const declared = await explore(fx.occ);
+    // Fewer readings than a 15-minute trend would hold: the declared interval stands, and every quiet spell is a break.
+    expect(declared.expectedInterval).toMatchObject({ seconds: 900, source: "workbench" });
+    const extra: Array<{ pointId: bigint; ts: Date; valueBool: boolean }> = [];
+    // Changes seconds apart, then minutes, then quiet: nothing like an even spacing.
+    const gapsS = [20, 45, 200, 15, 600, 90, 30, 300];
+    let at = fx.newestMs - 6 * 24 * 3_600_000 + 7_000;
+    for (let i = 0; i < 1100; i += 1) {
+      extra.push({ pointId: fx.occ, ts: new Date(at), valueBool: i % 2 === 0 });
+      at += gapsS[i % gapsS.length]! * 1000;
+    }
+    await testDb.basReading.createMany({ data: extra, skipDuplicates: true });
+    const page = await explore(fx.occ);
+    expect(page.expectedInterval).toMatchObject({ seconds: null, source: null, spacing: "uneven" });
+    expect(page.breaks.judged).toBe(false);
   });
 
   it("marks a hole running to the end of the range as ongoing", async () => {

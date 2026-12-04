@@ -1,3 +1,4 @@
+import { DEFAULT_MIN_COVERAGE } from "../library";
 import type { QuestionResult, ScheduleResult, ZoneResult } from "./types";
 
 /**
@@ -174,11 +175,98 @@ export function positiveAnswer(q: Pick<QuestionResult, "key" | "metrics" | "equi
     case "q20_data_health": {
       const judged = typeof m.judged === "number" ? m.judged : null;
       if (judged === null) return "No data problems found in the period.";
-      return `All ${judged} points judged were reporting, changing and within physical range.`;
+      // Since 2026-12-04 the line says "reporting" only of points whose
+      // silence could be told from a hole. A point that logs on change, or
+      // has too few readings to measure an interval, is named as not judged
+      // - it was counted as reporting before, on the strength of nothing.
+      const coverage = coverageTally(m);
+      if (coverage === null || coverage.notJudged === 0) return `All ${judged} points judged were reporting, changing and within physical range.`;
+      const note = coverageNotJudgedNote(coverage) ?? "";
+      if (coverage.judged === 0) return `None of the ${judged} points was flat-lined or out of physical range. ${note}`;
+      return (
+        `All ${coverage.judged} points on a known logging interval were reporting, with trend data for at least ${COVERAGE_FLOOR_PERCENT}% of the period, ` +
+        `and none of the ${judged} points was flat-lined or out of physical range. ${note}`
+      );
     }
     default:
       return q.equipment.length === 0 ? "Nothing to report." : `Nothing to report over ${q.equipment.join(", ")}.`;
   }
+}
+
+/** The reports' coverage floor in whole percent, for a sentence. The number is library.ts's. */
+const COVERAGE_FLOOR_PERCENT = Math.round(DEFAULT_MIN_COVERAGE * 100);
+
+/** How the points divide by whether their trend coverage could be judged (data-health.ts `CoverageTally`). */
+export interface CoverageTallyWords {
+  judged: number;
+  notJudged: number;
+  logsOnChange: number;
+  tooFewReadings: number;
+  below: number;
+}
+
+/** The tally a Data Health question or an inventory carries; null on a document stored before 2026-12-04. */
+export function coverageTally(holder: Record<string, unknown> | { coverage?: unknown }): CoverageTallyWords | null {
+  const c = (holder as { coverage?: unknown }).coverage;
+  if (c === null || typeof c !== "object") return null;
+  const t = c as Partial<CoverageTallyWords>;
+  return typeof t.judged === "number" && typeof t.notJudged === "number"
+    ? { judged: t.judged, notJudged: t.notJudged, logsOnChange: t.logsOnChange ?? 0, tooFewReadings: t.tooFewReadings ?? 0, below: t.below ?? 0 }
+    : null;
+}
+
+/** "8 points that log on change and 3 points with too few readings to measure a logging interval". */
+function notJudgedWho(c: CoverageTallyWords): string {
+  const parts: string[] = [];
+  if (c.logsOnChange > 0) parts.push(`${c.logsOnChange} point${c.logsOnChange === 1 ? " that logs" : "s that log"} on change`);
+  if (c.tooFewReadings > 0) parts.push(`${c.tooFewReadings} point${c.tooFewReadings === 1 ? "" : "s"} with too few readings to measure a logging interval`);
+  // A tally with a count and no reason: say the count.
+  if (parts.length === 0) parts.push(`${c.notJudged} point${c.notJudged === 1 ? "" : "s"}`);
+  return parts.join(" and ");
+}
+
+/**
+ * The sentence that keeps a point nobody could judge from reading as
+ * covered: who was not judged, and what that means. Null when every point
+ * was. Printed under Data Health and in the Point Inventory.
+ */
+export function coverageNotJudgedNote(c: CoverageTallyWords): string | null {
+  if (c.notJudged === 0) return null;
+  const one = c.notJudged === 1;
+  return (
+    `Trend coverage was not judged for ${notJudgedWho(c)}: a quiet spell there cannot be told from missing data, ` +
+    `so ${one ? "it is" : "they are"} not counted as reporting.`
+  );
+}
+
+/** Data Health's sentence when not one point's coverage could be judged: the section is Not Monitored, not Good. */
+export function coverageNotJudgedSentence(c: CoverageTallyWords): string {
+  return (
+    `Trend coverage could not be judged for any point (${notJudgedWho(c)}). A quiet point cannot be told from a missing one, ` +
+    "so nothing here says the data is complete."
+  );
+}
+
+/** What a question's metrics carry under `periodJudged` (analysis/common.ts `PeriodJudged`). */
+interface PeriodJudgedWords {
+  subjects: number;
+  full: number;
+  lowest: { name: string; percent: number } | null;
+}
+
+/**
+ * Under a question's answer when the trend data did not cover the whole
+ * period for everything it read (2026-12-04): how much it could judge, and
+ * that the rest is left out rather than filled in. Null when it covered all
+ * of it, and on a document stored before the figure was kept.
+ */
+export function periodJudgedLine(q: Pick<QuestionResult, "metrics">): string | null {
+  const j = q.metrics.periodJudged as PeriodJudgedWords | null | undefined;
+  if (j === null || j === undefined || typeof j !== "object" || j.lowest === null || j.lowest === undefined) return null;
+  if (typeof j.lowest.percent !== "number" || j.lowest.percent >= 100) return null;
+  const rest = "Time with no trend data is left out of the figures here, not filled in.";
+  if (j.subjects <= 1) return `Trend data covered ${j.lowest.percent}% of the period for ${j.lowest.name}. ${rest}`;
+  return `Trend data covered the whole period for ${j.full} of ${j.subjects}, and ${j.lowest.percent}% for the least covered (${j.lowest.name}). ${rest}`;
 }
 
 function judgedOf(m: Record<string, unknown>): number {

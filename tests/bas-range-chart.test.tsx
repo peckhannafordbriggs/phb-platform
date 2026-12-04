@@ -264,7 +264,7 @@ function payload(overrides: Partial<PointExplorer>): PointExplorer {
     },
     dataGaps: [],
     expectedInterval: { seconds: null, source: null, spacing: "insufficient", breakThresholdS: 14_400 },
-    breaks: { count: 0, longestHours: null, missingShare: 0, periodHours: 0, breaks: [] },
+    breaks: { count: 0, longestHours: null, missingShare: 0, periodHours: 0, breaks: [], judged: true },
     history: null,
     outOfRange: null,
     comparisons: [],

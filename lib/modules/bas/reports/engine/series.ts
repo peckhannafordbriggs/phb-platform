@@ -1,3 +1,6 @@
+import { coverageOf, heldSpans, noIntervalReason, resolveInterval } from "../../coverage";
+import { gapsBetween, summariseGaps } from "../../interval";
+import { clip, intersect, longestMs, normalise, subtract, totalMs } from "../../spans";
 import { localParts } from "../schedule";
 import type { Interval, PointSeries } from "./types";
 
@@ -9,84 +12,35 @@ import type { Interval, PointSeries } from "./types";
  * read sample-and-hold: a value holds from its reading until the next one.
  * That is exactly right for a change-of-value trend (the station logs only
  * on change) and the honest reading of an interval trend (the station logs
- * what it saw at each tick). The hold is bounded: past `maxHoldMs` the value
- * is unknown rather than assumed, which is what stops a 15-minute trend
- * asserting a reading across a three-day hole. A change-of-value trend holds
- * without bound, and only a recorded gap breaks it.
+ * what it saw at each tick).
+ *
+ * HOW FAR A READING HOLDS IS NOT DECIDED HERE (2026-12-04). It is the one
+ * coverage rule, in lib/modules/bas/coverage.ts, that Point Explorer and the
+ * trend summary read too: across an ordinary gap a reading holds to the
+ * next; in a break (a silence over twice the expected interval) it holds
+ * one interval and then the value is UNKNOWN until the next reading; with no
+ * expected interval it holds until the next reading, and only a gap the
+ * collector recorded breaks it. `segments` asks that rule for the stretches
+ * and attaches the values, so no question can carry a value across a hole -
+ * there is no other way to read a value in time.
+ *
+ * Until that day the hold was this file's own: three intervals (fifteen
+ * minutes at least) for a point with an ENTERED or STORED interval, and
+ * without bound for every other point. A point nobody had entered an
+ * interval for and the scheduler had not measured yet - a newly added
+ * station - was read as "logs on change", its last value carried across a
+ * five-day hole, and it was reported as fully covered.
  *
  * Intervals are half-open [start, end) in UTC milliseconds, kept sorted and
- * non-overlapping by every function that returns them.
+ * non-overlapping by every function that returns them. The arithmetic lives
+ * in lib/modules/bas/spans.ts and is re-exported here under its old names.
  */
 
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
 
-/** Merge overlapping or touching intervals. */
-export function normalise(intervals: Interval[]): Interval[] {
-  const sorted = intervals
-    .filter((i) => i.end > i.start)
-    .sort((a, b) => a.start - b.start);
-  const out: Interval[] = [];
-  for (const i of sorted) {
-    const last = out[out.length - 1];
-    if (last !== undefined && i.start <= last.end) {
-      last.end = Math.max(last.end, i.end);
-    } else {
-      out.push({ start: i.start, end: i.end });
-    }
-  }
-  return out;
-}
-
-export function clip(intervals: Interval[], range: Interval): Interval[] {
-  return normalise(
-    intervals.map((i) => ({ start: Math.max(i.start, range.start), end: Math.min(i.end, range.end) })),
-  );
-}
-
-export function intersect(a: Interval[], b: Interval[]): Interval[] {
-  const out: Interval[] = [];
-  let i = 0;
-  let j = 0;
-  const left = normalise(a);
-  const right = normalise(b);
-  while (i < left.length && j < right.length) {
-    const x = left[i]!;
-    const y = right[j]!;
-    const start = Math.max(x.start, y.start);
-    const end = Math.min(x.end, y.end);
-    if (end > start) out.push({ start, end });
-    if (x.end < y.end) i += 1;
-    else j += 1;
-  }
-  return out;
-}
-
-export function subtract(a: Interval[], b: Interval[]): Interval[] {
-  const out: Interval[] = [];
-  const holes = normalise(b);
-  for (const i of normalise(a)) {
-    let cursor = i.start;
-    for (const h of holes) {
-      if (h.end <= cursor) continue;
-      if (h.start >= i.end) break;
-      if (h.start > cursor) out.push({ start: cursor, end: Math.min(h.start, i.end) });
-      cursor = Math.max(cursor, h.end);
-      if (cursor >= i.end) break;
-    }
-    if (cursor < i.end) out.push({ start: cursor, end: i.end });
-  }
-  return out;
-}
-
-export function totalMs(intervals: Interval[]): number {
-  return intervals.reduce((sum, i) => sum + (i.end - i.start), 0);
-}
-
-export function longestMs(intervals: Interval[]): number {
-  return intervals.reduce((best, i) => Math.max(best, i.end - i.start), 0);
-}
+export { clip, intersect, longestMs, normalise, subtract, totalMs };
 
 /** One held value over one stretch of time. */
 export interface Segment {
@@ -96,34 +50,31 @@ export interface Segment {
 }
 
 /**
- * The series as held segments inside `range`. The carry-in value holds from
- * the range start until the first sample; each sample holds until the next
- * sample, the range end, or `maxHoldMs` after it, whichever is first; recorded
- * gaps are cut out. Where nothing is known there is no segment.
+ * The interval a series is HELD by: its expected interval, or the bucket
+ * width when its readings were averaged into buckets wider than that - a
+ * bucket's average is one sample per bucket, and judging its spacing by the
+ * interval of the readings inside it would call every bucket a break.
  */
-export function segments(series: PointSeries, range: Interval, maxHoldMs: number): Segment[] {
-  const out: Segment[] = [];
+export function holdIntervalS(series: Pick<PointSeries, "intervalS" | "bucketMs">): number | null {
+  if (series.intervalS === null) return null;
+  return series.bucketMs === null ? series.intervalS : Math.max(series.intervalS, series.bucketMs / 1000);
+}
+
+/**
+ * The series as held segments inside `range`: each reading for as far as the
+ * coverage rule says it speaks (coverage.ts `heldSpans`), the value before
+ * the period start carried in the same way, and the collector's recorded
+ * gaps cut out. Where nothing is known there is no segment.
+ */
+export function segments(series: PointSeries, range: Interval): Segment[] {
   const samples = series.samples;
-
-  const push = (start: number, end: number, v: number) => {
-    const s = Math.max(start, range.start);
-    const e = Math.min(end, range.end);
-    if (e > s) out.push({ start: s, end: e, v });
-  };
-
-  if (series.carryIn !== null && series.carryInAt !== null) {
-    const until = samples.length > 0 ? samples[0]!.t : range.end;
-    // A carry-in holds only as far as its own hold allows, measured from when
-    // it was read: a 15-minute trend whose last reading was last Tuesday
-    // tells us nothing about Monday morning.
-    push(range.start, Math.min(until, series.carryInAt + maxHoldMs), series.carryIn);
-  }
-
-  for (let i = 0; i < samples.length; i += 1) {
-    const s = samples[i]!;
-    const next = i + 1 < samples.length ? samples[i + 1]!.t : range.end;
-    push(s.t, Math.min(next, s.t + maxHoldMs), s.v);
-  }
+  const spans = heldSpans({
+    range,
+    times: samples.map((s) => s.t),
+    previousMs: series.carryIn !== null && series.carryInAt !== null ? series.carryInAt : null,
+    expectedS: holdIntervalS(series),
+  });
+  const out: Segment[] = spans.map((s) => ({ start: s.start, end: s.end, v: s.index < 0 ? (series.carryIn as number) : samples[s.index]!.v }));
 
   if (series.gaps.length === 0) return out;
 
@@ -135,6 +86,52 @@ export function segments(series: PointSeries, range: Interval, maxHoldMs: number
     }
   }
   return cut;
+}
+
+/** What a loader holds for a point before its interval and coverage are decided. */
+export type UnjudgedSeries = Omit<PointSeries, "intervalS" | "coverage" | "coverageJudged" | "noInterval" | "missingShare" | "holeMs" | "longestHole">;
+
+/**
+ * Decides a point's expected interval and its coverage over the period, by
+ * the shared rule, and returns the finished series. The reports' scope and
+ * the trend summary both build their series through this function, so the
+ * two cannot read one point two ways.
+ *
+ * The spacing is measured from the readings in the period when they were
+ * read one by one; a series read as bucket averages has no spacing to
+ * measure and falls back to the entered or stored interval.
+ */
+export function withCoverage(
+  base: UnjudgedSeries,
+  intervals: { enteredS: number | null; storedMeasuredS: number | null },
+  range: Interval,
+): PointSeries {
+  const times = base.samples.map((s) => s.t);
+  const expected = resolveInterval({
+    enteredS: intervals.enteredS,
+    storedMeasuredS: intervals.storedMeasuredS,
+    spacing: base.bucketMs === null ? summariseGaps(gapsBetween(times)) : null,
+    readings: base.readingCount,
+    periodS: (range.end - range.start) / 1000,
+  });
+  const intervalS = expected.seconds;
+  const coverage = coverageOf({
+    range,
+    times,
+    previousMs: base.carryIn !== null && base.carryInAt !== null ? base.carryInAt : null,
+    expectedS: holdIntervalS({ intervalS, bucketMs: base.bucketMs }),
+    recordedGaps: base.gaps,
+  });
+  return {
+    ...base,
+    intervalS,
+    coverage: coverage.knownShare,
+    coverageJudged: coverage.judged,
+    noInterval: noIntervalReason(expected),
+    missingShare: coverage.missingShare,
+    holeMs: totalMs(coverage.holes),
+    longestHole: coverage.longestHole,
+  };
 }
 
 /** One stretch of time on which every aligned series has a value, with each one's value in order. */
@@ -228,12 +225,6 @@ export function afterFirst(intervals: Interval[], ms: number): Interval[] {
     .map((i) => ({ start: i.start + ms, end: i.end }));
 }
 
-/** How long a point may hold between readings before the value is unknown. */
-export function holdMsFor(series: PointSeries): number {
-  if (series.intervalS === null) return Number.POSITIVE_INFINITY;
-  return Math.max(3 * series.intervalS * 1000, 15 * MINUTE_MS);
-}
-
 /** The intervals over which the held value satisfies `test`. */
 export function whereTrue(segs: Segment[], test: (v: number) => boolean): Interval[] {
   return normalise(segs.filter((s) => test(s.v)).map((s) => ({ start: s.start, end: s.end })));
@@ -301,7 +292,7 @@ export function persistence(
 
 /** Occupied intervals from a boolean series: true (1) is occupied. */
 export function occupiedFromSeries(series: PointSeries, range: Interval): Interval[] {
-  return whereTrue(segments(series, range, holdMsFor(series)), (v) => v >= 0.5);
+  return whereTrue(segments(series, range), (v) => v >= 0.5);
 }
 
 export interface OccupancyRow {
@@ -413,5 +404,5 @@ export function describeDuration(ms: number): string {
 
 /** The period with the hold applied: when, inside the range, a value was known. */
 export function knownIntervals(series: PointSeries, range: Interval): Interval[] {
-  return known(segments(series, range, holdMsFor(series)));
+  return known(segments(series, range));
 }

@@ -7,7 +7,6 @@ import {
   afterFirst,
   align,
   daysTouched,
-  holdMsFor,
   intersect,
   known,
   longestMs,
@@ -113,9 +112,16 @@ export interface TrendFacts {
     verdict: "good" | "gaps" | "poor";
     readings: number;
     expected: string;
-    /** The share of the period with readings: the page's missing share for an interval trend, the collector's recorded gaps for a change-of-value one. */
-    coveredPercent: number;
-    coverageBasis: "interval trend" | "change of value";
+    /**
+     * The share of the period with readings, by the one coverage rule
+     * (lib/modules/bas/coverage.ts) the page and the reports read. NULL when
+     * the point has no expected interval: its coverage is NOT JUDGED, and is
+     * never called 100% (it was, until 2026-12-04).
+     */
+    coveredPercent: number | null;
+    coverageBasis: "interval trend" | "not judged: logs on change" | "not judged: too few readings to measure an interval";
+    /** The share of the period inside gaps the collector recorded as lost; the only loss a not-judged point can show. */
+    recordedLossPercent: number;
     reportsMinimumCoveredPercent: number;
     collectionBreaks: number;
     longestBreakHours: number | null;
@@ -185,7 +191,8 @@ export interface PreviousPeriod {
   from: string;
   to: string;
   readings: number;
-  coveragePercent?: number;
+  /** Null when the point's coverage was not judged in that period. */
+  coveragePercent?: number | null;
   average?: number | null;
   lowest?: number | null;
   highest?: number | null;
@@ -232,7 +239,8 @@ export interface RelatedFacts {
   buildingWide?: { onlyOneInBuilding: true; notLinkedTo: string; supportingEvidenceOnly: true; water: string };
   unit: string | null;
   kind: "numeric" | "boolean" | "text";
-  coveragePercent: number;
+  /** Null when the related point's coverage was not judged: it logs on change, or has too few readings. */
+  coveragePercent: number | null;
   readings: number;
   average?: number | null;
   lowest?: number | null;
@@ -292,7 +300,7 @@ const pct = (part: number, whole: number) => (whole <= 0 ? 0 : r1((part / whole)
 const hoursOf = (ms: number) => r1(ms / HOUR_MS);
 
 function held(p: PointSeries, range: Interval): Segment[] {
-  return segments(p, range, holdMsFor(p));
+  return segments(p, range);
 }
 
 /** A series that holds two states. A declared `bool`, or an undeclared one whose every value is 0 or 1. */
@@ -718,22 +726,30 @@ export function buildFacts(input: FactsInput): TrendFacts {
   const isCycling = input.primary.kind === "boolean" || measurement === "status";
   const boolean = input.primary.kind === "boolean";
 
-  // --- data quality first. An interval trend is judged by the page's own
-  // missing share, which the Data health tile shows; a change-of-value trend
-  // by the collector's recorded gaps, because no change is its normal week.
-  const interval = input.primaryExpectedS !== null;
-  const coveredPercent = interval ? r1(100 - stats.breaks.missingPercent) : r1(primary.coverage * 100);
-  const underFloor = coveredPercent < DEFAULT_MIN_COVERAGE * 100;
+  // --- data quality first, by the one coverage rule (coverage.ts). A point
+  // with an expected interval is judged by the page's own missing share,
+  // which the Data health tile shows. A point with none is NOT JUDGED: no
+  // change is its normal week, so its covered share is null - never 100% -
+  // and only what the collector recorded as lost can put it under the floor.
+  const interval = stats.breaks.judged;
+  const coveredPercent = interval ? r1(100 - stats.breaks.missingPercent) : null;
+  const underFloor = 100 - stats.breaks.missingPercent < DEFAULT_MIN_COVERAGE * 100;
   const stuck = stats.flags.stuck;
   const outOfRange = stats.flags.outOfRange;
   const poor = underFloor || stuck !== null || outOfRange !== null;
-  const gaps = stats.breaks.count > 0 || stats.flags.recordsWithNoValue > 0;
+  // A break in an interval trend, a stretch the collector recorded as lost, or a record with no value.
+  const gaps = stats.breaks.count > 0 || stats.breaks.missingPercent > 0 || stats.flags.recordsWithNoValue > 0;
   const dataQuality: TrendFacts["dataQuality"] = {
     verdict: poor ? "poor" : gaps ? "gaps" : "good",
     readings: stats.readings,
     expected: stats.breaks.expected,
     coveredPercent,
-    coverageBasis: interval ? "interval trend" : "change of value",
+    coverageBasis: interval
+      ? "interval trend"
+      : primary.noInterval === "too_few_readings"
+        ? "not judged: too few readings to measure an interval"
+        : "not judged: logs on change",
+    recordedLossPercent: interval ? 0 : stats.breaks.missingPercent,
     reportsMinimumCoveredPercent: Math.round(DEFAULT_MIN_COVERAGE * 100),
     collectionBreaks: stats.breaks.count,
     longestBreakHours: stats.breaks.longestHours,
@@ -808,7 +824,7 @@ export function buildFacts(input: FactsInput): TrendFacts {
         : {}),
       unit: s === null ? null : unitSymbol(s.unit),
       kind: s === null || isTextSeries(s) ? "text" : isBooleanSeries(s) ? "boolean" : "numeric",
-      coveragePercent: s === null ? 0 : r1(s.coverage * 100),
+      coveragePercent: s === null ? 0 : s.coverageJudged ? r1(s.coverage * 100) : null,
       readings: s?.readingCount ?? 0,
     };
     if (s === null || base.kind === "text" || s.samples.length === 0) {
@@ -892,7 +908,7 @@ export function buildFacts(input: FactsInput): TrendFacts {
   };
   if (prev !== null && prev.readingCount > 0) {
     const values = samplesIn(prev, previous).map((x) => x.v);
-    previousPeriod.coveragePercent = r1(prev.coverage * 100);
+    previousPeriod.coveragePercent = prev.coverageJudged ? r1(prev.coverage * 100) : null;
     if (boolean) {
       previousPeriod.onPercentOfTime = cyclingOf(prev, previous, timezone).onPercentOfTime;
     } else {
@@ -1088,8 +1104,19 @@ export function describeDataQuality(facts: TrendFacts): { verdict: TrendFacts["d
     const seen = r.lowest !== null ? `as low as ${r.lowest}${unit}` : `as high as ${r.highest}${unit}`;
     parts.push(`Readings ${seen} are outside what ${r.label} can physically read: a sensor or wiring problem, not a real condition.`);
   }
-  if (q.coveredPercent < q.reportsMinimumCoveredPercent) {
+  if (q.coveredPercent !== null && q.coveredPercent < q.reportsMinimumCoveredPercent) {
     parts.push(`Readings cover ${q.coveredPercent}% of this period; the reports need ${q.reportsMinimumCoveredPercent}% to judge.`);
+  }
+  if (q.coveredPercent === null) {
+    // Not judged is said, never left to read as complete.
+    parts.push(
+      q.coverageBasis === "not judged: logs on change"
+        ? "This point logs on change, so its coverage is not judged: a quiet spell is taken as no change, not as missing data."
+        : "There are too few readings to measure a logging interval, so its coverage is not judged: a quiet spell cannot be told from missing data.",
+    );
+    if (q.recordedLossPercent > 0) {
+      parts.push(`${q.recordedLossPercent}% of the period is inside gaps the collector recorded as lost.`);
+    }
   }
   if (q.collectionBreaks > 0) {
     parts.push(

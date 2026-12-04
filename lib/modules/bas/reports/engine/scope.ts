@@ -3,7 +3,8 @@ import { prisma } from "@/lib/db";
 import { isPresetKey, type PresetKey } from "../presets";
 import { isAnalysisWindow, type AnalysisWindow } from "../schedule";
 import { classify, type LibraryRowForEngine } from "./inventory";
-import { occupiedFromSchedule, occupiedFromSeries } from "./series";
+import { LOGS_ON_CHANGE_FACTOR } from "../../coverage";
+import { occupiedFromSchedule, occupiedFromSeries, withCoverage } from "./series";
 import type { EquipmentUnit, Interval, OccupancySource, PointSeries } from "./types";
 
 /**
@@ -12,22 +13,32 @@ import type { EquipmentUnit, Interval, OccupancySource, PointSeries } from "./ty
  * coverage, and the occupancy source per station. Everything the analysis
  * functions need, fetched here and nowhere else, so the functions stay pure.
  *
- * COVERAGE IS COMPUTED IN SQL, once per run, from bas_readings and
- * bas_data_gaps. For an interval trend: the period minus every stretch
- * between consecutive readings longer than the point's hold (three
- * intervals, at least fifteen minutes), minus the head before the first
- * reading and the tail after the last, each beyond the hold. For a
- * change-of-value trend "no readings" is the normal week, so coverage is the
- * period minus the gaps the collector RECORDED (the station destroyed data
- * before it was read), and zero when the point has never reported at all.
- * A point is change-of-value when it has no interval recorded, OR when it
- * recorded more readings in the period than its declared interval allows
- * (COV_LIKE_FACTOR times): the office's damper and static points declare
- * 900 s and log on change, 1,454 times a week with one 47-hour silence
- * while the damper did not move, and reading that silence as a hole put
- * them under 80% on the first live run (2026-11-10). Such a point is
- * carried as change-of-value everywhere downstream: its value holds
- * without bound and it is never offline or stale for keeping quiet.
+ * THE EXPECTED INTERVAL AND THE COVERAGE OF EVERY POINT ARE DECIDED BY ONE
+ * RULE, lib/modules/bas/coverage.ts, which Point Explorer and the trend
+ * summary read too (2026-12-04). `withCoverage` applies it to each series
+ * here: the interval is the one entered in Workbench, else the spacing
+ * MEASURED FROM THIS PERIOD'S READINGS when they are even, else the
+ * scheduler's stored measurement, else none; a silence over twice the
+ * interval is a break, in which the last reading speaks for one more
+ * interval and then nothing is known; and a point with no interval holds its
+ * value across silence - it may simply not have changed - with only the
+ * gaps the collector recorded (bas_data_gaps) cut out, and its coverage NOT
+ * JUDGED rather than called complete.
+ *
+ * Until that day this file read only the entered and the stored interval,
+ * and computed coverage in SQL by a hold of its own (three intervals). A
+ * point with neither - every point of a newly added station, before the
+ * scheduler's weekly measurement - was read as logging on change: its last
+ * value was carried across a five-day hole and it was "100% covered".
+ *
+ * A point that recorded MORE readings in the period than its interval
+ * allows (LOGS_ON_CHANGE_FACTOR times), unevenly, logs on change whatever
+ * interval is declared for it: the office's damper and static points
+ * declare 900 s and log on change, 1,454 times a week with one 47-hour
+ * silence while the damper did not move, and reading that silence as a hole
+ * put them under 80% on the first live run (2026-11-10). The rule is in
+ * coverage.ts now (`resolveInterval`), so the page reads those points the
+ * same way.
  *
  * SERIES ARE DOWNSAMPLED only past DOWNSAMPLE_ABOVE readings, by averaging
  * into equal buckets, and the series says so (`bucketMs`); a week of a
@@ -37,8 +48,8 @@ import type { EquipmentUnit, Interval, OccupancySource, PointSeries } from "./ty
  */
 
 export const DOWNSAMPLE_ABOVE = 20_000;
-/** More readings than the declared interval allows, by this factor, means the point logs on change. */
-export const COV_LIKE_FACTOR = 1.5;
+/** More readings than the declared interval allows, by this factor, means the point logs on change. The number is coverage.ts's. */
+export const COV_LIKE_FACTOR = LOGS_ON_CHANGE_FACTOR;
 
 export const WINDOW_MS: Record<AnalysisWindow, number> = {
   "24h": 86_400_000,
@@ -149,6 +160,7 @@ interface PointRow {
   unit: string | null;
   data_type: string;
   collection_interval_s: number | null;
+  measured_interval_s: number | null;
   equipment_name: string | null;
   measurement: string | null;
   is_setpoint: boolean | null;
@@ -175,10 +187,10 @@ export async function resolveScope(def: DefinitionForRun, range: Interval): Prom
     SELECT p.point_id, p.station_id, p.equipment_id,
            COALESCE(p.label, p.display_name, p.niagara_history_name) AS name,
            p.point_role, p.unit, p.data_type,
-           -- Workbench's interval, else the one the platform measured
-           -- (2026-11-20): the same number Point Explorer and Collection
-           -- Health use. NULL for a change-of-value trend either way.
-           COALESCE(p.collection_interval_s, p.measured_interval_s) AS collection_interval_s,
+           -- Workbench's interval and the scheduler's stored measurement,
+           -- each on its own: coverage.ts decides between them and the
+           -- spacing of this period's readings (2026-12-04).
+           p.collection_interval_s, p.measured_interval_s,
            e.name AS equipment_name,
            r.measurement, r.is_setpoint, r.is_status, r.is_command
       FROM bas_points p
@@ -205,41 +217,33 @@ export async function resolveScope(def: DefinitionForRun, range: Interval): Prom
 
   const ids = pointRows.map((p) => p.point_id);
   const [series, gaps] = await Promise.all([loadSeries(ids, range), loadGaps(ids, range)]);
-  const periodS = (range.end - range.start) / 1000;
-  const covLike = (p: PointRow): boolean => {
-    if (p.collection_interval_s === null) return false;
-    const n = series.get(p.point_id.toString())?.readingCount ?? 0;
-    return n > COV_LIKE_FACTOR * (periodS / p.collection_interval_s);
-  };
-  const covLikeIds = pointRows.filter(covLike).map((p) => p.point_id);
-  const coverage = await computeCoverage(ids, range, covLikeIds);
-
   const points: PointSeries[] = pointRows.map((p) => {
     const id = p.point_id.toString();
     const s = series.get(id);
-    return {
-      pointId: id,
-      name: p.name,
-      role: p.point_role,
-      measurement: p.measurement,
-      isSetpoint: p.is_setpoint === true,
-      isStatus: p.is_status === true,
-      isCommand: p.is_command === true,
-      unit: p.unit,
-      dataType: p.data_type,
-      equipmentId: p.equipment_id?.toString() ?? null,
-      equipmentName: p.equipment_name,
-      stationId: p.station_id.toString(),
-      // Null for a change-of-value point, declared or detected: see the file comment.
-      intervalS: covLike(p) ? null : p.collection_interval_s,
-      coverage: coverage.get(id) ?? 0,
-      carryIn: s?.carryIn ?? null,
-      carryInAt: s?.carryInAt ?? null,
-      samples: s?.samples ?? [],
-      readingCount: s?.readingCount ?? 0,
-      gaps: gaps.get(id) ?? [],
-      bucketMs: s?.bucketMs ?? null,
-    };
+    return withCoverage(
+      {
+        pointId: id,
+        name: p.name,
+        role: p.point_role,
+        measurement: p.measurement,
+        isSetpoint: p.is_setpoint === true,
+        isStatus: p.is_status === true,
+        isCommand: p.is_command === true,
+        unit: p.unit,
+        dataType: p.data_type,
+        equipmentId: p.equipment_id?.toString() ?? null,
+        equipmentName: p.equipment_name,
+        stationId: p.station_id.toString(),
+        carryIn: s?.carryIn ?? null,
+        carryInAt: s?.carryInAt ?? null,
+        samples: s?.samples ?? [],
+        readingCount: s?.readingCount ?? 0,
+        gaps: gaps.get(id) ?? [],
+        bucketMs: s?.bucketMs ?? null,
+      },
+      { enteredS: p.collection_interval_s, storedMeasuredS: p.measured_interval_s },
+      range,
+    );
   });
 
   const pointsByStation = new Map<string, PointSeries[]>();
@@ -381,76 +385,6 @@ async function loadSeries(ids: bigint[], range: Interval): Promise<Map<string, S
       bucketMs: bucketMsOf.get(key) ?? null,
     });
   }
-  return out;
-}
-
-/**
- * Fraction of the period each point covers, 0..1. See the file comment.
- * `covLikeIds` are interval points to judge by the change-of-value rule.
- */
-export async function computeCoverage(ids: bigint[], range: Interval, covLikeIds: bigint[] = []): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  if (ids.length === 0) return out;
-  const start = new Date(range.start);
-  const end = new Date(range.end);
-  const periodS = (range.end - range.start) / 1000;
-  // A sentinel so `IN (...)` is never empty.
-  const covLike = covLikeIds.length === 0 ? [BigInt(-1)] : covLikeIds;
-
-  const interval = await prisma.$queryRaw<Array<{ point_id: bigint; coverage: number }>>`
-    WITH pts AS (
-      SELECT p.point_id, GREATEST(3 * COALESCE(p.collection_interval_s, p.measured_interval_s), 900)::float8 AS hold_s
-        FROM bas_points p
-       WHERE p.point_id IN (${Prisma.join(ids)})
-         AND COALESCE(p.collection_interval_s, p.measured_interval_s) IS NOT NULL
-         AND p.point_id NOT IN (${Prisma.join(covLike)})
-    ), r AS (
-      SELECT x.point_id, x.ts,
-             lead(x.ts) OVER (PARTITION BY x.point_id ORDER BY x.ts) AS next_ts
-        FROM bas_readings x
-        JOIN pts ON pts.point_id = x.point_id
-       WHERE x.ts >= ${start} AND x.ts < ${end}
-    ), g AS (
-      SELECT r.point_id,
-             coalesce(sum(GREATEST(0, EXTRACT(EPOCH FROM (r.next_ts - r.ts)) - pts.hold_s)), 0)::float8 AS inner_s,
-             count(*)::int AS n,
-             min(r.ts) AS first_ts,
-             max(r.ts) AS last_ts
-        FROM r JOIN pts ON pts.point_id = r.point_id
-       GROUP BY r.point_id
-    )
-    SELECT pts.point_id,
-           CASE WHEN g.n IS NULL THEN 0::float8
-                ELSE GREATEST(0::float8, 1 - (
-                       g.inner_s
-                       + GREATEST(0, EXTRACT(EPOCH FROM (g.first_ts - ${start}::timestamptz)) - pts.hold_s)
-                       + GREATEST(0, EXTRACT(EPOCH FROM (${end}::timestamptz - g.last_ts)) - pts.hold_s)
-                     ) / ${periodS}::float8)
-           END AS coverage
-      FROM pts LEFT JOIN g ON g.point_id = pts.point_id`;
-  for (const row of interval) out.set(row.point_id.toString(), Math.min(1, row.coverage));
-
-  const cov = await prisma.$queryRaw<Array<{ point_id: bigint; coverage: number }>>`
-    WITH pts AS (
-      SELECT p.point_id FROM bas_points p
-       WHERE p.point_id IN (${Prisma.join(ids)})
-         AND (COALESCE(p.collection_interval_s, p.measured_interval_s) IS NULL
-              OR p.point_id IN (${Prisma.join(covLike)}))
-    ), gaps AS (
-      SELECT g.point_id,
-             sum(EXTRACT(EPOCH FROM (LEAST(g.gap_end, ${end}::timestamptz) - GREATEST(g.gap_start, ${start}::timestamptz))))::float8 AS gap_s
-        FROM bas_data_gaps g JOIN pts ON pts.point_id = g.point_id
-       WHERE g.gap_end > ${start} AND g.gap_start < ${end}
-       GROUP BY g.point_id
-    )
-    SELECT pts.point_id,
-           CASE WHEN NOT EXISTS (SELECT 1 FROM bas_readings x WHERE x.point_id = pts.point_id AND x.ts < ${end})
-                THEN 0::float8
-                ELSE GREATEST(0::float8, 1 - coalesce(gaps.gap_s, 0) / ${periodS}::float8)
-           END AS coverage
-      FROM pts LEFT JOIN gaps ON gaps.point_id = pts.point_id`;
-  for (const row of cov) out.set(row.point_id.toString(), Math.min(1, row.coverage));
-
   return out;
 }
 

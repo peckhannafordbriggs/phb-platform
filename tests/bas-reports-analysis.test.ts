@@ -46,6 +46,7 @@ import {
 } from "@/lib/modules/bas/reports/engine/series";
 import type { EquipmentUnit, Finding, Interval, OccupancySource, PointSeries, RawFinding } from "@/lib/modules/bas/reports/engine/types";
 import { BAS_LIBRARY_QUESTIONS } from "@/lib/modules/bas/reports/library";
+import { handmade } from "./bas-series-fields";
 
 /**
  * The analysis functions (Reports, Phase 2) over synthetic series whose
@@ -77,7 +78,7 @@ function series(
     if (v !== null) samples.push({ t, v });
   }
   const id = String(nextId++);
-  return {
+  return handmade({
     pointId: id,
     name: over.name ?? `point-${id}`,
     role: over.role,
@@ -98,7 +99,7 @@ function series(
     readingCount: samples.length,
     gaps: over.gaps ?? [],
     bucketMs: null,
-  };
+  });
 }
 
 function unit(name: string, equipType: string, points: PointSeries[], equipTypeLabel: string | null = null): EquipmentUnit {
@@ -134,19 +135,22 @@ describe("series arithmetic", () => {
     expect(totalMs(occ) / HOUR_MS).toBe(25);
   });
 
-  it("holds a value until the next reading or the hold, cuts recorded gaps, and carries the start value in", () => {
+  it("holds a value until the next reading, one interval into a break, cuts recorded gaps, and carries the start value in", () => {
     const p = series({ role: "zone_temp" }, (t) => (t < WEEK.start + DAY_MS ? 70 : null));
     p.carryIn = 65;
     p.carryInAt = WEEK.start - 5 * MINUTE_MS;
     p.gaps = [{ start: WEEK.start + 2 * HOUR_MS, end: WEEK.start + 3 * HOUR_MS }];
-    const segs = segments(p, WEEK, 45 * MINUTE_MS);
+    // The hold is the shared coverage rule's (2026-12-04): to the next
+    // reading across an ordinary gap, and ONE interval into a break. It was
+    // this file's own argument before - three intervals, 45 minutes here.
+    const segs = segments(p, WEEK);
     // Carry-in holds from the start to the first sample at the start: nothing to hold.
     expect(segs[0]).toMatchObject({ start: WEEK.start, v: 70 });
-    // Known time: one day, plus the last sample's hold past it, minus the hour cut out.
+    // Known time: one day - the last sample speaks for its own 15 minutes - minus the hour cut out.
     const knownMs = segs.reduce((s, x) => s + (x.end - x.start), 0);
-    expect(knownMs).toBe(DAY_MS + 30 * MINUTE_MS - HOUR_MS);
-    // Nothing is asserted past the last reading plus the hold.
-    expect(Math.max(...segs.map((s) => s.end))).toBe(WEEK.start + DAY_MS - 15 * MINUTE_MS + 45 * MINUTE_MS);
+    expect(knownMs).toBe(DAY_MS - HOUR_MS);
+    // Nothing is asserted past the last reading plus one interval.
+    expect(Math.max(...segs.map((s) => s.end))).toBe(WEEK.start + DAY_MS);
   });
 
   it("interval set arithmetic", () => {

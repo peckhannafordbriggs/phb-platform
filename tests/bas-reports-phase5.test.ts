@@ -33,6 +33,7 @@ import type { EquipmentUnit, Interval, OccupancySource, PointSeries, QuestionRes
 import { positiveAnswer } from "@/lib/modules/bas/reports/engine/wording";
 import { BAS_LIBRARY_QUESTIONS } from "@/lib/modules/bas/reports/library";
 import { BAS_POINT_ROLES } from "@/prisma/bas-vocabularies";
+import { handmade } from "./bas-series-fields";
 
 /**
  * Questions 6-18 (Reports, Phase 5) over synthetic series whose answers are
@@ -104,7 +105,7 @@ function series(role: string, value: (t: number) => number | null, over: Partial
     if (v !== null) samples.push({ t, v });
   }
   const id = String(nextId++);
-  return {
+  return handmade({
     pointId: id,
     name: over.name ?? `${role}-${id}`,
     role,
@@ -121,14 +122,14 @@ function series(role: string, value: (t: number) => number | null, over: Partial
     gaps: [],
     bucketMs: null,
     ...over,
-  };
+  });
 }
 
 /** A change-of-value series: the value from each change until the next; `start` holds from before the week. */
 function cov(role: string, changes: Array<[number, number]>, start = 0, over: Partial<PointSeries> = {}): PointSeries {
   const samples = changes.map(([t, v]) => ({ t, v }));
   const id = String(nextId++);
-  return {
+  return handmade({
     pointId: id,
     name: over.name ?? `${role}-${id}`,
     role,
@@ -145,7 +146,7 @@ function cov(role: string, changes: Array<[number, number]>, start = 0, over: Pa
     gaps: [],
     bucketMs: null,
     ...over,
-  };
+  });
 }
 
 const onOff = (on: (t: number) => boolean) => (t: number) => (on(t) ? 1 : 0);

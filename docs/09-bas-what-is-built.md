@@ -703,12 +703,19 @@ as data. `runbook.md` → *Reports (Phase 2)*.
 1. *Scope.* Site → stations (the definition's subset, or all) → equipment
    → active points with roles. Per point: the readings in the period (raw,
    or `date_bin`-bucketed above 20,000), the last reading before the
-   period as the carry-in value, the recorded gaps, and **coverage in
-   SQL** - for an interval trend, the share of the period within a hold
-   of three intervals (at least 15 minutes) of a reading; for a
-   change-of-value trend, the period minus the collector's recorded gaps.
+   period as the carry-in value, the recorded gaps, and **its expected
+   interval and coverage by the one rule in `lib/modules/bas/coverage.ts`**
+   (2026-12-04; `withCoverage` in `series.ts`), which Point Explorer and
+   the trend summary read too. The interval is entered, else measured
+   from the period's own readings, else stored. A silence over twice it
+   is a break, in which the last reading speaks for one more interval and
+   the rest is a hole. A point with no interval holds its value across
+   silence, loses only the collector's recorded gaps, and its coverage is
+   *not judged*. (Until that day: coverage in SQL by a hold of three
+   intervals, from the entered or stored interval only - a point with
+   neither was 100% covered across any hole.)
    **A point with more readings than its declared interval allows (1.5×,
-   `COV_LIKE_FACTOR`) is change-of-value in practice and is treated so
+   unevenly spaced) logs on change in practice and is treated so
    everywhere**: the office's damper and static points declare 900 s and
    log on change, and the first live run read a 47-hour quiet stretch as
    a hole.

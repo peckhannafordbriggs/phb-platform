@@ -3,7 +3,6 @@ import {
   busiestWindow,
   daysTouched,
   describeDuration,
-  holdMsFor,
   hourOfDayProfile,
   intersect,
   known,
@@ -13,6 +12,7 @@ import {
   totalMs,
   whereTrue,
 } from "../series";
+import { ReadLog, type PeriodJudged } from "./common";
 import type { EquipmentUnit, Interval, RawFinding, ScheduleResult } from "../types";
 
 /**
@@ -48,6 +48,8 @@ export interface SchedulesResult {
   judged: number;
   /** The unit with the most hours outside schedule, for the page's one-line answer when nothing qualified (2026-11-13); null when nothing was judged. */
   longestOutside: { name: string; hours: number } | null;
+  /** How much of the period each unit's status point was known (2026-12-04). */
+  periodJudged: PeriodJudged | null;
 }
 
 export function runOutsideSchedule(
@@ -60,13 +62,15 @@ export function runOutsideSchedule(
   const results: ScheduleResult[] = [];
   const findings: RawFinding[] = [];
   let judged = 0;
+  const reads = new ReadLog();
 
   for (const unit of units) {
     const status = unit.points.find((p) => p.role !== null && STATUS_ROLES.includes(p.role) && !excluded.has(p.pointId));
     if (status === undefined) continue;
     judged += 1;
+    reads.record({ key: unit.equipmentId, name: unit.name }, status);
 
-    const segs = segments(status, range, holdMsFor(status));
+    const segs = segments(status, range);
     const running = whereTrue(segs, (v) => v >= 0.5);
     const unoccupiedKnown = subtract(known(segs), occupied);
     const outside = intersect(running, unoccupiedKnown);
@@ -102,5 +106,5 @@ export function runOutsideSchedule(
   results.sort((a, b) => b.hoursOutside - a.hoursOutside || a.name.localeCompare(b.name));
   findings.sort((a, b) => ((b.evidence.hoursOutside as number) ?? 0) - ((a.evidence.hoursOutside as number) ?? 0));
   const first = results[0];
-  return { results, findings, judged, longestOutside: first === undefined ? null : { name: first.name, hours: first.hoursOutside } };
+  return { results, findings, judged, longestOutside: first === undefined ? null : { name: first.name, hours: first.hoursOutside }, periodJudged: reads.summarise(range) };
 }
