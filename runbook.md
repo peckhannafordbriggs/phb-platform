@@ -15453,6 +15453,18 @@ on the cutover diff. `only on the laptop` of a PDF or a flow-written file is
 set aside and said in the notes; anything else only on one side is a
 finding. `ENGINE FAILED` carries the stderr tail.
 
+**One `DIFFERS` that is not the engines': `state.json - state (prefix
+rule): verdict: laptop 'pending scrub' / container 'incomplete'`**, with
+every other file of the attempt agreeing, on a CO the laptop has scrubbed
+more than once. The image predates `phb-co-engine` #27: the comparison read
+the laptop's history entry from before the replayed run instead of the one
+that records it. Seen on `ZZ FLOW2 PR-03` 01, 2026-12-04
+(`docs/phase-12-part-e-verification.md` → *The first live replays*). Build
+the image from a checkout with #27 and deploy; nothing in the copy needs
+deleting, because a `DIFFERS` recorded by the older comparison is compared
+again on the next collector run. The same line on an image that has #27 is
+a real difference at Gate A.
+
 ### Symptom: every intake replay reads `ENGINE FAILED`, and the stderr is `unrecognized arguments: --managed-identity-client-id`
 
 The report's *Intake replays* section shows `run_workflow.py exited 2` for
