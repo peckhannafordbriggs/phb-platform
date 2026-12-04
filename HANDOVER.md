@@ -400,7 +400,7 @@ laptop's classifier into tested code with four model judgments, each of which ma
 to a person, and replayed it against the laptop's own live answers
 (`docs/phase-12-part-d-verification.md`). Part E, the shadow run beside the laptop, is
 built; it waits on a read-only app registration requested on 29 October (Request 6), and
-its window — at least five laptop weekdays, and longer until every exit condition holds —
+its window — at least five laptop weekdays (counted, since 2026-12-04, as the plan's § 14b says: a clean batch for day one, then any weekday whose snapshot preceded the laptop's run), and longer until every exit condition holds —
 starts the business day after that lands (`docs/phase-12-part-e-verification.md`). The
 floor was ten until the owner cut it to five on 2026-11-30, because the grant has consumed
 the calendar and Part C already proved equivalence eight for eight

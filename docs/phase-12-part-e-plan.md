@@ -10,6 +10,12 @@ every item that does not need the reader's grant (§ 12).
 owner's decision, with its reason, is § 14a; § 8 states the rule as it
 now stands. Every other exit condition in § 8 is unchanged.
 
+**Amended 2026-12-04, twice, by the owner (§ 14b).** A FAIL may also be
+explained as *the laptop-side record is not classifier output, with
+evidence*; and after day one, a weekday whose snapshot preceded the
+laptop's run counts toward the floor even when no item arrived. Day one
+itself still needs a clean batch. § 8 states both as they now stand.
+
 Read first: `docs/PHASE-12.md` → *Part E*, `docs/phase-12-part-e-equivalence.md`
 (the bar, written before any comparison ran, including the two named
 divergences), `docs/PHASE-13.md`, `docs/PHASE-14.md`, and the Part C and
@@ -499,11 +505,18 @@ of the following are true, and not before:
   safety net for what the window's traffic will not have shown. **The
   floor is a minimum, never a ship date.** The conditions below are
   unchanged, the path-coverage condition is what actually ends the window
-  at this volume, and any failure extends the window rather than shipping;
+  at this volume, and any failure extends the window rather than shipping.
+  **What counts as one of the five, by the owner's decision of 2026-12-04**
+  (§ 14b): day one is the day of the first clean batch, unchanged. After
+  day one, a weekday counts when the collector saw the laptop run and a
+  snapshot was taken that day before that run - **with or without a new
+  item**. A weekday with no snapshot before the laptop's run does not
+  count;
 - **no STOP row ever** (cutover item 0.4);
 - **every FAIL explained** in the record: unstable, scorer, bar, named
-  divergence added by decision, or a container defect fixed with its
-  restart; none open;
+  divergence added by decision, a container defect fixed with its
+  restart, or - **added by the owner on 2026-12-04** (§ 14b) - *the
+  laptop-side record is not classifier output, with evidence*; none open;
 - **every path in the table below either observed live or exercised
   synthetically in the copy**, with the record saying which;
 - **the cloud path ran unattended for the whole window**: every scheduled
@@ -785,6 +798,68 @@ Carried, the same day, to `docs/PHASE-12.md` → *Part E*, `docs/PHASE-14.md`
 0.3 and *Where the documents disagree* item 6,
 `docs/phase-12-part-e-verification.md`, `HANDOVER.md`, `CLAUDE.md`, and the
 `WINDOW.md` line `phb-co-engine`'s collector prints (`co_shadow/collect.py`).
+
+## 14b · Decisions — § 8 amended twice by the owner on 2026-12-04
+
+Both were asked by the record of the window's first two days
+(`docs/phase-12-part-e-verification.md` → *Week 1* and *Disagreements, one
+by one*), and both amend § 8 and nothing else.
+
+**1. [decision] A FAIL may be explained as "the laptop-side record is not
+classifier output, with evidence."** § 8 listed five things a FAIL could
+turn out to be - unstable, scorer, bar, a named divergence added by
+decision, a container defect fixed with its restart - and every one of
+them assumes the laptop's side of the row is something the laptop's
+classifier produced.
+
+- *The reason.* The mailbox's archive holds result files that people wrote
+  by hand to test the flows. The scorer cannot tell one from a classifier's
+  answer, and comparing the container with a file nobody's classifier wrote
+  measures nothing. Part D met the same thing at D0 and excluded three
+  captured answers with evidence
+  (`docs/phase-12-part-d-verification.md`). **[observed]**
+- *The evidence the words require.* The file's own text saying so, quoted
+  in the record: a test marker, a statement that no classifier ran. Not an
+  inference from the answer being wrong, and never the container's
+  disagreement by itself.
+- *What it does.* An item explained this way is **excluded**: its rows are
+  no longer open FAILs for the exit condition, and it proves nothing about
+  the container either way. The report goes on printing its rows, because
+  the scorer is not told; the record is where the exclusion lives.
+- *First use, the same day:* `ZZ-PMTEST-0001` and
+  `2026-07-16 - TEST Fix2 drain verify A [ZZ FIX2 DT-01] 125455`.
+
+**2. [decision] After day one, a weekday whose snapshot preceded the
+laptop's run counts toward the five-day floor even with zero new items.**
+Day one is unchanged: it requires a clean batch, as § 8 defines one.
+
+- *The reason, as the owner gave it:* the floor was a duration, and path
+  coverage is the real exit gate; December's mail volume would otherwise
+  stretch the floor past the owner's departure.
+- *What the days showed.* From 2026-12-02 to 12-04 the feed captured no
+  item at all. Under § 8 as written, a floor day needed mail, so the floor
+  could not advance however well the cloud path ran. **[observed]**
+- *What a counted day still proves.* The schedule, the reader, the
+  snapshot before the laptop's run, the collector and its report all ran on
+  the live timetable - what § 8 says the window mainly proves.
+- *What it gives up, plainly.* **[inferred]** A counted day may now hold no
+  comparison at all, so five days can pass with few or no new items scored.
+  Nothing else catches that except the path table, which is why the two
+  must be read together: the floor says the plumbing held for a week, and
+  only the paths say the container was compared.
+
+**What does not change:** day one's definition; no STOP row ever; every
+FAIL explained, none open; every path observed live or exercised
+synthetically; the cloud path unattended for the whole window; what resets
+the count. Any failure still extends the window rather than shipping.
+
+**Not carried to the collector.** `WINDOW.md`'s *laptop run days seen*
+still counts every day the laptop's summary changed and knows neither
+rule. The count of record is the verification record's.
+
+Carried, the same day, to `docs/PHASE-12.md` → *Part E*, `docs/PHASE-14.md`
+0.3, `docs/phase-12-part-e-verification.md`, `HANDOVER.md`, `CLAUDE.md` and
+`runbook.md`.
 
 ## 15 · Dates, counting the IT grant
 

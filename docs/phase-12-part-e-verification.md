@@ -51,6 +51,14 @@ unattended throughout. The floor is a minimum, never a ship date: any
 failure extends the window rather than shipping, and the week sections
 below grow with it.
 
+**Amended by the owner on 2026-12-04 (plan § 14b), twice.** Day one still
+requires a clean batch. After day one, a weekday on which a snapshot
+preceded the laptop's run counts toward the five even with no new item,
+because path coverage is the real exit gate and the floor was a duration:
+December's mail volume would otherwise stretch it past the owner's
+departure. And a FAIL may be explained as *the laptop-side record is not
+classifier output, with evidence*, which excludes the item.
+
 ---
 
 ## Day one
@@ -303,6 +311,14 @@ weekday on which a vendor's or a PM's reply is captured after a 12:45 or
 facts in the table; the ruling is a reading of § 8 and is the owner's to
 overrule.
 
+**Decided by the owner, 2026-12-04 (plan § 14b).** The ruling stands for
+day one: it requires a clean batch, unchanged, and neither day is it. What
+changes is the days after it: once day one has happened, a weekday whose
+snapshot preceded the laptop's run counts toward the floor even with no
+new item. Applied to these two days it changes nothing - there is no day
+one yet, and 2026-12-02 had no snapshot in any case. The floor's count
+stays zero.
+
 **`WINDOW.md` says "laptop run days seen: 2", and that is not the floor's
 count.** The collector adds a day whenever `run_summary.md` shows a new
 date; it does not ask whether a clean batch has happened. The floor's count
@@ -375,6 +391,32 @@ because its attempt was still in the bucket on 2026-12-01.
 
 **[observed]** for the folder contents and times; that the transfer is why
 the bucket had no `01` at 13:45 is inferred from them.
+
+**Approved by the owner on 2026-12-04, and built: `phb-co-engine` #25.**
+The feed also captures attempts from `CO In Progress/<CO>/AI FILES/NN`,
+read-only, with the same reader. This miss is the reason.
+
+- **What it reads.** For each CO whose inputs the copy already holds, one
+  listing of that folder, and the files of any attempt the copy does not
+  have. GET only; every item is fingerprinted and rechecked like any other
+  read, so a file that changes under it writes STOP by the feed's
+  unchanged rule.
+- **What it finds there is not what Gate A wrote.** Read by name from all
+  fifteen transferred attempts in the live tree on 2026-12-04, each holds
+  the same five things: the Gate A payload, the Gate B payload,
+  `Review.docx`, the flow's tracker file, and one workbook named
+  `<stem>.xlsx`. The Vendor Copy and the Intake Form are filed elsewhere in
+  the CO's folder and are not read. **[observed]**
+- **So the replay compares less for a transferred attempt, and says so.**
+  The one workbook is compared under Gate A's name for it,
+  `<stem> - Review.xlsx`; the container's Vendor Copy and Intake Form are
+  set aside by name in the record's notes; anything else on one side only
+  is still a finding. That the workbook **is** the Review workbook is
+  **[inferred]**, from the sizes on one CO; a wrong pairing shows as
+  `content differs` on that file at the first replay, never as a pass.
+- **Expected on the first run of the image that carries it:** `CCHMC Temp
+  Lab CD` 01 is captured by the feed and replayed by the next collector.
+  The result goes here.
 
 **The pattern the report flags, `no_unique_match` x3: honest declines,
 nothing moved.** The three are the more-cautious rows on
@@ -486,6 +528,31 @@ captured answers with evidence. The same exclusion here needs the owner's
 line in this record; until it is written the two items stay as FAIL rows
 in every report, and the exit condition *every FAIL explained, none open*
 is not met for them.
+
+**Decided by the owner, 2026-12-04: both items are EXCLUDED.** Plan § 8
+now also allows a FAIL to be explained as *the laptop-side record is not
+classifier output, with evidence* (§ 14b), and these two are its first
+use. The evidence is each file's own words, read from the copy:
+
+| Item | The file | Its own marker |
+|---|---|---|
+| `ZZ-PMTEST-0001` | the body | *"FAKE TEST ITEM — Flow 2 pm_completeness branch test (2026-07-15). ... Safe to delete after test."* |
+| | the laptop-side result, `reasoning` | *"FAKE TEST — simulated pm_thread index match for Flow 2 branch verification."* |
+| | the laptop-side result, `co_match.reasoning` | *"Test item; conversation_id matched fake pm_thread entry."* |
+| `2026-07-16 - TEST Fix2 drain verify A [ZZ FIX2 DT-01] 125455` | the request | `"test": true`, and *"Synthetic item; classification_result.json written directly by Claude, no classifier run."* |
+| | the laptop-side result, `reasoning` | *"Synthetic result written directly by Claude at Alex's direction; no classifier run, no logs staged."* |
+| | the laptop-side result, `co_match.reasoning` | *"TEST — synthetic CO name, no real pm_thread index entry. Drain-path verification only."* |
+
+What the exclusion means, and its limits:
+
+- The three FAIL rows on these two items are explained and closed for the
+  exit condition. They prove nothing about the container in either
+  direction and are not counted as agreement.
+- **The reports will go on printing them as FAIL**, with the same totals
+  (FAIL 3 on two items) and the two names under `reruns_requested`: the
+  scorer is not told. Read a report's FAIL count less these three rows.
+- A FAIL on any other item is not covered. The words require the file's
+  own statement, quoted here, each time.
 
 ---
 
