@@ -1,6 +1,8 @@
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
+import { fromAnthropicUsage, recordAiUsage } from "@/lib/usage/record";
 import { dataBlock, kbAnthropicClient, readKbAnthropicEnv } from "./anthropic";
+import { KNOWLEDGE_BASE_MODULE_KEY } from "./constants";
 
 /**
  * The re-sort: Claude Haiku reads the top passages a search found and says
@@ -91,6 +93,13 @@ export function defaultReranker(): KbReranker | null {
       system: RERANK_RULES,
       messages: [{ role: "user", content: rerankUserMessage(question, passages) }],
       output_config: { effort: "low", format: zodOutputFormat(RerankSchema) },
+    });
+    // Spent whatever the reply says; recorded before it is checked.
+    await recordAiUsage({
+      moduleKey: KNOWLEDGE_BASE_MODULE_KEY,
+      feature: "kb.rerank",
+      model: rerankModel,
+      tokens: fromAnthropicUsage(response.usage),
     });
     if (response.stop_reason === "refusal") throw new Error("The re-sort model declined.");
     const parsed = response.parsed_output;

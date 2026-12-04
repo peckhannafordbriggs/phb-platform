@@ -20,6 +20,7 @@ export const testDb = new PrismaClient({
 // TRUNCATE does not fire row-level triggers, so the audit append-only trigger
 // does not block cleanup.
 const TABLES = [
+  "ai_usage_events",
   "kb_answer_reports",
   "kb_question_sources",
   "kb_questions",

@@ -498,6 +498,9 @@ describe("prefetches are excluded by structure", () => {
     expect(found.sort()).toEqual([
       "app/(platform)/admin/audit/loading.tsx",
       "app/(platform)/admin/loading.tsx",
+      // Admin -> Usage (2026-12-01): like the audit log, its page calls the
+      // guard itself and never renders during a prefetch.
+      "app/(platform)/admin/usage/loading.tsx",
     ]);
   });
 });

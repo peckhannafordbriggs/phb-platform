@@ -1,4 +1,6 @@
+import { fromAnthropicUsage, recordAiUsage } from "@/lib/usage/record";
 import { dataBlock, kbAnthropicClient, readKbAnthropicEnv } from "./anthropic";
+import { KNOWLEDGE_BASE_MODULE_KEY } from "./constants";
 import type { KbPriorTurn } from "./answer";
 
 /**
@@ -36,6 +38,12 @@ export function defaultCondenser(): KbCondenser | null {
       system: CONDENSE_RULES,
       messages: [{ role: "user", content: `${earlier}\nLast question: ${dataBlock(followUp)}` }],
       output_config: { effort: "low" },
+    });
+    await recordAiUsage({
+      moduleKey: KNOWLEDGE_BASE_MODULE_KEY,
+      feature: "kb.followup",
+      model: rerankModel,
+      tokens: fromAnthropicUsage(response.usage),
     });
     const text = response.content
       .flatMap((b) => (b.type === "text" ? [b.text] : []))

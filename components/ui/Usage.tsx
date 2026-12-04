@@ -61,16 +61,30 @@ export function SpendPerDayChart({ days }: { days: UsageDay[] }) {
 
 const COLUMNS = "grid-cols-[minmax(0,1fr)_4rem_5rem_6rem_5rem]";
 
-/** Rows with runs, tokens, spend and per-run, each with a bar proportional to the top spender. */
-export function UsageBreakdownTable({ rows }: { rows: UsageRow[] }) {
+/**
+ * Rows with runs, tokens, spend and per-run, each with a bar proportional to
+ * the top spender. `unit` renames the count (Admin -> Usage counts calls,
+ * not runs); it defaults to the runs every other caller means.
+ */
+export function UsageBreakdownTable({
+  rows,
+  unit = { plural: "Runs", per: "Per run" },
+}: {
+  rows: UsageRow[];
+  unit?: { plural: string; per: string };
+}) {
   if (rows.length === 0) {
-    return <p className="px-5 py-6 text-center text-[0.8125rem] text-[var(--muted)]">No runs in this range.</p>;
+    return (
+      <p className="px-5 py-6 text-center text-[0.8125rem] text-[var(--muted)]">
+        No {unit.plural.toLowerCase()} in this range.
+      </p>
+    );
   }
   const top = Math.max(...rows.map((r) => r.spend), 0.01);
   return (
     <>
       <div className={`grid ${COLUMNS} gap-4 border-b border-[var(--divider-soft)] px-5 py-3`}>
-        {["Name", "Runs", "Tokens", "Spend", "Per run"].map((h, i) => (
+        {["Name", unit.plural, "Tokens", "Spend", unit.per].map((h, i) => (
           <span key={h} className={"eyebrow text-[var(--muted)] " + (i > 0 ? "text-right" : "")}>
             {h}
           </span>

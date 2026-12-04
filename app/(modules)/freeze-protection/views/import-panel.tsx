@@ -108,7 +108,7 @@ export function ImportPanel({ projectId, existingNames, doneHref }: { projectId:
       while (fatal === null && !controller.signal.aborted && next < blocks.length) {
         const i = next++;
         const block = blocks[i]!;
-        const r = await call<AnalyzedSchedule>("POST", "/import/analyze", block, controller.signal);
+        const r = await call<AnalyzedSchedule>("POST", "/import/analyze", { ...block, projectId }, controller.signal);
         if (r.ok) read[i] = r.data;
         else if (r.code === "not_configured") fatal = r.message;
         else if (r.code !== "aborted") failures.push({ title: block.part ? `${block.title} (${block.part})` : block.title, message: r.message });

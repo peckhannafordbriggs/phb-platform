@@ -1,6 +1,8 @@
 import { denialResponse, requireModuleAccess } from "@/lib/authz";
 import { fail, ok, serverError, validationFailed } from "@/lib/api/response";
+import { prisma } from "@/lib/db";
 import { logUnexpected } from "@/lib/logger";
+import { withUsageContext } from "@/lib/usage/record";
 import { readFreezeProtectionAnthropicEnv } from "@/lib/modules/freeze-protection/anthropic-env";
 import { FREEZE_PROTECTION_MODULE_KEY } from "@/lib/modules/freeze-protection/constants";
 import { AnalyzeError, createScheduleAnalyzer } from "@/lib/modules/freeze-protection/import/analyze";
@@ -38,7 +40,11 @@ export async function POST(request: Request) {
   }
 
   try {
-    const raw = await createScheduleAnalyzer(env.values.apiKey).analyze(parsed.data);
+    const { projectId, ...block } = parsed.data;
+    // The read's model call is recorded against the importer and the job (lib/usage/record.ts).
+    const raw = await withUsageContext({ employeeId: access.viewer.id, project: await fpProjectLabel(projectId) }, () =>
+      createScheduleAnalyzer(env.values.apiKey).analyze(block),
+    );
     return ok(checkSchedule(parsed.data, raw));
   } catch (error) {
     if (error instanceof AnalyzeError) {
@@ -50,4 +56,11 @@ export async function POST(request: Request) {
     logUnexpected("fp.import_analyze_failed", error, { route: ROUTE, employeeId: access.viewer.id });
     return serverError();
   }
+}
+
+/** "224070 UC Old Chem" for the usage record; null when no project was sent or it is gone. */
+async function fpProjectLabel(projectId: string | undefined): Promise<string | null> {
+  if (!projectId) return null;
+  const p = await prisma.fpProject.findUnique({ where: { id: BigInt(projectId) }, select: { jobNumber: true, name: true } });
+  return p ? `${p.jobNumber} ${p.name}` : null;
 }

@@ -16467,6 +16467,39 @@ the worker job's scale rule became `kb-work`, counting
 the job for a check; **Check now** waits and expires. What-if shows only the
 scale rule's name and query changing under `phbplat-prod-kb-worker`.
 
+## Admin -> Usage: what it counts, and why a figure looks wrong
+
+**What it is (2026-12-01).** *Usage* (`/admin/usage`) is an Admin page,
+reached from the sidebar's Admin section: every platform admin sees it,
+nobody else does, and there is nothing to grant (it is not a module). A
+non-admin who opens the address gets a 404. One tab per module, each with
+tiles, spend per day, breakdowns by feature, person and project, and the
+most expensive uses.
+
+**Where each tab's numbers come from** (`lib/admin/usage.ts`). Several
+modules share one Anthropic key, so the Anthropic Console cannot say which
+module spent what; each tab reads what its module already records.
+
+| Tab | Source | What one "use" is |
+|---|---|---|
+| Knowledge Base | `ai_usage_events`, from 2026-12-01 | A call: a question is two or three (re-sort, answer, follow-up rewrite), a search one; each sync's embeddings one row |
+| Freeze Protection | `ai_usage_events`, from 2026-12-01 | A call: one per schedule imported |
+| Cost Intelligence | `cip_run_events` `step_cost`, all history | A run, its steps summed; *feature* is the workflow |
+| Building Automation | Finished `bas_report_runs` and `bas_trend_summaries`, all history; Analyze tab questions in `ai_usage_events` from 2026-12-01 | A report run, a trend summary, or an Analyze question (its plan and summary calls together) |
+
+A scheduled report run is listed under the report's owner. A report's
+planner questions are inside the run's cost and are not recorded again.
+
+| You see | Why, and what to do |
+|---|---|
+| No KB, FP or Analyze spend before 2026-12-01 | Those calls were not recorded before then. Or `usage.record_failed` in the log: the write failed and was dropped (it never fails the question or import) |
+| *N calls used a model with no price* | A model override (`KB_ANSWER_MODEL`, `KB_RERANK_MODEL`) or a new model is not in `USAGE_PRICES` in `lib/usage/pricing.ts`. Add its row; past rows stay without dollars |
+| The total differs from the Anthropic Console | The Console counts every module on the key, plus anything outside the platform (the change-order classifier runs in `phb-co-engine` and is not here). A large gap within one tab means calls that do not record - each KB, FP and Analyze call records right after its API response |
+| Embedding spend looks off | `text-embedding-3-small` is priced at OpenAI's list price ($0.02 per million tokens). If the Azure invoice says otherwise, correct that row |
+| A call says *No single project* | KB: the question searched the whole library, or several projects. FP: the page that sent it predates this change. Analyze: questions are not tied to one building |
+| *The platform (no person)* | A call with nobody signed in (a sync started by the schedule), or a person since deleted |
+| Cost Intelligence or BAS Reports here disagrees with that module's own Usage page | The BAS Reports page shows only runs the viewer may see and counts reports alone; this tab is everyone's, and adds trend summaries and Analyze. Cost Intelligence reads the same events, so a difference there is a defect |
+
 ## Knowledge Base: what to ask IT for
 
 Three requests, in order of need. Vitis Technologies owns Azure and Entra.
