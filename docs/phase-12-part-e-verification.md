@@ -251,7 +251,7 @@ nothing live was changed in finding it; STOP is still in place.
 | Image | `phb-co-engine:part-e-shadow-a152a99` (engine `main` at #22), digest `sha256:d8454837932cc97d6e6546600d6483434522edb7340b75a3a37b537c1459e088` |
 | Image, collector fixed | `phb-co-engine:part-e-shadow-8050212` (engine `main` at #23), digest `sha256:9c7c6d54d20ad8aa8bda36e254917b5c73c683a2ae19e82cc14aec5bfacf188b`, built 2026-12-02 18:14 UTC (registry run `ch9e`). Pulled and run the same day: `phb-co-engine image OK`, and the collector's import resolves to `/app/tests/shadow_intake_replay.py`. Deployed by the owner; the date goes beside the first clean batch |
 | `enableCoShadow` deployed | 2026-12-01, before 15:45 UTC (the first feed execution; inferred from it) |
-| First clean batch | Not yet. The 2026-12-01 batch is not counted. It came from the same run that stopped the window by writing STOP, and the collector could not score it (above) |
+| First clean batch | Not yet, as of 2026-12-03: neither 2026-12-02 nor 2026-12-03 is day one (*Week 1*, below). The 2026-12-01 batch is not counted. It came from the same run that stopped the window by writing STOP, and the collector could not score it (above) |
 
 ---
 
@@ -265,6 +265,150 @@ days, cost from the budget's actuals.)*
 
 ### Week 1
 
+**2026-12-02 and 2026-12-03 - two days of reports, and neither is day
+one.** Read on 2026-12-04 from the copy's own records (`captures/`,
+`snapshots/`, `batches/`, `intake/`, `reports/20261203-230019.md`,
+`reports/WINDOW.md`), not from the job logs.
+
+| | 2026-12-02 | 2026-12-03 |
+|---|---|---|
+| Feed executions that ran a pass | three, the first at 20:45 UTC (the first after the owner's deployment of `part-e-shadow-8050212` and the removal of STOP; the time of each is inferred from this execution) | twelve, hourly from 11:45 to 22:45 UTC |
+| Snapshots | none | `20261203-1245` (taken 12:49 UTC) and `20261203-1745` (17:50) |
+| The laptop's runs (`run_summary.md` modified) | 18:01:06Z, before the first feed pass | 13:29:41Z and 18:00:55Z, each after a snapshot |
+| New items captured | 0 | 0 |
+| Batches built | the three stability reruns of each FAIL item, 21:45 UTC, on the 2026-12-01 snapshot | none |
+| Collector runs | 21:00, 23:00 | 16:00, 21:00, 23:00 |
+
+**The ruling, against plan § 8.** The floor counts from *the first clean
+batch (a batch whose items were all captured before the laptop's run, with
+a snapshot that preceded it)*.
+
+- **2026-12-02 is not day one.** No snapshot was taken that day, and the
+  first feed pass ran two and three quarter hours after the laptop's run.
+- **2026-12-03 is not day one.** Both snapshots preceded a laptop run, and
+  the feed captured no item on either side of them: no reply reached the
+  mailbox's queue, so no batch was built. A snapshot with no batch is not a
+  clean batch.
+- **The intake replay failure decides neither day.** The definition is the
+  classifier's batch. The failure is its own entry below and counts against
+  a different exit condition (the cloud path running unattended, every
+  execution accounted for).
+- **Every one of the 29 items scored so far is from the 2026-12-01 batch**,
+  which the day-one table already sets aside, and every not-comparable line
+  in the report says so: *captured after the laptop's run (race window)*.
+
+So the first clean batch is still to come, and it waits on mail: the first
+weekday on which a vendor's or a PM's reply is captured after a 12:45 or
+17:45 UTC snapshot and before the laptop's run. **[observed]** for the
+facts in the table; the ruling is a reading of § 8 and is the owner's to
+overrule.
+
+**`WINDOW.md` says "laptop run days seen: 2", and that is not the floor's
+count.** The collector adds a day whenever `run_summary.md` shows a new
+date; it does not ask whether a clean batch has happened. The floor's count
+on 2026-12-03 is **zero**. Reported here as a finding in the instrument,
+not fixed: the line should read from the first clean batch, and until it
+does this record is the count.
+
+**The report's totals (2026-12-03 23:00 UTC, run
+`phbplat-prod-co-shadow-collect-29938980`).** 29 items scored, none
+synthetic. Rows: equivalent 196, not judged 14, more cautious 4, divergence
+15, FAIL 3 (on two items), STOP 0, unstable 0. Spec drift none. Live items
+changed during the day's reads: 0. The laptop was not silent.
+
+**The intake replays failed on a flag name, and the fix is `phb-co-engine`
+#24.** The collector of 2026-12-02 21:00 UTC replayed the two attempts it
+had pending, `CCHMC 254` 01 and `ZZ FLOW2 PR-03` 01, and both ended
+`ENGINE FAILED`, exit 2, in under a second:
+`run_workflow.py: error: unrecognized arguments: --managed-identity-client-id`.
+The instrument (`tests/shadow_intake_replay.py`) passed the managed
+identity under the name every other entry point in that repository uses;
+the engine's own parser calls it `--graph-identity-client-id`. The engine
+never ran. No suite caught it because each one gives the replay a fake
+engine or a local store, where the Graph arguments are never built.
+**[observed]**: the two records in `intake/<CO>/replays/01.json`.
+
+- **Nothing was replayed after 2026-12-02 21:00.** The four later
+  collector runs list no replay. The instrument skips any attempt that has
+  a record, so the two failures were printed again in every report and
+  never retried.
+- **Nothing is lost.** The replay reads the copy, not the live tree: both
+  COs' inputs and the laptop's attempt artifacts were captured on
+  2026-12-01 and are in `intake/<CO>/inputs` and `attempts/01`. #24 treats
+  a record whose command the parser refused as still pending, so both
+  replay on the first collector run of the next image, each in a new
+  timestamped batch beside the tree the refused run left.
+- **`ZZ FLOW2 PR-03` attempts 02 to 04 stay `NOT REPLAYED`**, and that is
+  the instrument's rule, not this fault: one intake file was captured for
+  four attempts. Attempts 02 to 04 were the laptop scrubbing the same
+  intake again (04 is the SharePoint rewrite of 2026-12-01, above), and the
+  instrument reaches attempt NN only by adding an NNth intake file. The
+  path table counts this CO as *a second intake for a CO already scrubbed*
+  observed; it has not been replayed, and the path is not covered by it.
+- **The fix is in the caller and is held by a test that runs the replay's
+  own command through the real engine** as a subprocess, to the engine's
+  report-directory fence and no further. A scorer or instrument fix does
+  not reset the count (§ 8), and there is no count yet to reset.
+
+**A second gap, found while answering whether the replays could be re-run:
+the laptop's attempt for a CO that passes Gate A is never captured.**
+`CCHMC Temp Lab CD` is the window's first real intake. Its inputs were
+captured at 2026-12-02 20:45 UTC, before any scrub; the laptop scrubbed it
+at 13:29 UTC on 2026-12-03 as complete; the flows transferred it between
+13:37 and 13:40 (the file times under `CO In Progress/CCHMC Temp Lab CD/`),
+and the attempt folder is now `CO In Progress/<CO>/AI FILES/01`. The
+hourly feeds from 13:45 to 16:45 each recorded the CO (16:45's record
+places it in `3 - Ready for Vendor Pricing`) and stored no attempt, and
+the capture reads attempts only under the three intake buckets. So the copy holds this
+CO's inputs and state and no laptop attempt, the replay never listed it as
+pending, and **no report mentions it**. `CCHMC 254` was captured only
+because its attempt was still in the bucket on 2026-12-01.
+
+- The laptop's side is not lost: it is in the live tree, under a folder the
+  reader's grant covers. Nothing in the copy can be compared until the
+  capture reads it from there.
+- Not fixed in #24. It is a change to what the reader reads in the live
+  tree, and it is the owner's to approve first. Until it is made, a
+  complete CO is replayed only if the feed happens to run in the minutes
+  between the scrub and the transfer - on this evidence, never - and the
+  intake half sees returned-for-info COs only.
+
+**[observed]** for the folder contents and times; that the transfer is why
+the bucket had no `01` at 13:45 is inferred from them.
+
+**The pattern the report flags, `no_unique_match` x3: honest declines,
+nothing moved.** The three are the more-cautious rows on
+`P&G SHARC Laser Exhaust [MW4PR19M]`, `Reminder ... 10-09-2026 [CAMzoE+o]`
+(CCHMC RFI 250) and `ZZ-PMTEST-0001`.
+
+- **The prompt is the one Part D measured.** The pass ran
+  `prompt_version 2026-10-29.6` (`batches/20261201-154519/pass.json`), the
+  version in the image's constants, and the collector reports no spec
+  drift.
+- **Each decline is the prompt's own instruction.** `match.md`: *"Never a
+  key that is not in the block ... a change order that is not on the
+  tracker cannot be filed against, and null sends the reply to a person"*
+  and *"Decline when no key fits"*. In all three the change order the
+  laptop filed against was not offered: the scorer's own not-comparable
+  lines say `P&G|SHARC Laser Exhaust` and `CCHMC|RFI 250` are closed or
+  cancelled in today's tracker and `ZZ-PMTEST PR-99` is on no row. Each
+  decline names the change order it could not find and the nearest open
+  key it rejected.
+- **Two of the three are the same two items Part D recorded** on
+  2026-10-29 (`docs/phase-12-part-d-verification.md`, *The two
+  not-comparable matches*): the same emails, the same closed COs, the same
+  decline. The third is a test item whose CO never existed (below).
+- **Why it reads as a pattern.** The line counts decline codes among the
+  more-cautious rows, and the 2026-12-01 batch is the mailbox's whole
+  archive scored against today's tracker, where an old reply's CO is
+  usually closed. A moved prompt would show as declines on COs that **are**
+  open today; there is none. The same code is on nine of the pass's 29
+  items, each for a change order that is not on the open list.
+
+**[observed]** for the version, the prompt text and the three declines;
+that the two COs are closed is the scorer's reading of the snapshot's
+tracker and Part D's, not re-read by hand here.
+
 *(Week 2 and on: one section for each week the window stays open past the
 floor - a path not yet covered, a FAIL not yet explained, a count reset.)*
 
@@ -276,6 +420,72 @@ floor - a path not yet covered, a FAIL not yet explained, a count reset.)*
 what it turned out to be - unstable, scorer, bar, a named divergence added
 by decision, a container defect fixed with its restart, or the laptop's own
 defect - and the record pointer.)*
+
+### The two FAIL items of the 2026-12-01 batch: the "laptop" answer is not a classifier's
+
+`2026-07-16 - TEST Fix2 drain verify A [ZZ FIX2 DT-01] 125455` and
+`ZZ-PMTEST-0001`. Bar: the PM completeness first-check, exact. Laptop `pm`,
+container `vendor` on both; on the first item the label row fails with it
+(laptop `pm_completeness`, container `other`). Stability: four runs each
+(the pass and three reruns on 2026-12-02 21:45 UTC), **equivalent,
+self-consistent**. Read on 2026-12-04 from the two item folders in the
+copy.
+
+**What they are.** Neither result was produced by the laptop's classifier.
+Both are files written by hand in July to test Flow 2, and both say so:
+
+- `ZZ-PMTEST-0001` (2026-07-15): the body is *"FAKE TEST ITEM - Flow 2
+  pm_completeness branch test"*; the result's reasoning is *"FAKE TEST -
+  simulated pm_thread index match for Flow 2 branch verification"* and its
+  match is *"conversation_id matched fake pm_thread entry"*. The request's
+  conversation id is the literal `ZZFAKECONVID-FLOW2-BRANCH-TEST`.
+- `ZZ FIX2 DT-01` (2026-07-16): the result's reasoning is *"Synthetic
+  result written directly by Claude at Alex's direction; no classifier
+  run"* and its match is *"synthetic CO name, no real pm_thread index
+  entry"*. Its request file is a five-field note with no conversation id
+  and no `from_email`.
+
+Both results claim `method: pm_thread_index`. No `pm_thread` entry for
+either name or for that conversation id is in any of the four snapshots
+(20 entries on 2026-12-01, 21 since). Both items sit in
+`Change Order Step 2/_archive/_orphans`.
+
+**Why the container answered `vendor`.** It applied the rule the results
+only claimed. The first-check is an exact conversation-id match against the
+`pm_thread` index, and there is no entry to match; the fallback needs the
+CO to be awaiting its PM, and neither CO exists. So both went down the
+vendor path and ended with a person: `needs_human` on every run.
+
+**Is it the internal-sender rule, or a misread? Neither.**
+
+- The internal-sender rule runs after the first-check and did not cause
+  the row. It did decide `ZZ-PMTEST-0001`'s label afterwards (`other` by
+  code, an internal sender), and the report already lists that under named
+  divergences, not as a failure. On `ZZ FIX2 DT-01` it had no sender to
+  read, so the model labelled the item `other`, and that is why its label
+  row is a FAIL and the other item's is not. That last step is inferred
+  from the request's shape and the container's reasoning, which names no
+  rule.
+- The container did not misread either email. Its notes describe each one
+  correctly: a staged test of a folder move, a fake PM reply for a change
+  order that is on no row.
+
+**What it turned out to be: the sample, not the container, the scorer or
+the bar.** The scorer compared the container with a result file that no
+classifier wrote and that asserts a match its own text says was simulated.
+The bar is right; a real `pm_thread` reply that the container sent down the
+vendor path would be a defect, and the nine other PM completeness items in
+the same batch all came out `pm` on both sides. No prompt or code changes
+on this, and nothing is tuned toward the two files.
+
+**Open, and the owner's:** § 8 lists what a FAIL may be explained as
+(*unstable, scorer, bar, named divergence added by decision, or a
+container defect fixed*), and a laptop result that is not a classifier's
+is none of those words. Part D met the same thing at D0 and excluded three
+captured answers with evidence. The same exclusion here needs the owner's
+line in this record; until it is written the two items stay as FAIL rows
+in every report, and the exit condition *every FAIL explained, none open*
+is not met for them.
 
 ---
 
