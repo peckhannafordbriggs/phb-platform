@@ -48,10 +48,10 @@ import {
   type PointComparison,
   type PointHistory,
 } from "./types";
+import { resolveInterval } from "./coverage";
 import {
   SPACING_TOLERANCE,
   breakThresholdS,
-  expectedInterval as resolveExpectedInterval,
   summariseBreaks,
   type ExpectedInterval,
   type SpacingSummary,
@@ -2531,15 +2531,29 @@ export async function getPointExplorer(
 
     // --- what this point is expected to do, and where it did not ----------
     //
-    // interval.ts: Workbench's interval, else the range's own even spacing,
-    // else the scheduler's stored measurement, else none; a break is a gap
-    // over twice that, or over four hours with none.
-    const expected = resolveExpectedInterval({
+    // coverage.ts, the one rule this page shares with the reports and the
+    // trend summary: Workbench's interval, else the range's own even
+    // spacing, else the scheduler's stored measurement, else none - and none
+    // too for a point that logs on change whatever interval is declared for
+    // it. A break is a gap over twice the interval; with no interval the
+    // rows below are quiet spells over four hours, listed and never counted
+    // as missing.
+    const periodS = (to.getTime() - from.getTime()) / 1000;
+    const expected = resolveInterval({
       enteredS: selectedPoint.collection_interval_s,
-      range: series.spacing,
       storedMeasuredS: selectedPoint.measured_interval_s,
+      spacing: series.spacing,
+      readings: stats.readings,
+      periodS,
     });
     const breakRows = await breaksOver(tx, pointId, from, to, expected.breakThresholdS);
+    // What the collector recorded as lost inside the range: holes for every
+    // point, and the only holes a point with no interval can have.
+    const recordedGaps = await tx.$queryRaw<Array<{ gap_start: Date; gap_end: Date }>>`
+      SELECT gap_start, gap_end
+      FROM bas_data_gaps
+      WHERE point_id = ${pointId} AND gap_end > ${from} AND gap_start < ${to}
+    `;
 
     // The same row Collection Health shows for this point: its horizon, with
     // where the capacity and the interval behind it came from.
@@ -2598,10 +2612,12 @@ export async function getPointExplorer(
         row: line.row,
         series: loaded,
         axis: line.axis,
-        expected: resolveExpectedInterval({
+        expected: resolveInterval({
           enteredS: line.row.collection_interval_s,
-          range: loaded.spacing,
           storedMeasuredS: line.row.measured_interval_s,
+          spacing: loaded.spacing,
+          readings: loaded.stats.readings,
+          periodS,
         }),
       });
     }
@@ -2623,6 +2639,7 @@ export async function getPointExplorer(
       dataGaps,
       expected: expected as ExpectedInterval | null,
       breakRows,
+      recordedGaps,
       history: history as HistoryRow | null,
       comparisons,
       comparisonNotes,
@@ -2667,6 +2684,7 @@ export async function getPointExplorer(
     rangeToMs,
     earliestMs: result.extent?.earliest?.getTime() ?? null,
     expectedS: expected.seconds,
+    recordedGaps: (result.recordedGaps ?? []).map((g) => ({ start: g.gap_start.getTime(), end: g.gap_end.getTime() })),
   });
 
   // Out of what the quantity can physically read: the reports' own table

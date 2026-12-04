@@ -61,7 +61,7 @@ describe("the stats, on a real week: points_RoomT, 20-27 August 2026, with the -
   const readings = ROOM_T.readings.filter(([ms]) => ms >= from && ms < to) as Array<[number, number]>;
   const samples: TrendSample[] = readings.map(([ms, v]) => ({ tsMs: ms, value: v }));
   const values = readings.map(([, v]) => v);
-  const breaks = summariseBreaks({ breaks: [], rangeFromMs: from, rangeToMs: to, earliestMs: from });
+  const breaks = summariseBreaks({ breaks: [], rangeFromMs: from, rangeToMs: to, earliestMs: from, expectedS: 300 });
   const stats = computeTrendStats({
     pointName: "points_RoomT",
     unit: "fahrenheit",
@@ -131,7 +131,7 @@ describe("the stats, on a real week: points_RoomT, 20-27 August 2026, with the -
     expect(stats.longestFall!.hours).toBeLessThan(24);
     expect(stats.flags.outOfRange).toMatchObject({ lowest: -40, physicalMin: 35 });
     expect(stats.flags.stuck).toBeNull();
-    expect(stats.breaks).toEqual({ expected: "Reports about every 5 min (measured)", count: 0, longestHours: null, missingPercent: 0 });
+    expect(stats.breaks).toEqual({ expected: "Reports about every 5 min (measured)", count: 0, longestHours: null, missingPercent: 0, judged: true, quietSpells: 0 });
   });
 
   it("finds a sustained rise on a smoothed series, so one noisy reading cannot cut it in two", () => {
@@ -163,6 +163,7 @@ function packet(over: Partial<TrendFacts> = {}): TrendFacts {
       expected: "Reports about every 5 min (measured)",
       coveredPercent: 100,
       coverageBasis: "interval trend",
+      recordedLossPercent: 0,
       reportsMinimumCoveredPercent: 80,
       collectionBreaks: 0,
       longestBreakHours: null,

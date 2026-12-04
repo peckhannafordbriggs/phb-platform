@@ -29,9 +29,25 @@
  * file keeps it: the measured value lives in its own column and is never
  * written into collection_interval_s.
  *
- * A BREAK is a gap longer than twice the expected interval; with no expected
- * interval, a gap longer than four hours.
+ * A BREAK is a gap longer than twice the expected interval. In a break the
+ * last reading speaks for ONE more interval, and from there to the next
+ * reading nothing is known: that stretch is a hole, and it is what "missing"
+ * means everywhere - on this page, in the trend summary and in the health
+ * reports (coverage.ts, which builds on `isBreak` and `knownUntil` below).
+ *
+ * WITH NO EXPECTED INTERVAL SILENCE ALONE IS NEVER A HOLE (2026-12-04). A
+ * point that logs on change may simply not have changed, so nothing can say
+ * a quiet spell is missing data, and its coverage is NOT JUDGED rather than
+ * called complete. The page still breaks the drawn line across a silence of
+ * more than four hours and lists those quiet spells - a line drawn straight
+ * across two days asserts values nobody recorded - but it no longer counts
+ * them as missing. Only what the collector RECORDED as lost (bas_data_gaps)
+ * is. Until that day a quiet spell over four hours was "missing" here and
+ * was held as a value without limit in the reports, so one point was 4%
+ * missing on the page and 100% covered in the report.
  */
+
+import { clip, totalMs, type Span } from "./spans";
 
 /** The collector's spacing rule, mirrored exactly (phb-bas, collector/sync.py). */
 export const SPACING_MIN_GAPS = 10;
@@ -127,9 +143,38 @@ export function expectedInterval(input: {
   return { seconds, source, spacing, breakThresholdS: breakThresholdS(seconds) };
 }
 
-/** A gap longer than this is a break: twice the expected interval, or four hours with none. */
+/**
+ * A gap longer than this breaks the drawn line and is listed: twice the
+ * expected interval, or four hours with none. With an interval that gap is a
+ * break in the data; with none it is a quiet spell (file comment).
+ */
 export function breakThresholdS(expectedS: number | null): number {
   return expectedS === null || expectedS <= 0 ? NO_INTERVAL_BREAK_S : BREAK_INTERVAL_MULTIPLE * expectedS;
+}
+
+/**
+ * Is a silence of `gapMs` a BREAK in the data of a point expected every
+ * `expectedS` seconds? Longer than twice the interval; and with no expected
+ * interval, never - silence alone is not a hole.
+ */
+export function isBreak(gapMs: number, expectedS: number | null | undefined): boolean {
+  return expectedS !== null && expectedS !== undefined && expectedS > 0 && gapMs > BREAK_INTERVAL_MULTIPLE * expectedS * 1000;
+}
+
+/**
+ * How far a reading at `t` speaks for its point when the next reading - or
+ * the end of what is being looked at - is at `next`. Across an ordinary gap,
+ * all the way. In a break, one expected interval: the half hour after the
+ * last reading of a 30-minute trend would have passed without a reading
+ * anyway. With no expected interval, until the next reading.
+ *
+ * THE ONE PLACE THE HOLD IS DECIDED. The reports' sample-and-hold
+ * (coverage.ts `heldSpans`), the coverage figure and `summariseBreaks` all
+ * call it, which is what keeps a report from carrying a value across a
+ * stretch the page calls missing.
+ */
+export function knownUntil(t: number, next: number, expectedS: number | null | undefined): number {
+  return isBreak(next - t, expectedS) ? Math.min(next, t + (expectedS as number) * 1000) : next;
 }
 
 /**
@@ -202,15 +247,24 @@ export const BREAKS_LISTED_LIMIT = 1000;
 export const BREAKS_SHOWN_FIRST = 5;
 
 export interface BreaksSummary {
-  /** Every break by the definition above, whatever the list holds. */
+  /** Every break by the definition above - or, when `judged` is false, every quiet spell - whatever the list holds. */
   count: number;
   longestHours: number | null;
-  /** The share of the period with no readings, 0 to 1, clipped to the range. */
+  /**
+   * The share of the period that is a hole, 0 to 1, clipped to the range.
+   * When `judged` is false this is only what the collector recorded as lost.
+   */
   missingShare: number;
   /** The period the share is of: the range, from the point's first reading if that is later. */
   periodHours: number;
   /** Chronological, at most BREAKS_LISTED_LIMIT. */
   breaks: TrendBreak[];
+  /**
+   * False when the point has no expected interval (2026-12-04): the rows are
+   * quiet spells, not breaks, nothing can say how complete the trend is, and
+   * the page says "not judged" in place of a percentage.
+   */
+  judged: boolean;
 }
 
 /**
@@ -222,11 +276,20 @@ export interface BreaksSummary {
  * data begins. Each break is clipped to the range: a break that began before
  * it counts only from the range start.
  *
- * What is MISSING in a break is its length less one expected interval: a
- * 2-hour gap on a 30-minute point is three readings, an hour and a half, not
- * two hours - the half hour after the last reading would have passed anyway.
- * With no expected interval the whole gap counts. The break's own length, the
- * one the list and "longest" show, is the gap between the two readings.
+ * What is MISSING in a break is its HOLE: from one expected interval after
+ * the last reading (`knownUntil`) to the next reading. A 2-hour gap on a
+ * 30-minute point is three readings, an hour and a half, not two hours - the
+ * half hour after the last reading would have passed anyway. The break's own
+ * length, the one the list and "longest" show, is the gap between the two
+ * readings. Stretches the collector recorded as lost (`recordedGaps`) are
+ * holes too, counted once where they overlap a break.
+ *
+ * WITH NO EXPECTED INTERVAL the rows are quiet spells, none of them is a
+ * hole, `judged` is false, and the share is only the recorded gaps
+ * (2026-12-04; the whole gap counted as missing before). This is the same
+ * arithmetic coverage.ts does over every reading for the reports, done here
+ * over the break rows the page asks the database for;
+ * tests/bas-coverage.test.ts holds the two to each other.
  */
 export function summariseBreaks(input: {
   breaks: ReadonlyArray<{ fromMs: number; toMs: number; ongoing?: boolean }>;
@@ -234,22 +297,27 @@ export function summariseBreaks(input: {
   rangeToMs: number;
   /** The point's first reading ever, or null when it has none. */
   earliestMs: number | null;
-  /** The expected interval in seconds; one of it is not missing time. Null: none. */
+  /** The expected interval in seconds. Null or absent: none, and nothing is judged. */
   expectedS?: number | null;
+  /** Stretches the collector recorded as lost (bas_data_gaps) that touch the range. */
+  recordedGaps?: readonly Span[];
 }): BreaksSummary {
-  const expectedMs = (input.expectedS ?? 0) * 1000;
-  const periodFrom = input.earliestMs === null ? input.rangeFromMs : Math.max(input.rangeFromMs, input.earliestMs);
-  const periodMs = Math.max(0, input.rangeToMs - periodFrom);
+  const expectedS = input.expectedS ?? null;
+  const judged = expectedS !== null && expectedS > 0;
+  const periodFrom = input.earliestMs === null ? input.rangeFromMs : Math.min(input.rangeToMs, Math.max(input.rangeFromMs, input.earliestMs));
+  const period: Span = { start: periodFrom, end: input.rangeToMs };
+  const periodMs = Math.max(0, period.end - period.start);
   const ordered = [...input.breaks].sort((a, b) => a.fromMs - b.fromMs);
 
-  let missingMs = 0;
   let longestMs = 0;
+  const holes: Span[] = [...(input.recordedGaps ?? [])];
   for (const b of ordered) {
     longestMs = Math.max(longestMs, b.toMs - b.fromMs);
-    const from = Math.max(b.fromMs, periodFrom);
-    const to = Math.min(b.toMs, input.rangeToMs);
-    if (to > from) missingMs += Math.max(0, to - from - expectedMs);
+    // The hole of a break. For a quiet spell - no interval, or a gap that is
+    // not a break - `knownUntil` holds to the next reading and this is empty.
+    holes.push({ start: knownUntil(b.fromMs, b.toMs, expectedS), end: b.toMs });
   }
+  const missingMs = periodMs === 0 ? 0 : totalMs(clip(holes, period));
 
   return {
     count: ordered.length,
@@ -262,6 +330,7 @@ export function summariseBreaks(input: {
       hours: (b.toMs - b.fromMs) / 3_600_000,
       ...(b.ongoing === true ? { ongoing: true } : {}),
     })),
+    judged,
   };
 }
 
@@ -280,10 +349,34 @@ export function formatShare(share: number): string {
 }
 
 /**
+ * Why a point's coverage is not judged, in a clause: it logs on change, or
+ * there are too few readings to measure an interval.
+ */
+export function describeNotJudged(expected: ExpectedInterval): string {
+  return expected.spacing === "uneven"
+    ? "this point logs on change, so a quiet spell is not a gap"
+    : "too few readings to measure an interval, so a quiet spell cannot be told from a gap";
+}
+
+/**
  * The summary line: "12 breaks, longest 3.2 h, 4% of the period missing".
  * No breaks: "No breaks — every gap is within 1 h".
+ *
+ * With no expected interval (2026-12-04) the rows are quiet spells and the
+ * line says so: "6 quiet spells over 4 h, longest 14.0 h — not counted as
+ * missing: this point logs on change, so a quiet spell is not a gap", with
+ * what the collector recorded as lost after it when there is any.
  */
 export function describeBreaks(summary: BreaksSummary, expected: ExpectedInterval): string {
+  if (!summary.judged) {
+    const lost = summary.missingShare > 0 ? `; ${formatShare(summary.missingShare)} of the period is inside gaps the collector recorded` : "";
+    if (summary.count === 0) return `Coverage not judged — ${describeNotJudged(expected)}${lost}`;
+    const longest = summary.longestHours === null ? "" : `, longest ${formatBreakHours(summary.longestHours)}`;
+    return (
+      `${summary.count.toLocaleString("en-US")} quiet spell${summary.count === 1 ? "" : "s"} over ${formatInterval(expected.breakThresholdS)}${longest}` +
+      ` — not counted as missing: ${describeNotJudged(expected)}${lost}`
+    );
+  }
   if (summary.count === 0) return `No breaks — every gap is within ${formatInterval(expected.breakThresholdS)}`;
   const longest = summary.longestHours === null ? "" : `, longest ${formatBreakHours(summary.longestHours)}`;
   const share = formatShare(summary.missingShare);

@@ -4873,3 +4873,99 @@ the old point, its label and its findings goes dead. Skip the re-check and a
 double click merges a removed point, or a dismissed pair is merged anyway.
 Write a second gap and every gap total counts the office's loss twice.
 Delete trend summaries and the Usage page under-reports what was spent.
+
+## 103 · One coverage rule for the reports, the point page and the trend summary: no value is carried across a hole, and a point nobody can judge is "not judged", never 100%
+
+**The decision (2026-12-04).** Where a point's value is known, what a hole
+is, and what its trend coverage is are answered in one pure file,
+`lib/modules/bas/coverage.ts`, built on two functions in `interval.ts`
+(`isBreak`, `knownUntil`). The health reports, Point Explorer's Data health
+tile and the *Explain this trend* card all read it. A point with an expected
+interval - entered in Workbench, else measured from the period's own
+readings, else the scheduler's stored measurement - has a **break** wherever
+it is silent for more than twice that interval; in a break the last reading
+speaks for one more interval and the rest is a **hole**. A point with no
+interval holds its value across silence, loses only what the collector
+recorded as lost (`bas_data_gaps`), and its coverage is **not judged**.
+
+**What it replaced.** Three rules. The reports engine read only the entered
+and the stored interval, computed coverage in SQL with a hold of three
+intervals, and took every other point to log on change: value held without
+limit, 100% covered. Point Explorer measured the interval from the readings
+on screen and broke at two intervals, or four hours with none, and counted
+all of a quiet spell as missing. The trend summary took the page's interval
+and the engine's hold. So one point could be 4% missing on the page, 100%
+covered in the report and both in the summary. The case that exposed it
+(PR #148) was a point with nothing entered and nothing stored yet - every
+point of a newly added station: the engine carried Tuesday's last value
+across a five-day hole and Data Health read *Good*.
+
+**Why one rule and not three made to agree.** Because they had been "made to
+agree" before, by a comment. The engine's sample-and-hold now has no hold of
+its own: `segments` asks `heldSpans` for the stretches and attaches values,
+and there is no other way for a question to read a value in time. The
+page's missing share is the same arithmetic over the break rows it already
+asks the database for, and `tests/bas-coverage.test.ts` holds the two to
+each other over two hundred series with holes.
+
+**Why the page's threshold and not the engine's.** The owner's instruction
+was the page's, and it is the better number: three intervals let a 15-minute
+trend miss two readings in a row without anybody saying so. The consequence
+is small and is stated wherever it shows - a two-day hole reads 71% covered
+where it read 72%.
+
+**Why "not judged" and not a number.** A point that logs on change may sit
+at one value for a week. Calling that 100% covered claims something nobody
+checked; calling it a hole is a false alarm on every setpoint in the
+building. So it is neither: the value holds, so the questions that read it
+still run exactly as they did, and the report says, once under Data Health
+and once in the Point Inventory, how many points could not be judged and
+why. The 80% floor is applied to what such a point can at most have - the
+period less the recorded losses - so a point the collector recorded as
+mostly lost still fails it, as before.
+
+**Why the logs-on-change test moved into the rule, and gained a condition.**
+The reports already overrode a declared interval when a point recorded half
+as many readings again as it allows (the office's damper and static points:
+900 s declared, 1,454 uneven readings in a week). The page did not, and
+called every quiet spell on those points a break. One rule means the page
+reads them the same way now. The condition added is that the readings are
+not evenly spaced: an interval trend with a wrong number entered is not a
+point that logs on change, and treating it as one would stop judging it at
+all.
+
+**Why Data Health grew two findings instead of a status.** A point whose
+trend is under 80% and that is reporting again by the end of the period was
+invisible: not offline, not stale. It is a *Gaps in trend* row now; three or
+more on one station whose holes begin together are one *Collection gap*,
+for the reason a stop is one incident (§ 82, *Ten points that stop at the
+same minute are one finding*) - a collector outage on a
+334-point station is one event, not 334 rows. Gaps are clustered apart from
+stops so that no existing incident's subject, and therefore no fingerprint,
+moves. A point with gaps is **not** excluded from the equipment questions as
+a dead sensor is: its readings are good where it has them, the holes are
+judged by nobody, and the spec's 80% rule decides whether what is left is
+enough and says the figure.
+
+**Why Not Monitored when nothing can be judged.** With no finding and not
+one point whose silence can be told from a hole, *Good* would be a statement
+about nothing. *Watch* would be an alarm about nothing. *Not Monitored*
+is the status the report already has for "this could not be checked", and
+it does not move the building status.
+
+**What did not change, on purpose.** Every number in
+`analysis/thresholds.ts`; the 80% floor; the stale rule; the flat and range
+tables; `fingerprintOf`. A finished report renders from its stored document,
+and every new field on a document is optional, so an old run prints as it
+did. No schema change: the trend summary's prompt version went from 3 to 4,
+which is the cache key, so a stored summary written from the old facts is
+never served.
+
+**What breaks if you undo it.** Give the engine a hold of its own again and
+a newly added station is 100% covered across whatever it missed, with
+Action Needed findings built on one carried reading - the fixture in
+`tests/bas-reports-coverage-fixture.ts` produces two. Count a quiet spell as
+missing and every setpoint is a data problem. Call a not-judged point
+covered and Data Health says *Good* about trends nobody could check.
+Cluster gaps with stops and an incident that has been open for three weeks
+reads *New*. Fifteen mutations, each of these among them, fail a named test.

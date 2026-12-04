@@ -40,13 +40,14 @@ export interface Evidence {
 export interface IncidentPoint {
   pointId: string;
   name: string;
-  issueCode: "offline" | "stale";
+  /** `gaps` since 2026-12-04: a member of a collection gap, a hole that ended. */
+  issueCode: "offline" | "stale" | "gaps";
   issue: string;
   actual: string;
   expected: string;
   duration: string;
   when: string;
-  /** The point's last reading, UTC ms. */
+  /** The point's last reading, UTC ms; for a gap, the instant its longest hole began. */
   lastAt: number;
 }
 
@@ -98,10 +99,30 @@ export interface PointSeries {
   equipmentId: string | null;
   equipmentName: string | null;
   stationId: string;
-  /** Declared interval, seconds; null is a change-of-value trend. */
+  /**
+   * The EXPECTED interval, seconds (coverage.ts `resolveInterval`): entered
+   * in Workbench, else measured from this period's readings, else the
+   * scheduler's stored measurement. Null when the point has none - it logs
+   * on change, or has too few readings to measure.
+   */
   intervalS: number | null;
-  /** Fraction of the period covered, 0..1, from the SQL. */
+  /**
+   * Share of the period in which a value is known, 0..1 (coverage.ts).
+   * JUDGED only when `coverageJudged` is true. For a point with no expected
+   * interval it is an upper bound - the period less what the collector
+   * recorded as lost - used for the 80% floor and never printed as a figure.
+   */
   coverage: number;
+  /** False when silence could not be judged: the point has no expected interval. */
+  coverageJudged: boolean;
+  /** Why there is no expected interval, when there is none. */
+  noInterval: "logs_on_change" | "too_few_readings" | null;
+  /** Share of the time since the point's first reading that is a hole, 0..1: what Data Health judges. */
+  missingShare: number;
+  /** Total hole time since the point's first reading, ms. */
+  holeMs: number;
+  /** The longest hole, or null when there is none. */
+  longestHole: Interval | null;
   /** The value at the period start, from the last reading before it. */
   carryIn: number | null;
   carryInAt: number | null;
@@ -251,6 +272,13 @@ export interface InventoryDocument {
   occupancy: Array<{ stationName: string; kind: OccupancyKind; detail: string }>;
   pointsInScope: number;
   equipmentInScope: number;
+  /**
+   * How the points in scope divide by whether their trend coverage could be
+   * judged (2026-12-04): a point that logs on change, or has too few readings
+   * to measure an interval, is "not judged" and is never listed as covered.
+   * Absent on documents stored before that day.
+   */
+  coverage?: { judged: number; notJudged: number; logsOnChange: number; tooFewReadings: number; below: number };
   /**
    * Collected points with no role, per station, with at least one (2026-11-19).
    * No question judges their values; Data Health still checks they report.

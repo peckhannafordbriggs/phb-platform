@@ -4,8 +4,9 @@ import {
   HOUR_MS,
   busiestWindow,
   describeDuration,
-  holdMsFor,
   hourOfDayProfile,
+  intersect,
+  knownIntervals,
   normalise,
   persistence,
   segments,
@@ -37,6 +38,75 @@ export interface AnalysisContext {
   occupiedFor(unit: EquipmentUnit): Interval[] | null;
   /** The points on the unit's station, for a building-level role (outside air temperature). */
   stationPointsFor(unit: EquipmentUnit): PointSeries[];
+  /**
+   * Told of every point a question reads for a subject (2026-12-04), so the
+   * run can say how much of the period that question could judge
+   * (`ReadLog`). Optional: a function called on its own records nothing.
+   */
+  onRead?: ReadRecorder;
+}
+
+/** What a question read a point FOR: a unit, or for the overrides question the override point itself. */
+export interface ReadSubject {
+  key: string;
+  name: string;
+}
+
+export type ReadRecorder = (subject: ReadSubject, point: PointSeries) => void;
+
+/**
+ * How much of the period a question could judge (2026-12-04), stored on the
+ * question's metrics and printed under its answer when it is not all of it.
+ *
+ * For each subject, the share of the period in which EVERY point the
+ * question read on it had a known value - "known" by the coverage rule, so a
+ * hole in any one of them is time nothing was judged in, and a point that
+ * logs on change is known across its quiet spells. This is about the DATA,
+ * not the question's own conditions: a comfort question judges occupied
+ * hours only, but if the trend covers the whole week it could judge all of
+ * it. No figure in a finding counts time outside it.
+ */
+export interface PeriodJudged {
+  /** Subjects the question read points for. */
+  subjects: number;
+  /** How many of them had every point known for the whole period, to the nearest percent. */
+  full: number;
+  /** The least covered subject, in whole percent of the period; null when nothing was read. */
+  lowest: { name: string; percent: number } | null;
+}
+
+/** Several parts of one question (a comfort question judged per station) as one figure. */
+export function mergePeriodJudged(parts: ReadonlyArray<PeriodJudged | null>): PeriodJudged | null {
+  const present = parts.filter((p): p is PeriodJudged => p !== null);
+  if (present.length === 0) return null;
+  const lowest = present
+    .map((p) => p.lowest)
+    .filter((l): l is { name: string; percent: number } => l !== null)
+    .sort((a, b) => a.percent - b.percent || a.name.localeCompare(b.name))[0] ?? null;
+  return { subjects: present.reduce((s, p) => s + p.subjects, 0), full: present.reduce((s, p) => s + p.full, 0), lowest };
+}
+
+/** Collects what a question reads and works out `PeriodJudged` from it. */
+export class ReadLog {
+  private readonly subjects = new Map<string, { name: string; points: Map<string, PointSeries> }>();
+
+  readonly record: ReadRecorder = (subject, point) => {
+    const entry = this.subjects.get(subject.key) ?? { name: subject.name, points: new Map<string, PointSeries>() };
+    entry.points.set(point.pointId, point);
+    this.subjects.set(subject.key, entry);
+  };
+
+  summarise(range: Interval): PeriodJudged | null {
+    const periodMs = range.end - range.start;
+    if (this.subjects.size === 0 || periodMs <= 0) return null;
+    const rows = [...this.subjects.values()].map((s) => {
+      let known: Interval[] = [range];
+      for (const point of s.points.values()) known = intersect(known, knownIntervals(point, range));
+      return { name: s.name, percent: Math.round((totalMs(known) / periodMs) * 100) };
+    });
+    rows.sort((a, b) => a.percent - b.percent || a.name.localeCompare(b.name));
+    return { subjects: rows.length, full: rows.filter((r) => r.percent >= 100).length, lowest: rows[0] ?? null };
+  }
 }
 
 /**
@@ -67,12 +137,12 @@ export function pick(
     const usable = (p: PointSeries, role: string) => p.role === role && !ctx.excluded.has(p.pointId) && p.coverage >= floor;
     for (const role of roles) {
       const own = best(unit.points.filter((p) => usable(p, role)));
-      if (own !== null) return own;
+      if (own !== null) return read(unit, own, ctx);
     }
     if (options.station === true) {
       for (const role of roles) {
         const shared = best(ctx.stationPointsFor(unit).filter((p) => usable(p, role)));
-        if (shared !== null) return shared;
+        if (shared !== null) return read(unit, shared, ctx);
       }
     }
   }
@@ -81,7 +151,15 @@ export function pick(
 
 /** Every point on the unit carrying any of `roles`, not excluded. */
 export function pickAll(unit: EquipmentUnit, roles: readonly string[], ctx: AnalysisContext): PointSeries[] {
-  return unit.points.filter((p) => p.role !== null && roles.includes(p.role) && !ctx.excluded.has(p.pointId));
+  const points = unit.points.filter((p) => p.role !== null && roles.includes(p.role) && !ctx.excluded.has(p.pointId));
+  for (const p of points) read(unit, p, ctx);
+  return points;
+}
+
+/** Tells the run's read log that the question is reading `point` for `unit`. */
+function read(unit: EquipmentUnit, point: PointSeries, ctx: AnalysisContext): PointSeries {
+  ctx.onRead?.({ key: unit.equipmentId, name: unit.name }, point);
+  return point;
 }
 
 /** Of several points with one role, the best covered; ties by id, so the choice is stable. */
@@ -92,7 +170,7 @@ function best(points: PointSeries[]): PointSeries | null {
 
 /** The point's held segments over the period. */
 export function held(p: PointSeries, range: Interval): Segment[] {
-  return segments(p, range, holdMsFor(p));
+  return segments(p, range);
 }
 
 /**

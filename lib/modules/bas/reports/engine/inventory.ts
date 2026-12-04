@@ -229,23 +229,30 @@ export function checkRequirements(
       continue;
     }
     let satisfied = false;
-    const under: Array<{ name: string; coverage: number }> = [];
+    const under: Array<{ name: string; coverage: number; judged: boolean }> = [];
     for (const alternative of group.anyOf) {
       const points = alternative.map(pointFor);
       if (points.some((p) => p === undefined)) continue;
+      // `coverage` is the share of the period with a known value by the
+      // shared rule (coverage.ts). For a point with no expected interval it
+      // is an upper bound - the period less what the collector recorded as
+      // lost - so such a point fails the floor only when even that is under
+      // it, and its quiet spells never count against it.
       const short = (points as PointSeries[]).filter((p) => p.coverage < question.minCoverage);
       if (short.length === 0) {
         satisfied = true;
         break;
       }
-      under.push(...short.map((p) => ({ name: p.name, coverage: p.coverage })));
+      under.push(...short.map((p) => ({ name: p.name, coverage: p.coverage, judged: p.coverageJudged })));
     }
     if (!satisfied) {
       // Present but under coverage is said as such: the point exists, and the
-      // spec's 80% rule is what kept the question from running.
-      const worst = under.length === 0 ? null : Math.min(...under.map((u) => u.coverage));
-      missing.push(worst === null ? group.label : `${group.label} (coverage ${Math.round(worst * 100)}%)`);
-      lowCoverage.push(...under);
+      // spec's 80% rule is what kept the question from running. "At most"
+      // for a point whose coverage could not be judged: the figure is a
+      // ceiling there, never a measurement.
+      const worst = under.length === 0 ? null : [...under].sort((a, b) => a.coverage - b.coverage)[0]!;
+      missing.push(worst === null ? group.label : `${group.label} (coverage ${worst.judged ? "" : "at most "}${Math.round(worst.coverage * 100)}%)`);
+      lowCoverage.push(...under.map((u) => ({ name: u.name, coverage: u.coverage })));
     }
   }
 

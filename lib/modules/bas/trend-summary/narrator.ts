@@ -44,7 +44,7 @@ export const TREND_SUMMARY_MODEL = NARRATIVE_MODEL;
  * written under an earlier prompt is never served as one written under
  * this. Bump it whenever TREND_SUMMARY_SYSTEM or DiagnosisSchema changes.
  */
-export const TREND_SUMMARY_VERSION = 3;
+export const TREND_SUMMARY_VERSION = 4;
 const MAX_OUTPUT_TOKENS = 4_096;
 
 /** The most of each list the card shows; the schema cannot say so, so code does. */
@@ -55,7 +55,7 @@ export const TREND_SUMMARY_SYSTEM = `You read one building automation trend for 
 You are given facts the platform computed from the readings: the point and its equipment, data quality, level and daily shape, how it behaved (time at full or closed, on/off changes, direction reversals), the period just before for comparison, related points chosen by rule and how they behaved against this one, cross-checks, what the platform's own rules flagged (detected), roles looked for and not trended (notTrended), and limitations already known. The facts are final. Code found them; you say what they mean.
 
 Rules:
-1. Data quality first. If dataQuality.verdict is "poor", the headline says so, and the assessment is "inconclusive" unless the data problem is itself the finding. A collection break or gap means the platform received no readings; never read it as the equipment stopping. A stuck or out-of-range reading is a sensor or data problem, not an equipment fault.
+1. Data quality first. If dataQuality.verdict is "poor", the headline says so, and the assessment is "inconclusive" unless the data problem is itself the finding. A collection break or gap means the platform received no readings; never read it as the equipment stopping. When dataQuality.coveredPercent is null the point's coverage was not judged (it logs on change, or has too few readings to measure an interval): a quiet spell there is not a gap, and you must not call its data complete, fully covered or missing on that account. A stuck or out-of-range reading is a sensor or data problem, not an equipment fault.
 2. Judge only by thresholds the facts carry (a band, a limit, a reportsLevel). Where there is none, describe what the point did but do not call it high, low, excessive or out of range. Add no comfort ranges or industry figures of your own. There is no weather feed and no alarm-limit data; do not imply either.
 3. Do not assume equipment, schedules or control sequences the facts do not show. If schedule.configured is false, say nothing about occupied or unoccupied hours, schedules, setback or weekends, and do not call running at night expected or unexpected.
 4. The previous period is one period back only. Say what changed since then if it matters; never claim a long-term trend or deterioration.

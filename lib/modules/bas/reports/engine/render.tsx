@@ -10,7 +10,7 @@
 // way the worker does. tests/bas-reports-worker-render.test.ts spawns tsx on
 // scripts/bas-report-render.ts and does.
 import { BAS_LIBRARY_QUESTIONS, describeRequiredRoles } from "../library";
-import { COLLECTION_STOPPED, DATA_HEALTH_QUESTION, incidentPoints } from "./analysis/data-health";
+import { COLLECTION_GAP, DATA_HEALTH_QUESTION, incidentPoints, isIncident } from "./analysis/data-health";
 import { STATUS_LABELS } from "./rollup";
 import { splitPlannerAnswer } from "./planner-display";
 import type { ReactNode } from "react";
@@ -31,6 +31,9 @@ import {
   notApplicableLine,
   notMonitoredLine,
   notRunLine,
+  coverageNotJudgedNote,
+  coverageTally,
+  periodJudgedLine,
   plannerOutcomeLabel,
   positiveAnswer,
   questionHeading,
@@ -393,6 +396,9 @@ function questionFor(doc: ReportDocument, key: string): Pick<QuestionResult, "po
  */
 function Question({ q, findings, timezone }: { q: QuestionResult; findings: Finding[]; timezone: string }) {
   const skipped = skippedLine(q.skipped);
+  // How much of the period the trend data let this question judge, when it
+  // was not all of it (2026-12-04). Absent on older documents.
+  const judged = periodJudgedLine(q);
   return (
     <>
       <h3>{questionHeading(q)}</h3>
@@ -400,6 +406,7 @@ function Question({ q, findings, timezone }: { q: QuestionResult; findings: Find
       {q.outcome === "not_applicable" && <p className="answer muted">{notApplicableLine(q.reason)}</p>}
       {q.outcome === "not_run" && <p className="answer muted">{notRunLine(q)}</p>}
       {q.outcome === "answered" && <Answer q={q} findings={findings} timezone={timezone} />}
+      {q.outcome === "answered" && judged !== null && <p className="muted">{judged}</p>}
       {q.outcome === "answered" && skipped !== null && <p className="muted">{skipped}</p>}
     </>
   );
@@ -506,8 +513,12 @@ function equipmentTypesText(found: ReadonlyArray<EquipmentTypeFound | string>): 
 function DataHealthSection({ section, index }: { section: SectionDocument; index: number }) {
   const question = section.questions.find((q) => q.key === DATA_HEALTH_QUESTION) ?? section.questions[0] ?? libraryQuestion(DATA_HEALTH_QUESTION);
   const live = section.findings.filter((f) => f.state !== "cleared");
-  const incidents = live.filter((f) => f.issueCode === COLLECTION_STOPPED);
-  const rows = live.filter((f) => f.issueCode !== COLLECTION_STOPPED);
+  // A stop, or (2026-12-04) a hole several points share that ended: one
+  // finding each, their points as rows.
+  const incidents = live.filter((f) => isIncident(f.issueCode));
+  const rows = live.filter((f) => !isIncident(f.issueCode));
+  const tally = question === null ? null : coverageTally(question.metrics);
+  const notJudged = tally === null ? null : coverageNotJudgedNote(tally);
   const memberRows = incidents.flatMap((incident) => incidentPoints(incident.evidence).map((p) => ({ incident, p })));
 
   return (
@@ -521,12 +532,21 @@ function DataHealthSection({ section, index }: { section: SectionDocument; index
         const points = incidentPoints(f.evidence);
         return (
           <div className="incident" key={f.fingerprint}>
-            <p>
-              <strong>Collection incident on {f.subjectName}</strong>
-              <Mark state={f.state} />: {f.evidence.actual}; {f.evidence.when}
-              {f.evidence.duration !== undefined ? `, ${f.evidence.duration} to the end of the period` : ""}. Counted as one finding; the points are
-              the rows below.
-            </p>
+            {f.issueCode === COLLECTION_GAP ? (
+              <p>
+                <strong>Collection gap on {f.subjectName}</strong>
+                <Mark state={f.state} />: {f.evidence.actual}; {f.evidence.when}
+                {f.evidence.duration !== undefined ? `, ${f.evidence.duration} at the longest` : ""}. Counted as one finding; the points are the rows
+                below.
+              </p>
+            ) : (
+              <p>
+                <strong>Collection incident on {f.subjectName}</strong>
+                <Mark state={f.state} />: {f.evidence.actual}; {f.evidence.when}
+                {f.evidence.duration !== undefined ? `, ${f.evidence.duration} to the end of the period` : ""}. Counted as one finding; the points
+                are the rows below.
+              </p>
+            )}
             <p className="muted">{points.map((p) => p.name).join(", ")}</p>
             <NarrativeLine f={f} />
           </div>
@@ -585,6 +605,7 @@ function DataHealthSection({ section, index }: { section: SectionDocument; index
           </tbody>
         </table>
       )}
+      {live.length > 0 && notJudged !== null && <p className="muted">{notJudged}</p>}
     </section>
   );
 }
@@ -714,6 +735,11 @@ export function ReportView({ document: doc, plannerDetails }: { document: Report
   const dataHealth = renderable.find((s) => s.key === "data_health");
   const others = renderable.filter((s) => s.key !== "data_health");
   const classification = inventory.classification ?? [];
+  // Who was not judged for coverage, so "none under 80%" is never read as
+  // "all covered" (2026-12-04). Null on a document stored before, and when
+  // every point was judged.
+  const inventoryTally = coverageTally(inventory);
+  const inventoryNotJudged = inventoryTally === null ? null : coverageNotJudgedNote(inventoryTally);
   const durationMs = header.durationMs ?? null;
   const summaryQs = summaryQuestions(summary);
   const statusQuestion = summaryQs.find((q) => q.key === "q01_building_status") ?? null;
@@ -753,6 +779,7 @@ export function ReportView({ document: doc, plannerDetails }: { document: Report
         Points with under 80% trend coverage:{" "}
         {inventory.lowCoverage.length === 0 ? "none" : inventory.lowCoverage.map((p) => `${p.name} (${Math.round(p.coverage * 100)}%)`).join(", ")}
       </p>
+      {inventoryNotJudged !== null && <p>{inventoryNotJudged}</p>}
       <p>
         Occupancy source:{" "}
         {inventory.occupancy.map((o) => `${o.stationName}: ${o.detail}`).join("; ") || "no stations in scope"}

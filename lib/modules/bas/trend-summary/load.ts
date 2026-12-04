@@ -1,8 +1,7 @@
 import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { expectedInterval, gapsBetween, summariseGaps } from "../interval";
-import { COV_LIKE_FACTOR, DOWNSAMPLE_ABOVE } from "../reports/engine/scope";
-import { holdMsFor, known, segments, totalMs } from "../reports/engine/series";
+import { DOWNSAMPLE_ABOVE } from "../reports/engine/scope";
+import { withCoverage } from "../reports/engine/series";
 import type { Interval, PointSeries } from "../reports/engine/types";
 import type { RelatedCandidate, VocabRole } from "./related";
 import { OUTDOOR_ROLES, PLANT_SUPPLY_ROLES } from "./related";
@@ -22,19 +21,14 @@ import { OUTDOOR_ROLES, PLANT_SUPPLY_ROLES } from "./related";
  * (reports/engine/scope.ts): every reading up to DOWNSAMPLE_ABOVE, averaged
  * into equal buckets past it and said so; the value at the period start
  * carried in from the last reading before it; the collector's recorded gaps
- * cut out; a point that logs on change - declared, or detected by
- * COV_LIKE_FACTOR - held without bound.
+ * cut out.
  *
- * ONE DIFFERENCE FROM THE ENGINE, on purpose: the interval is the PAGE'S
- * expected interval (interval.ts `expectedInterval`) - Workbench's, else the
- * spacing measured over the readings in the range, else the scheduler's
- * stored measurement. The engine reads only the stored columns, so a point
- * nobody has entered an interval for and the scheduler has not yet measured
- * (CEI's, on a new station) reads to it as change-of-value: held across a
- * five-day hole and called 100% covered. Point Explorer measures it as a
- * 30-minute trend with a hole, and so does this card. Coverage is then the
- * share of the range where the engine's hold rule knows a value
- * (`segments` / `holdMsFor`).
+ * THE INTERVAL AND THE COVERAGE ARE THE ENGINE'S, BECAUSE THEY ARE NOBODY'S
+ * OWN (2026-12-04): both come from `withCoverage`, which applies the one
+ * rule in lib/modules/bas/coverage.ts that the page and the reports read.
+ * From 2026-11-30 until that day this file worked the page's interval out
+ * for itself, because the engine read only the stored columns and called a
+ * point nobody had measured yet 100% covered across a five-day hole.
  */
 
 export interface PrimaryContext {
@@ -284,54 +278,37 @@ export async function loadPointSeries(ids: bigint[], range: Interval): Promise<M
     gapsOf.set(key, list);
   }
 
-  const periodS = (range.end - range.start) / 1000;
-  /** The page's expected interval; null is change-of-value, declared or detected. */
-  const intervalOf = (m: (typeof meta)[number]): number | null => {
-    const key = m.point_id.toString();
-    const n = countOf.get(key) ?? 0;
-    let seconds: number | null;
-    if (bucketed.some((id) => id.toString() === key)) {
-      seconds = m.collection_interval_s ?? m.measured_interval_s;
-    } else {
-      const times = (samplesOf.get(key) ?? []).map((x) => x.t);
-      seconds = expectedInterval({
-        enteredS: m.collection_interval_s,
-        range: summariseGaps(gapsBetween(times)),
-        storedMeasuredS: m.measured_interval_s,
-      }).seconds;
-    }
-    if (seconds === null || seconds <= 0) return null;
-    return n > COV_LIKE_FACTOR * (periodS / seconds) ? null : seconds;
-  };
-
   for (const m of meta) {
     const key = m.point_id.toString();
     const c = carryOf.get(key);
     const carryValue = c === undefined ? null : numeric(c.value_num, c.value_bool);
-    const series: PointSeries = {
-      pointId: key,
-      name: m.name,
-      role: m.point_role,
-      measurement: m.measurement,
-      isSetpoint: m.is_setpoint === true,
-      isStatus: m.is_status === true,
-      isCommand: m.is_command === true,
-      unit: m.unit,
-      dataType: m.data_type,
-      equipmentId: m.equipment_id?.toString() ?? null,
-      equipmentName: m.equipment_name,
-      stationId: m.station_id.toString(),
-      intervalS: intervalOf(m),
-      coverage: 0,
-      carryIn: carryValue,
-      carryInAt: c === undefined || carryValue === null ? null : c.ts.getTime(),
-      samples: samplesOf.get(key) ?? [],
-      readingCount: countOf.get(key) ?? 0,
-      gaps: gapsOf.get(key) ?? [],
-      bucketMs: bucketed.some((id) => id.toString() === key) ? bucketS * 1000 : null,
-    };
-    series.coverage = periodS <= 0 ? 0 : Math.min(1, totalMs(known(segments(series, range, holdMsFor(series)))) / (periodS * 1000));
-    out.set(key, series);
+    out.set(
+      key,
+      withCoverage(
+        {
+          pointId: key,
+          name: m.name,
+          role: m.point_role,
+          measurement: m.measurement,
+          isSetpoint: m.is_setpoint === true,
+          isStatus: m.is_status === true,
+          isCommand: m.is_command === true,
+          unit: m.unit,
+          dataType: m.data_type,
+          equipmentId: m.equipment_id?.toString() ?? null,
+          equipmentName: m.equipment_name,
+          stationId: m.station_id.toString(),
+          carryIn: carryValue,
+          carryInAt: c === undefined || carryValue === null ? null : c.ts.getTime(),
+          samples: samplesOf.get(key) ?? [],
+          readingCount: countOf.get(key) ?? 0,
+          gaps: gapsOf.get(key) ?? [],
+          bucketMs: bucketed.some((id) => id.toString() === key) ? bucketS * 1000 : null,
+        },
+        { enteredS: m.collection_interval_s, storedMeasuredS: m.measured_interval_s },
+        range,
+      ),
+    );
   }
   return out;
 }

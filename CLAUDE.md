@@ -2225,6 +2225,39 @@ No migration, no collector change. `WHY-ITS-BUILT-THIS-WAY.md` § 102;
 `runbook.md` -> *A point's trend stops on one date and a near-identical
 point's starts later*.
 
+**One coverage rule: no value is carried across a hole, and "not judged" is
+never 100% (2026-12-04).** `lib/modules/bas/coverage.ts` (on `isBreak` /
+`knownUntil` in `interval.ts`, span maths in `spans.ts`) decides, for the
+health reports, Point Explorer and the trend summary alike: the expected
+interval (entered, else measured from the period's readings, else stored,
+else none); a **break** is a silence over twice it, the last reading speaks
+one interval into it and the rest is a **hole**; a point with no interval
+holds its value across silence, loses only what `bas_data_gaps` recorded,
+and its coverage is **not judged**. Before it the engine read only entered
+and stored intervals: a point with neither (a newly added station) was held
+across a five-day hole and reported 100% covered, Data Health *Good*; on the
+fixture building two **Action Needed** findings were one reading carried
+across a missing day. **`segments(series, range)` has no hold of its own**
+(`heldSpans`); `withCoverage` builds every series for the engine and the
+trend summary; the SQL `computeCoverage` is gone. **The hold changed with
+it**: three intervals (15 min floor) became the page's rule, so a two-day
+hole reads 71% where it read 72%. Data Health gained *Gaps in trend*
+(`gaps`: under 80% of the time since first reading, reporting again by the
+end; **not excluded** from equipment questions) and *Collection gap*
+(`collection_gap`: three or more on a station, clustered apart from stops so
+no incident's fingerprint moves); its positive line never counts a
+not-judged point as reporting, and with nothing judged and nothing found the
+section is **Not Monitored**, not Good. Each question stores
+`metrics.periodJudged` and prints *Trend data covered N% of the period…*
+when it is not all of it. The reports' logs-on-change test (more readings
+than the interval allows) is in the rule, now only for **uneven** readings,
+and the page reads those points the same way; a no-interval point's tile
+says **Not judged**, its quiet spells over four hours are listed and still
+break the drawn line, and are not missing. No threshold in
+`analysis/thresholds.ts`, no fingerprint, no schema changed; stored reports
+render as before; `TREND_SUMMARY_VERSION` 3 → 4. `WHY-ITS-BUILT-THIS-WAY.md`
+§ 103; `runbook.md` → *How trend coverage is decided*.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---

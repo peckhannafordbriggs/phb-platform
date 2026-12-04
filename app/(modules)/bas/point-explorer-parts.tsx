@@ -14,6 +14,7 @@ import {
   describeBreakRule,
   describeBreaks,
   describeExpectedInterval,
+  describeNotJudged,
   formatBreakHours,
   formatShare,
   longestBreaks,
@@ -137,6 +138,10 @@ export function DataHealthTile({ data }: { data: PointExplorerData }) {
   const stuckTone = distinctValuesTone(stats.distinctValues, stats.readings, point.valueKind);
   const history = data.history === null ? null : describeHistoryLine(data.history);
   const missing = formatShare(data.breaks.missingShare);
+  // A point with no expected interval is not judged for coverage
+  // (lib/modules/bas/coverage.ts): the tile says so in place of a share, and
+  // never "None missing" over a trend nothing could check.
+  const judged = data.breaks.judged;
 
   return (
     <div
@@ -150,10 +155,16 @@ export function DataHealthTile({ data }: { data: PointExplorerData }) {
         className="mt-1.5 font-display text-[2.125rem] font-semibold leading-none tabular-nums"
         style={{ color: TONE_INK[tone] }}
       >
-        {missing === "none" ? "None missing" : `${missing} missing`}
+        {!judged ? "Not judged" : missing === "none" ? "None missing" : `${missing} missing`}
       </p>
       <ul className="mt-2 space-y-0.5 text-xs leading-relaxed text-[var(--muted)]">
         <li data-testid="bas-expected-interval">{describeExpectedInterval(data.expectedInterval)}</li>
+        {!judged && (
+          <li data-testid="bas-coverage-not-judged">
+            Coverage not judged: {describeNotJudged(data.expectedInterval)}.
+            {missing === "none" ? "" : ` ${missing} of the period is inside gaps the collector recorded.`}
+          </li>
+        )}
         {history !== null && (
           <li data-testid="bas-history-line" title={history.title} style={history.tone === "bad" ? { color: TONE_INK.bad } : undefined}>
             {history.text}
@@ -226,8 +237,10 @@ export function BreaksList({
           showing {showing}
         </p>
       )}
-      <p className="mt-0.5">A break is {describeBreakRule(expected)} — {describeExpectedInterval(expected).toLowerCase()}.</p>
-      <p className="mt-2">{breaks.count > BREAKS_SHOWN_FIRST ? `The ${BREAKS_SHOWN_FIRST} longest:` : "Breaks:"}</p>
+      <p className="mt-0.5">
+        {breaks.judged ? "A break" : "A quiet spell"} is {describeBreakRule(expected)} — {describeExpectedInterval(expected).toLowerCase()}.
+      </p>
+      <p className="mt-2">{breaks.count > BREAKS_SHOWN_FIRST ? `The ${BREAKS_SHOWN_FIRST} longest:` : breaks.judged ? "Breaks:" : "Quiet spells:"}</p>
       <ul className="mt-0.5 space-y-0.5" data-testid="bas-breaks-longest">
         {longest.map(row)}
       </ul>
@@ -421,7 +434,8 @@ export function TrendSummaryCard({
               role="note"
               data-testid="bas-trend-summary-data-quality"
             >
-              <span className="font-medium">{quality.verdict === "poor" ? "Data quality is poor. " : "Data gaps. "}</span>
+              {/* A note with a good verdict is the "coverage not judged" sentence: it needs no label. */}
+              <span className="font-medium">{quality.verdict === "poor" ? "Data quality is poor. " : quality.verdict === "gaps" ? "Data gaps. " : ""}</span>
               {quality.note}
             </p>
           )}

@@ -89,6 +89,8 @@ function payload(over: Partial<PointExplorer> = {}): PointExplorer {
     rangeFromMs: FROM,
     rangeToMs: TO,
     earliestMs: FROM - 30 * 24 * HOUR,
+    // A 30-minute trend, as the payload's expected interval says: judged.
+    expectedS: 1800,
   });
   return {
     windowDays: 7,
@@ -163,12 +165,44 @@ describe("the Data health tile", () => {
     expect(html).toContain("Out of physical range: lowest -40 °F; a room or return air temperature reads 35 °F to 110 °F.");
   });
 
+  it("says Not judged - never None missing - for a point that logs on change, and what the collector recorded as lost", () => {
+    const logsOnChange = expectedInterval({ enteredS: null, range: { gaps: 40, medianS: 600, withinTolerance: 3 }, storedMeasuredS: null });
+    const quiet = renderToStaticMarkup(
+      createElement(DataHealthTile, {
+        data: payload({
+          expectedInterval: logsOnChange,
+          breaks: summariseBreaks({ breaks: [{ fromMs: FROM, toMs: FROM + 30 * HOUR }], rangeFromMs: FROM, rangeToMs: TO, earliestMs: FROM, expectedS: null }),
+        }),
+      }),
+    );
+    expect(quiet).toContain(">Not judged<");
+    expect(quiet).not.toContain("missing<");
+    expect(quiet).toContain("Coverage not judged: this point logs on change, so a quiet spell is not a gap.");
+    const lost = renderToStaticMarkup(
+      createElement(DataHealthTile, {
+        data: payload({
+          expectedInterval: logsOnChange,
+          breaks: summariseBreaks({
+            breaks: [],
+            rangeFromMs: FROM,
+            rangeToMs: TO,
+            earliestMs: FROM,
+            expectedS: null,
+            recordedGaps: [{ start: FROM + 24 * HOUR, end: FROM + 36 * HOUR }],
+          }),
+        }),
+      }),
+    );
+    expect(lost).toContain(">Not judged<");
+    expect(lost).toContain("7.1% of the period is inside gaps the collector recorded.");
+  });
+
   it("says None missing, from Workbench, and history size unknown when that is the truth", () => {
     const html = renderToStaticMarkup(
       createElement(DataHealthTile, {
         data: payload({
           expectedInterval: expectedInterval({ enteredS: 900, range: NONE, storedMeasuredS: null }),
-          breaks: summariseBreaks({ breaks: [], rangeFromMs: FROM, rangeToMs: TO, earliestMs: FROM }),
+          breaks: summariseBreaks({ breaks: [], rangeFromMs: FROM, rangeToMs: TO, earliestMs: FROM, expectedS: 900 }),
           history: { risk: "roll_horizon_unknown", horizon: { state: "unknown", hours: null, currentHours: null, stationCount: null, capacity: 500, capacitySource: "assumed", intervalS: null, intervalSource: null } },
         }),
       }),
@@ -180,6 +214,24 @@ describe("the Data health tile", () => {
 });
 
 describe("the breaks, said once", () => {
+  it("calls them quiet spells, not breaks, for a point with no interval", async () => {
+    const logsOnChange = expectedInterval({ enteredS: null, range: { gaps: 40, medianS: 600, withinTolerance: 3 }, storedMeasuredS: null });
+    const breaks = summariseBreaks({
+      breaks: [{ fromMs: FROM + 10 * HOUR, toMs: FROM + 24 * HOUR }, { fromMs: FROM + 40 * HOUR, toMs: FROM + 47 * HOUR }],
+      rangeFromMs: FROM,
+      rangeToMs: TO,
+      earliestMs: FROM,
+      expectedS: null,
+    });
+    const host = await mount(createElement(BreaksList, { breaks, expected: logsOnChange, timeZone: "America/New_York" }));
+    expect(host.querySelector('[data-testid="bas-breaks-summary"]')?.textContent).toBe(
+      "2 quiet spells over 4 h, longest 14.0 h — not counted as missing: this point logs on change, so a quiet spell is not a gap",
+    );
+    expect(host.textContent).toContain("A quiet spell is a gap over 4 h");
+    expect(host.textContent).toContain("Quiet spells:");
+    expect(host.textContent).not.toContain("of the period missing");
+  });
+
   it("is a summary line and the five longest, with the rest behind Show all", async () => {
     const data = payload();
     const host = await mount(createElement(BreaksList, { breaks: data.breaks, expected: data.expectedInterval, timeZone: "America/New_York" }));
@@ -195,7 +247,7 @@ describe("the breaks, said once", () => {
   });
 
   it("says nothing when there are no breaks", async () => {
-    const data = payload({ breaks: summariseBreaks({ breaks: [], rangeFromMs: FROM, rangeToMs: TO, earliestMs: FROM }) });
+    const data = payload({ breaks: summariseBreaks({ breaks: [], rangeFromMs: FROM, rangeToMs: TO, earliestMs: FROM, expectedS: 1800 }) });
     const host = await mount(createElement(BreaksList, { breaks: data.breaks, expected: data.expectedInterval, timeZone: null }));
     expect(host.innerHTML).toBe("");
   });
