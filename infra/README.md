@@ -266,7 +266,8 @@ failure modes.
   after, a `Storage Blob Data Contributor` assignment for the identity scoped to
   that container, and a scheduled Container Apps Job (`dbBackupCron`, 08:30 UTC)
   that runs `pg_dump` from the `db-backup:pg<postgresVersion>` image and uploads
-  as the identity. The image is built once, by hand - next section
+  as the identity, refusing a dump under `dbBackupMinBytes` (10 MB). The image
+  is built by hand - next section
 - Three plain values for the Needs Review tab (`coReviewAppTenantId`,
   `coReviewAppClientId`, `coReviewSharePointFolder`; blank by default, and blank
   leaves the tab "not connected"; see `runbook.md`, "Needs Review". Blank in
@@ -287,30 +288,41 @@ failure modes.
   copy's root and the two live tracker workbooks - the workbook paths are
   configuration here and spelled nowhere in code
 
-## The backup image is built once, by hand
+## The backup image is built by hand
 
 The backup job runs `infra/db-backup/Dockerfile`: the official `postgres:17-alpine`
 image plus `curl`, `openssl` and `infra/db-backup/backup.sh`. No application code
-is in it, so no merge to `main` builds it; it is built into the registry once and
-rebuilt only when the PostgreSQL major changes. The tag is the major, and the
-template names the image as `db-backup:pg${postgresVersion}`, so the `pg_dump`
-client and the server are one number (`tests/db-backup-script.test.ts` holds the
-Dockerfile's default to the template's).
+is in it and **no workflow builds it**: a merge to `main` that changes
+`infra/db-backup/` reaches the job only when a person rebuilds the image, and it
+is rebuilt for nothing else but a change of PostgreSQL major. The tag is the
+major, and the template names the image as `db-backup:pg${postgresVersion}`, so
+the `pg_dump` client and the server are one number
+(`tests/db-backup-script.test.ts` holds the Dockerfile's default to the
+template's).
 
 ```bash
 az acr build --registry <registry-name> --image db-backup:pg17 infra/db-backup
 ```
 
-Then `enableDbBackup: true` in the parameters file and a template deployment. The
-job references the image, so a deployment with the flag on and no image fails at
-the job - build first. `runbook.md` → *Nightly database backup* → *Turning it on*
-has the whole sequence, the first-run check, and the restore procedure.
+The job pulls the tag at the start of every execution, so a rebuilt image needs
+no deployment: the next run uses it. `runbook.md` → *Nightly database backup* →
+*After a change to the script or the image* has the steps and the check.
 
-The script was run for real against a throwaway PostgreSQL 17 and a fake of the
-two Azure endpoints before it was committed: `npm run db:backup:verify` builds the
-image with Docker, migrates a throwaway database with the real migrations, and
-asserts the dump lands with a verified MD5, that no request carries the password,
-and that three kinds of failure exit non-zero.
+For the first time only: `enableDbBackup: true` in the parameters file and a
+template deployment after the build. The job references the image, so a
+deployment with the flag on and no image fails at the job - build first.
+`runbook.md` → *Nightly database backup* → *Turning it on* has the whole
+sequence, the first-run check, and the restore procedure.
+
+`npm run db:backup:verify` runs the image for real with nothing in Azure, and CI
+runs it on every pull request: it builds the image with Docker, migrates a
+throwaway PostgreSQL 17 (with pgvector) with the real migrations, and asserts
+that an empty database is refused, that a dump **bigger than the container's
+memory** lands with a verified MD5, that the uploaded bytes restore into an
+empty database, that no request carries the password, and that five kinds of
+failure exit non-zero. The memory half is there because production lacked it:
+the upload held the dump in memory and every execution from 2026-11-23 to
+2026-12-04 was OOM-killed (`runbook.md` → *The nightly backup failed*).
 
 `postgresBackupRetentionDays` is the server's **own** point-in-time retention,
 parameterised the same day (default 7, the live value on 2026-10-21) so that a
@@ -573,7 +585,7 @@ before Auth.js can build a callback. So the first pass is not a single command:
    From here on every redeploy passes the **running** image, read with the
    `az containerapp show` line under *Deploy* - step 4 has put a real one there, and
    the placeholder must never come back.
-7. Build the backup image (*The backup image is built once, by hand*), set
+7. Build the backup image (*The backup image is built by hand*), set
    `enableDbBackup: true`, redeploy, start one execution by hand and check the
    dump landed - `runbook.md` → *Nightly database backup* → *Turning it on*. Until
    this step the readings exist only on the server.

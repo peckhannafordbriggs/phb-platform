@@ -267,6 +267,39 @@ jobs:
             })().catch((e) => { console.error(e); process.exit(1); });
           '
 
+  # Builds the nightly database backup image (infra/db-backup) and runs it
+  # for real, without pushing anything or touching Azure (2026-12-04).
+  #
+  # The job this image runs in production was OOM-killed on every execution
+  # for its first eleven nights: the upload held the whole dump in memory,
+  # and the only end-to-end check - this same script, run by hand, once,
+  # against an almost empty database - could not have seen it, and had
+  # itself been unable to run since the Knowledge Base migration needed
+  # pgvector. So it runs here now, on every pull request, with the property
+  # that was missing: the backup container gets less memory than the dump it
+  # has to send. It also restores the uploaded bytes into an empty database
+  # with the runbook's own command. scripts/db-backup-verify.ts says what
+  # each check is; nothing here is specific to the runner.
+  db-backup-image:
+    name: Backup image dumps, uploads and restores
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # For tsx, which runs the script, and prisma, which migrates the
+      # throwaway database with the platform's real migrations.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Dump, upload inside a memory limit smaller than the dump, restore
+        run: npm run db:backup:verify
+
   # Validates the infrastructure definition without an Azure subscription.
   # `az bicep build` is a compile, not a deployment, so it needs no credentials
   # and runs on every push from today.

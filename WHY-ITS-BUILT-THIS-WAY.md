@@ -2699,12 +2699,47 @@ believed to be 35 days and reads 7 on the live server, and the template said
 silently - the same drift as § 66, in another property. It is a parameter
 now, defaulting to the live value.
 
+**Amendment, 2026-12-04: the dump is never held in memory, and the check
+that would have said so runs in CI.** The job was turned on on 23 November
+and all thirteen executions to 4 December were OOM-killed at the upload.
+`curl --data-binary @file` reads the file into memory and then copies it:
+1,025 MiB for the first night's 510 MiB dump, measured in the job's image, in
+a container that has 1,024. A kill prints nothing, so the log stopped after
+`archive readable` with no `FAILED:` line, and nothing alerts on the job, so
+nobody was told. The upload is `--upload-file` now - 5 MiB at any size,
+measured with the 803 MB of the 4 December dump - every step logs that it is
+starting, so a log that stops says where, and a dump under `dbBackupMinBytes`
+(10 MB: an empty migrated database dumps to 0.4 MB, the smallest real dump
+was 534 MB) is refused rather than uploaded. The floor is deliberately loose.
+A refused dump is a night with no backup, so it catches only a dump that
+cannot be this database; "smaller than last night" is a person's judgment
+and stays one.
+
+It reached production because the end-to-end check, `npm run
+db:backup:verify`, had been run once, by hand, against a database whose dump
+was kilobytes - and from 27 October could not run at all, its throwaway
+database having no pgvector. It now holds the backup container to less
+memory than the dump it sends, restores the uploaded bytes with the
+runbook's command, needs nothing but Docker, and runs in CI on every pull
+request. A property nobody runs is not held.
+
+**"Built by hand" also means a merge does not rebuild it.** The fix reached
+the job only when a person rebuilt the image. That is the price of the fixed
+tag and it is accepted: the alternative is a workflow that re-pushes the
+tag on every merge, pulling whatever `postgres:17-alpine` is that day under a
+job nobody watches. It is written at the top of the Dockerfile and in
+`runbook.md` → *After a change to the script or the image*.
+
 **What breaks if you undo it.** Dumping as a per-table-granted role brings
 back the silent three weeks. Putting the URL on `pg_dump`'s command line
 puts the password in `ps` and, the first time somebody adds `set -x` to
 debug, in the execution log. Giving the storage account a key gives the
 platform its first credential that can leak and never expires. Turning the
 flag on before the image is built fails the whole deployment at the job.
+Sending the dump with `--data-binary`, or any other `@file` form, brings back
+a kill with no message on the night the dump passes half the job's memory.
+Tightening the floor to "about last night's size" turns a legitimate shrink
+into backups that stop.
 
 ## 73 · The audit screen shows account and access events; the table records everything
 

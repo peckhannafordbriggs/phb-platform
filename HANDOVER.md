@@ -108,7 +108,7 @@ Next.js app (Azure Container Apps, eastus2) — https://platform.phb1899.com
 
 Container Apps Jobs, same identity and database, no web traffic:
       Cost Intelligence worker · BAS Reports scheduler and worker
-      · nightly database backup (built, not yet turned on — § 7)
+      · nightly database backup (on since 23 Nov 2026; check it weekly — § 7)
 
 Separately, and independently:
 
@@ -458,14 +458,17 @@ scale). `runbook.md` → *A template what-if shows the container app losing a se
 gaining blank variables, or changing its probes*.
 
 **Backing up and restoring the database.** The BAS readings live in the Azure database
-now, so that is the copy that matters. Today its only backup is the server's own
-point-in-time restore, kept for 7 days and lost with the server. A nightly dump to blob
-storage, outside the server, was built on 21 October 2026 behind `enableDbBackup` and
-**is not yet turned on**: `runbook.md` → *Nightly database backup* has the switch-on
-steps, the weekly "did it run" check (nothing alerts on a missed night), and the restore
-procedure. Turn it on, then run the restore once, before you need it — an untested backup
-isn't a backup. `Test-BasRestore.ps1` in `phb-bas` is the restore test for the office
-PC's own database, the primary copy before the move to Azure.
+now, so that is the copy that matters. It has two backups. The server's own
+point-in-time restore keeps 35 days (read 4 December 2026) and is the first choice for
+anything inside that window, but it is lost with the server. The nightly dump to blob
+storage, outside the server, was turned on on 23 November 2026 **and failed every night
+until it was fixed on 4 December — thirteen executions, no dump written, nobody told**,
+because nothing alerts on it. So **look, weekly: `runbook.md` → *Nightly database backup*
+→ *Did it run last night?*** The same section has *The nightly backup failed* (how to read
+the log), *After a change to the script or the image* (the image is rebuilt by hand; a
+merge does not do it), and the restore procedure. Run the restore once before you need
+it — an untested backup isn't a backup. `Test-BasRestore.ps1` in `phb-bas` is the restore
+test for the office PC's own database, the primary copy before the move to Azure.
 
 **Verifying the platform hasn't disturbed the automation.** `runbook.md` has the full
 repeatable procedure under *Has the platform disturbed the automation?* — six steps across
