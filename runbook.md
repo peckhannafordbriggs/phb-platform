@@ -15330,6 +15330,8 @@ snapshots/<label>/    the state before a laptop run
 intake/<CO>/          inputs, the laptop's attempt artifacts (renamed), state, replays/
 batches/<id>/         one container pass: step2/, trackers/, results/, pass.json, calls.jsonl
 reports/<utc>.md      one report per collector run; WINDOW.md is the running state
+synthetic/<slug>/     a crafted ZZSHADOW exercise for a path the mail has not brought:
+                      its item, started.json, and exercise.json once it has run (below)
 captures/<run>.json   one manifest per feed or collector run, with the live items it
                       touched and whether any changed
 STOP                  present = the window is stopped (below)
@@ -15388,7 +15390,9 @@ each with its bar and both answers and, on the next day, *stability over
 4 runs*; *Container more cautious* (never a failure; a pattern of three on
 one reason is called out); named divergences; not-comparable rows with the
 cause; totals; the Q&A content section for a person to compare; intake
-replays with the differ's classes; the path coverage table; housekeeping -
+replays with the differ's classes; the synthetic exercises, once any has
+run; the path coverage table, with a line under it for each intake path
+saying which attempts the container replayed; housekeeping -
 live items changed during today's reads (expected 0), the laptop's
 `run_summary.md` modified time, spec drift, laptop run days seen. Weekly,
 fold the week into the verification record.
@@ -15746,6 +15750,122 @@ a snapshot was taken that day before that run, whether or not any item
 arrived. Compare the day's `snapshots/<label>/snapshot.json` `taken_utc`
 with the *laptop's run_summary.md last modified* line of that day's
 reports.
+
+**The floor is four counted weekdays since 2026-12-07** (plan § 14c; five
+before it, ten before 2026-11-30). Day one was Monday 2026-12-07, so the
+floor ends Thursday 2026-12-10 if Tuesday, Wednesday and Thursday each
+count. The line in `WINDOW.md` says *four* only from an image built with
+`phb-co-engine` #28; an older image still prints *five*. Reaching the floor
+ends nothing by itself: every path covered, no STOP and every FAIL
+explained are the exit, and since 2026-12-07 they are due by Thursday's
+23:00 UTC report.
+
+### The synthetic exercises: where they are, how to read one, how to run one again
+
+Two paths in the plan's § 8 table need tracker rows the live tracker does
+not hold: two open keys a word apart, and one key on two rows. From an
+image built with `phb-co-engine` #28 the feed job exercises each with a
+crafted email, under plan § 8's synthetic rule and § 14c.
+
+| Exercise | `synthetic/<slug>/` | The rule it must meet |
+|---|---|---|
+| near-duplicate keys | `near-duplicate-keys` | the match left unresolved, the reply sent to a person, the review text naming both keys, no count proposed |
+| a duplicate CO Key | `duplicate-co-key` | the match still resolved, sent to a person with a reason that says duplicate CO Key and the number of rows, the review text naming both rows' Date sent and Expected respondents, no count proposed |
+
+- **When they run.** One per hourly feed run, after that run's real
+  batches, and only in a run that has taken under fifteen minutes so far.
+  Each runs three passes, in three batches named
+  `batches/synthetic-<slug>-<utc>-<n>/`. So both are done by the second
+  feed run after the image is deployed. The feed's log has a line
+  `### SYNTHETIC` for each.
+- **What they touch.** The copy only. The crafted rows are in the
+  exercise's own batches (`synthetic.json` in each batch lists them).
+  Nothing is written under `items/` or `snapshots/`, no live folder is
+  read for them, and nothing is sent: every sender is an invented
+  `ZZSHADOW` company at `.example`.
+- **Reading one.** `synthetic/<slug>/exercise.json`: `verdict` is `held`
+  when every check passed in all three runs, else `NOT HELD`; `runs` has
+  each run's checks with what the container said. The collector's report
+  prints the same under *Synthetic exercises*, and ticks the path's
+  *exercised synthetically* column only for `held`. There is no laptop
+  answer for these, so they are in no FAIL or STOP count.
+- **Running one again**, after a prompt change for instance: delete the
+  folder `synthetic/<slug>/` in the copy. The next feed run starts it
+  afresh. The old batches stay as the record.
+
+### Symptom: a synthetic exercise reads `NOT HELD`
+
+The report's *Synthetic exercises* section shows `NOT HELD` with one or
+more lines `NOT HELD: <check> (saw: ...)`, and the path's exercised column
+stays 0.
+
+**Cause.** In at least one of the three runs the container's answer broke
+the spec's rule for that path. The line names the check and quotes what the
+container said. For `near-duplicate-keys` the likely ones are a match
+filed against one of the two keys, or a decline whose review text names
+only one of them; both are the model's doing (the `match` judgment). For
+`duplicate-co-key` the decline is code, so a failure there is a defect in
+the classifier package or in the exercise's rows.
+
+**Fix.** Treat it as a FAIL on a real item: read the three batches'
+`results/` and `calls.jsonl`, and explain it in
+`docs/phase-12-part-e-verification.md`. Do not delete the folder to get a
+better answer; three runs are the measurement. If the fix is a prompt
+change, it resets the floor's count for that judgment (plan § 8), and the
+exercise is run again afterwards by deleting its folder. The path stays
+uncovered until an exercise holds, and an uncovered path keeps the window
+open (plan § 14c).
+
+### Symptom: the report keeps saying *synthetic exercises not run yet*
+
+Under the path coverage table: `synthetic exercises not run yet:` and one
+or both names, on more than two reports in a row.
+
+**Cause.** One of four, each in the feed's manifest
+(`captures/<feed run>.json`, key `synthetic`) or its log:
+
+- `skipped: needs the ... judgment(s)`: the feed's `--steps` does not
+  enable `classify` or `match` (`coShadowClassifierSteps` in the template);
+- `skipped: this run had already taken N s`: the real work ran long. The
+  next run starts it;
+- `skipped: started 2 times and never finished`: two feed runs died inside
+  the exercise. Read those executions' logs for the reason (a timeout, the
+  model's key, Graph), then delete `synthetic/<slug>/` to allow another
+  start;
+- `error: ...`: the exercise raised. The feed's exit code is unaffected.
+  A `ValueError` naming a column means the live tracker's columns changed
+  and the crafted rows no longer fit.
+
+**Fix.** As the cause says. No snapshot is needed that day: an exercise
+uses the newest snapshot there is.
+
+If no report has the line at all and the copy has no `synthetic/` folder,
+the jobs' image predates `phb-co-engine` #28: read the three job
+definitions' image, and build and deploy one from the engine's `main`
+(*The change-order shadow run*, step 3).
+
+### Symptom: an intake attempt `02` or later reads `NOT REPLAYED`
+
+**Cause, on an image before `phb-co-engine` #28.** The note reads *N
+intake file(s) captured, attempt NN needs N*. That instrument replayed a
+resubmission by adding one intake file per run and feeding the newest form
+every time. The engine scrubs a CO again only when its form's bytes
+change, so that replay could never produce an attempt 02. `ZZ FLOW2 PR-03`
+attempts 02 to 04 read this way from 2026-12-02 to 12-07.
+
+**Fix.** Deploy an image with #28. The next collector run takes every such
+record again and replays attempt NN in NN engine runs, run k reading the
+form the laptop kept in attempt k's folder (`Intake Form.xlsx`). Nothing in
+the copy needs deleting.
+
+**Cause, on an image with #28.** The note names a form: *the form the
+laptop scrubbed at attempt 01 was not captured*. An earlier attempt's
+folder holds no `Intake Form.xlsx` in the copy. A transferred CO is the
+usual case: the transfer files that workbook elsewhere.
+
+**Fix.** None in the copy. The attempt cannot be replayed from what was
+captured, and the record says so. It is not a difference between the
+engines.
 
 ### Symptom: the report still lists a FAIL the record says is excluded
 

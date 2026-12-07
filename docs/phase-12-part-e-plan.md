@@ -16,6 +16,14 @@ evidence*; and after day one, a weekday whose snapshot preceded the
 laptop's run counts toward the floor even when no item arrived. Day one
 itself still needs a clean batch. § 8 states both as they now stand.
 
+**Amended 2026-12-07: the floor is four counted weekdays, not five, and
+the other exit conditions have a deadline.** The owner's decision is
+§ 14c. The floor ends Thursday 2026-12-10; by that day's 23:00 UTC report
+every path must be observed or exercised synthetically, with no STOP and
+every FAIL explained, or the unmet condition - not the calendar - decides
+when the window closes. § 14c also holds the plan for the paths the mail
+has not brought, and three corrections to § 8's table.
+
 Read first: `docs/PHASE-12.md` → *Part E*, `docs/phase-12-part-e-equivalence.md`
 (the bar, written before any comparison ran, including the two named
 divergences), `docs/PHASE-13.md`, `docs/PHASE-14.md`, and the Part C and
@@ -488,14 +496,16 @@ work changes no platform code.
 **Coverage, not elapsed days, with a floor.** The window is done when all
 of the following are true, and not before:
 
-- **at least five laptop weekdays** have passed since the first clean
+- **at least four counted weekdays** have passed since the first clean
   batch (a batch whose items were all captured before the laptop's run,
-  with a snapshot that preceded it) — one calendar week, counting only
-  weekdays on which the collector saw the laptop run at least once.
-  **Five, not ten, by the owner's decision of 2026-11-30** (§ 14a): the
-  external folder grant has consumed the calendar, and the Part C fixture
-  comparison already proved equivalence eight for eight. That amends the
-  owner's decision of 2026-10-29 — **ten, not twenty** — whose reason
+  with a snapshot that preceded it), the day of that batch being the
+  first, counting only weekdays on which the collector saw the laptop run
+  at least once. **Four, not five, by the owner's decision of 2026-12-07**
+  (§ 14c): the calendar before the owner's departure. That amends five
+  (the owner's decision of 2026-11-30, § 14a: the external folder grant
+  had consumed the calendar, and the Part C fixture comparison already
+  proved equivalence eight for eight), which amended the owner's decision
+  of 2026-10-29 — **ten, not twenty** — whose reason
   stands: the Part C and Part D replays already hold the historical
   equivalence (eight of eight intake COs through both stores, twenty
   classifier answers three times each with no STOP), so what the window
@@ -506,7 +516,7 @@ of the following are true, and not before:
   floor is a minimum, never a ship date.** The conditions below are
   unchanged, the path-coverage condition is what actually ends the window
   at this volume, and any failure extends the window rather than shipping.
-  **What counts as one of the five, by the owner's decision of 2026-12-04**
+  **What counts as one of the four, by the owner's decision of 2026-12-04**
   (§ 14b): day one is the day of the first clean batch, unchanged. After
   day one, a weekday counts when the collector saw the laptop run and a
   snapshot was taken that day before that run - **with or without a new
@@ -527,13 +537,13 @@ comes:
 
 | Path | Recognised by | If it does not occur naturally |
 |---|---|---|
-| Incomplete PM submission | the laptop's CO lands in `2 - Returned for Info`, state verdict `returned_for_info` | already held by eleven A3 fixture runs with the laptop's output, replayed through the cloud store in Part C; the window re-replays one of them on its schedule so the path runs on the cloud path at least once |
+| Incomplete PM submission | the laptop's CO lands in `2 - Returned for Info`, state verdict `incomplete`, now or in its history. **Corrected 2026-12-07** (§ 14c): this row said `returned_for_info`, which is the bucket's name and never a verdict the engine writes | already held by eleven A3 fixture runs with the laptop's output, replayed through the cloud store in Part C; the window re-replays one of them on its schedule so the path runs on the cloud path at least once |
 | A vendor reply that is not a quote | the laptop's label is `question`, `answer`, `declined` or `other` on an outside sender | held by the D0 fixtures (3 / 3 / 3 / 3 of each) — re-replayed on the schedule once; a live one still expected at October's mix |
 | An odd project number | a CO whose project token is absent from the master tracker or whose number the scrub's validator rejects | `P&G|Permit Pack 4, Bulletin 4` in the D0 fixtures; one crafted intake in the copy with a token the master does not carry, scored against the engine's own rule |
-| Near-duplicate change orders | two **open** keys within one distinctive word of each other in a snapshot (the bid-leader tokeniser decides), and a reply resolved by body inference while both are open | **not held by any fixture** (D5: no email sat between two open COs a word apart). A crafted item and a crafted snapshot in the copy; the bar is the spec's close-call guard — null, and a decline naming both |
-| A duplicate CO Key | two rows with the same key in a snapshot | one row for every key in today's tracker. A crafted snapshot in the copy; the bar is the spec's 2026-08-04 rule — decline naming both rows' dates and respondents |
+| Near-duplicate change orders | two **open** keys within one distinctive word of each other in a snapshot (the bid-leader tokeniser decides), and a reply resolved by body inference while both are open | **not held by any fixture** (D5: no email sat between two open COs a word apart). A crafted item and a crafted snapshot in the copy; the bar is the spec's close-call guard — null, and a decline naming both. **Built 2026-12-07** (§ 14c) with the crafted rows in the exercise's own batch, never in a snapshot |
+| A duplicate CO Key | two rows with the same key in a snapshot | one row for every key in today's tracker. A crafted snapshot in the copy; the bar is the spec's 2026-08-04 rule — decline naming both rows' dates and respondents. **Built 2026-12-07** (§ 14c), the same way |
 | A reply before its CO exists | the laptop's `needs_human` with no match, the 14-of-15 case | expected to occur; held by five D0 declines |
-| A resubmission chain (attempt 02+) | a second `intake_*.json` for a CO already scrubbed | the five-attempt Bulletin 12 chain, replayed on the schedule once |
+| A resubmission chain (attempt 02+) | an attempt folder `02` or later for the CO. **Corrected 2026-12-07** (§ 14c): this row said *a second `intake_*.json` for a CO already scrubbed*, and the engine scrubs again when the intake workbook's bytes change, whether or not a new intake file arrives | the five-attempt Bulletin 12 chain, replayed on the schedule once. **Not usable as written** (§ 14c): that chain was not driven by new intake files either. The container replays a live chain from the forms the laptop keeps in each attempt folder |
 | A PM completeness reply | a `pm_thread` index hit | held by four D0 fixtures; expected live |
 | A model decline on both sides | both `needs_human`, topics compared | expected |
 
@@ -552,7 +562,8 @@ owner decides it, because it acts on the live process and creates drafts
 nobody sends.
 
 **What resets the count.** A prompt-version change resets the floor's
-five days (ten until 2026-11-30, § 14a) for the judgment it touches; a
+four days (five until 2026-12-07, § 14c; ten until 2026-11-30, § 14a) for
+the judgment it touches; a
 scorer or reader fix does not; a STOP that is investigated and found to be the laptop's own defect is recorded as
 such and does not reset, by the owner's written decision in the record.
 
@@ -737,6 +748,7 @@ started the same day.
    window mainly proves the live plumbing, and the month-long laptop
    rollback after cutover is the safety net (§ 8, the reason beside the
    number). **Amended 2026-11-30 to five laptop weekdays — § 14a.**
+   **Amended 2026-12-07 to four counted weekdays — § 14c.**
 7. **Report:** the copy folder and the job log, read daily by the owner
    (§ 7).
 8. **Copy deletion:** thirty days after cutover, in the copy's README on
@@ -861,12 +873,166 @@ Carried, the same day, to `docs/PHASE-12.md` → *Part E*, `docs/PHASE-14.md`
 0.3, `docs/phase-12-part-e-verification.md`, `HANDOVER.md`, `CLAUDE.md` and
 `runbook.md`.
 
+## 14c · Decision — the floor amended by the owner on 2026-12-07, and a deadline for the rest
+
+**[decision] The floor is four counted weekdays, not five, ending Thursday
+2026-12-10, so that cutover can start on Friday 2026-12-11 or Monday
+2026-12-14.** This amends § 14a's number and nothing else. A day is
+counted exactly as § 14b left it: day one is the day of the first clean
+batch, and after it a weekday counts when the laptop ran and a snapshot was
+taken that day before that run, with or without a new item.
+
+**The reason, as the owner gave it:** the calendar before the owner's
+departure.
+
+**What it gives up, as the owner gave it: one quiet day.** Spelled out,
+**[inferred]**: under § 14b a counted day after day one need hold no item,
+so the fifth day would most likely have been one more day of the schedule,
+the reader, the two snapshots, the collector and its three reports running
+on the live timetable with nothing new to compare - two more runs of each
+of the laptop's tasks. A fault that shows only now and then on that
+timetable has one day fewer to appear before cutover. No comparison is
+given up that the path table does not already require, and the month-long
+laptop rollback (`docs/PHASE-14.md` 4.1) remains the net.
+
+**What does not change, and now has a deadline. [decision]** By the
+collector's 23:00 UTC report of Thursday 2026-12-10:
+
+- **every path in § 8's table is observed live or exercised
+  synthetically**, the record saying which;
+- **no STOP row**, ever;
+- **every FAIL explained** in the record, none open.
+
+The cloud path running unattended, and *What resets the count*, are
+unchanged too. **If any of these is unmet at that report, the window stays
+open, and that condition - not the calendar - decides when it closes.** The
+floor is still a minimum and never a ship date.
+
+**Where the days stand on the day of the decision. [observed]** Monday
+2026-12-07 is the first day with a clean batch: the 17:45 UTC feed captured
+one item from the queue before the laptop's 18:00 UTC run, took snapshot
+`20261207-1745` at 17:50, and ran its batch with one result written, none
+left unwritten and no invariant broken. So the four days are Monday to
+Thursday, and each of Tuesday, Wednesday and Thursday needs only a
+snapshot before the laptop's run. `docs/phase-12-part-e-verification.md` →
+*Week 2* has the day and how the item scored.
+
+### The paths the mail has not brought: the plan
+
+Read on 2026-12-07 from the copy, with the collector's three misreadings
+(below) corrected. *Observed* means the laptop did it on the live tree and
+the container was compared with it; the items are named in the record.
+
+| Path | On 2026-12-07 | What covers it by Thursday | It depends on |
+|---|---|---|---|
+| Incomplete PM submission | **Observed**: `ZZ FLOW2 PR-03`, a test CO in the live tree that the laptop returned four times. Every report read 0, because the collector looked for the wrong word | The corrected collector prints it. Attempt 01's replay is compared again by the image deployed on 2026-12-07 | the engine change's image, for the table only |
+| A vendor reply that is not a quote | **Observed**: three `declined` replies from outside senders, every row equivalent or more cautious | nothing owed | - |
+| An odd project number | **Observed**: three classifier items on `ZZ` keys the master tracker does not carry, and `ZZ FLOW2 PR-03` at intake | nothing owed | - |
+| Near-duplicate change orders | **Neither.** No two open keys sit a word apart in any snapshot | the synthetic exercise `near-duplicate-keys` | the engine change merged and its image deployed; **and the model applying the guard** |
+| A duplicate CO Key | **Neither.** One row for every real key. The reports' count of 1 was twenty-two blank rows | the synthetic exercise `duplicate-co-key` | the engine change merged and its image deployed |
+| A reply before its CO exists | **Observed**: six. All six are from internal senders, so the container sent them to a person by the internal-sender rule, in code, before any model call | nothing owed. Said because the model's own no-match decline on an outside sender is not in the window's mail; Part D's fixtures hold that case | - |
+| A resubmission chain | **Observed on the laptop's side only**: `ZZ FLOW2 PR-03`, attempts 02 to 04. The container had replayed none of them, and with the instrument as it was it never could | the corrected instrument replays 02, 03 and 04 at the first collector run on the new image | the engine change merged and its image deployed |
+| A PM completeness reply | **Observed**: nine, eight rows equivalent on each | nothing owed | - |
+| A model decline on both sides | **Observed**: the same six internal-sender items | nothing owed | - |
+
+**The two exercises. [decision, under § 8's synthetic rule]** Built in
+`phb-co-engine` (`co_shadow/synthetic.py`). Each is a crafted `ZZSHADOW`
+email with invented senders at `.example`, run by the feed job after its
+real batches, **three times** (the equivalence doc's Part 4: one answer is
+not evidence), and scored against the spec's rule because there is no
+laptop answer. The path is ticked only when the rule held in all three
+runs.
+
+- `near-duplicate-keys`. Two open rows, `ZZSHADOW|Lab Exhaust` and
+  `ZZSHADOW|Lab Exhaust Phase 2`, and a fresh email from a vendor on both
+  lists that prices "the lab exhaust change order" and never says which.
+  The spec's close-call guard: the match is left unresolved, the reply goes
+  to a person, the review text names both keys, no count is proposed.
+- `duplicate-co-key`. Two rows with the key `ZZSHADOW|PR-01`, different
+  dates and respondents, and a reply on the second row's conversation. The
+  spec's rule of 2026-08-04: the match is still resolved, the reply goes to
+  a person with a reason that says duplicate CO Key and the number of rows,
+  the review text names both rows' Date sent and Expected respondents, no
+  count is proposed.
+
+Where they differ from this plan's words: § 8 says *a crafted snapshot*.
+The crafted rows are appended to the exercise batch's **own copy** of the
+tracker table instead, and nothing is written under `items/` or
+`snapshots/`. A crafted snapshot would have been the newest snapshot for
+every real item that arrived after it. One exercise runs per hourly feed
+run; a fault in one is recorded and never changes the feed's exit code.
+
+**The resubmission chain is replayed, not simulated.** The engine scrubs a
+CO again when its intake workbook's bytes change, and Gate A keeps a byte
+copy of the form it scrubbed in every attempt folder. The copy therefore
+already holds the four forms `ZZ FLOW2 PR-03` was scrubbed from. The
+instrument now feeds run k the form of attempt k. Run through the real
+engine on a local store, from the copy's own files, attempts 01 to 04 all
+read EQUIVALENT (`docs/phase-12-part-e-verification.md` → *Week 2*). Its
+limit, said now: all four of that CO's forms hold the same cell values, so
+the chain shows the re-queue, the attempt numbering and the history. It
+does not show a correction changing a scrub's result; no CO in the window
+has been corrected and completed.
+
+**What was wrong, in the collector and in this plan. [observed]**
+
+1. The collector looked for an incomplete submission as verdict
+   `returned_for_info`. That is § 8's own word, and it is the bucket's
+   name: the engine writes `complete`, `incomplete`, `duplicate` or
+   `pending scrub`. The row is corrected above.
+2. The collector read twenty-two blank tracker rows as one duplicate CO Key
+   named `None`, and a bucket's own `Archive` folder as one odd project
+   number.
+3. § 8 recognised a resubmission by *a second `intake_*.json`*, and the
+   replay was built on that. The engine's trigger is the workbook's
+   signature. `ZZ FLOW2 PR-03` has one intake file and four attempts, so
+   three of them read `NOT REPLAYED`. The row is corrected above.
+4. § 8's fallback for that path, the five-attempt Bulletin 12 chain in the
+   fixture store, is not replayable as written for the same reason: its
+   first five attempts share one intake file.
+
+**What can still decide the window. [inferred]** Each of these, not the
+calendar, would hold it open past Thursday:
+
+- **The engine change is not deployed in time.** Three paths wait on it.
+  The exercises take the first two hourly feed runs after the deployment
+  and the chain takes the first collector run. Deployed by Wednesday
+  2026-12-09, Wednesday's 21:00 UTC report shows all three and Thursday is
+  spare. Deployed after Thursday's 20:45 UTC feed run, they cannot be in
+  Thursday's 23:00 UTC report.
+- **The near-duplicate exercise reads `NOT HELD`.** That would mean the
+  classifier filed a reply against one of two colliding keys, or declined
+  without naming both. It is a finding about the classifier, to be
+  explained like any FAIL, and a prompt change to fix it resets the count
+  for that judgment (§ 8).
+- **A chain replay reads `DIFFERS` on the cloud store.** The local run used
+  the same engine and instrument on a different store.
+- **A STOP row, or a FAIL nobody can explain**, on any real item between
+  now and Thursday.
+
+**Nothing in the engine change resets the count.** It touches the feed,
+the collector and the replay instrument. The classifier and its prompts are
+unchanged (prompt version `2026-10-29.6`), and § 8 resets only on a
+prompt-version change.
+
+**No real ZZ change order through the live intake is asked for.** Every
+uncovered path can be exercised in the copy.
+
+Carried, the same day, to `docs/PHASE-12.md` → *Part E*, `docs/PHASE-14.md`
+0.3 and *Where the documents disagree* item 6,
+`docs/phase-12-part-e-verification.md`, `HANDOVER.md`, `CLAUDE.md`,
+`runbook.md`, and the `WINDOW.md` line `phb-co-engine`'s collector prints.
+
 ## 15 · Dates, counting the IT grant
 
 **Note, 2026-11-30.** This section is the forecast of 2026-10-29 and is
 left as written. Its row *Ten laptop weekdays reached* and the *ten-day
 floor* in the first bullet below are the floor before § 14a; the floor is
 now five. None of these dates has been re-forecast.
+
+**Note, 2026-12-07.** Four since that day (§ 14c), ending Thursday
+2026-12-10 if Monday 2026-12-07 is day one; the dates below are still the
+forecast of 2026-10-29.
 
 Written 2026-10-29, a Thursday. Every date below is a weekday. The one
 external dependency is the reader's grant (Request 6, sent 2026-10-29).

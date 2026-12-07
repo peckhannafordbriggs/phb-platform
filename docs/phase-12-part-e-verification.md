@@ -59,6 +59,16 @@ December's mail volume would otherwise stretch it past the owner's
 departure. And a FAIL may be explained as *the laptop-side record is not
 classifier output, with evidence*, which excludes the item.
 
+**Amended by the owner on 2026-12-07 (plan § 14c).** The floor is four
+counted weekdays, not five, ending Thursday 2026-12-10, so that cutover can
+start on Friday 2026-12-11 or Monday 2026-12-14. The reason is the calendar
+before the owner's departure; what it gives up is one quiet day. The other
+exit conditions are untouched and have a deadline: by Thursday's 23:00 UTC
+report every path is observed or exercised synthetically, there is no
+STOP, and every FAIL is explained. If one is not, that condition and not
+the calendar decides when the window closes. *Week 2* below has day one,
+the path table as it stood that day and the plan for the rest.
+
 ---
 
 ## Day one
@@ -259,8 +269,9 @@ nothing live was changed in finding it; STOP is still in place.
 | Image | `phb-co-engine:part-e-shadow-a152a99` (engine `main` at #22), digest `sha256:d8454837932cc97d6e6546600d6483434522edb7340b75a3a37b537c1459e088` |
 | Image, collector fixed | `phb-co-engine:part-e-shadow-8050212` (engine `main` at #23), digest `sha256:9c7c6d54d20ad8aa8bda36e254917b5c73c683a2ae19e82cc14aec5bfacf188b`, built 2026-12-02 18:14 UTC (registry run `ch9e`). Pulled and run the same day: `phb-co-engine image OK`, and the collector's import resolves to `/app/tests/shadow_intake_replay.py`. Deployed by the owner; the date goes beside the first clean batch |
 | Image, replay flag and transferred-attempt capture | `phb-co-engine:part-e-shadow-a983edf` (engine #24 and #25; `a983edf` is #25's merge, and `main` holds the same tree since #26), digest `sha256:3b39aa2c34e95860ea886092d6c035891235092e642a51443c24f5ebfc830cab`, built 2026-12-04 17:58 UTC. Pulled and run the same day: `phb-co-engine image OK`, and the two suites with the new tests pass inside the image (intake 8/8, reader 13/13). **Deployed by the owner on 2026-12-04 at 1:12 PM Eastern (18:12 UTC), all three jobs.** First feed on it 18:45 UTC, first collector 21:00 UTC (*Week 1* → *The first live replays*) |
+| Image, the differ's state-prefix rule | `phb-co-engine:part-e-shadow-dadf757` (engine `main` at #27), digest `sha256:ce76a1619af864905c7400df2131b8201f7d5c7f6911fc8949f95ec5d72f7466`, built 2026-12-07 13:58 UTC (registry run `chaj`). Pulled by digest and run the same day: `phb-co-engine image OK`, the differ suite passes inside it with #27's test, and the corrected rule reads the copied `ZZ FLOW2 PR-03` state pair as equivalent. **Deployed by the owner on 2026-12-07 at 1:22 PM Eastern (18:22 UTC), all three jobs**: the template deployment started at 18:22:46 UTC, the three job writes succeeded at 18:23:28 and the deployment at 18:24:54 (read from the resource group's activity log). First feed on it 18:45 UTC, first collector 21:00 UTC |
 | `enableCoShadow` deployed | 2026-12-01, before 15:45 UTC (the first feed execution; inferred from it) |
-| First clean batch | Not yet, as of 2026-12-03: neither 2026-12-02 nor 2026-12-03 is day one (*Week 1*, below). The 2026-12-01 batch is not counted. It came from the same run that stopped the window by writing STOP, and the collector could not score it (above) |
+| First clean batch | **2026-12-07**, batch `20261207-174519` (*Week 2*, below). Before it: neither 2026-12-02, 2026-12-03 nor 2026-12-04 was day one (*Week 1*). The 2026-12-01 batch is not counted. It came from the same run that stopped the window by writing STOP, and the collector could not score it (above) |
 
 ---
 
@@ -566,18 +577,169 @@ collector and the classifier job all still name `part-e-shadow-a983edf`
 until an image with #27 is deployed; the collector next runs at 16:00 UTC.
 The corrected verdict is still owed here.
 
+**Later the same day.** #27 was merged, `part-e-shadow-dadf757` was built
+from it at 13:58 UTC and proven, and the owner deployed it at 18:22 UTC
+(the *Day one* table has the digest and the times). The 16:00 UTC report
+(`reports/20261207-160019.md`) still ran on `a983edf` and repeats the
+DIFFERS line. The first collector run on the new image is 21:00 UTC; it
+takes the attempt again because the record carries no instrument version.
+
 **What this does not cover.** Attempts 02 to 04 of `ZZ FLOW2 PR-03` are
 `NOT REPLAYED`: one intake file was captured where they need two to four.
 So the laptop's three re-scrubs of this CO have been compared with nothing,
 and "the engines agree on `ZZ FLOW2 PR-03`" is a statement about attempt 01
 only.
 
+**Corrected 2026-12-07: the reason given above is the instrument's, and it
+is wrong.** Nothing was missing from the capture. The engine scrubs a CO
+again when its form's bytes change, not when a second intake file arrives,
+and the copy holds all four forms. *Week 2* → *The resubmission chain* has
+the trace and the four attempts replayed.
+
 **Still no day one, as of the 21:00 report.** 2026-12-04 had snapshots at
 12:45 and 17:45 UTC and a laptop run at 18:01:35Z, and the feed captured
 no item: 29 items, all from 2026-12-01. `WINDOW.md` reads *laptop run days
 seen: 3*; the floor's count is zero (plan § 14b).
 
-*(Week 2 and on: one section for each week the window stays open past the
+### Week 2
+
+**2026-12-07, Monday: the floor is cut to four, and it is day one.**
+
+**The decision. [decision]** Plan § 14c, the owner's of this day: four
+counted weekdays ending Thursday 2026-12-10, and by that day's 23:00 UTC
+report every path observed or exercised synthetically, no STOP, every FAIL
+explained. Everything below was read the same day from the copy's own
+records (`captures/`, `snapshots/`, `batches/`, `intake/`, `reports/`) and
+from the synced live tree, not from the job logs.
+
+**Day one. [observed]**
+
+| | |
+|---|---|
+| The item | `2026-12-07 173244 - Re [CO ZZTEST-PR-90] ZZTEST Test Project - Change  [SJ1PR19M]`, the owner's test reply, sent from an internal address |
+| Captured | 17:45:42 UTC from `_to_classify`, with no laptop answer beside it, by feed `phbplat-prod-co-shadow-feed-29944425` (image `a983edf`; the new image was deployed at 18:22) |
+| Snapshot | `20261207-1745`, taken 17:50:44 UTC: 38 tracker rows, 27 intake states, the spec not drifted |
+| Batch | `20261207-174519`: one result written, none left unwritten, no invariant broken; the run finished at 17:56:50 and no live item changed during the read |
+| The laptop's run | `run_summary.md` modified 18:01:53 UTC (13:01:53 Eastern), read from the synced file's own time. After the capture, the snapshot and the batch |
+| The laptop's answer | `quote`, sent to a person: *"ZZTEST\|PR-90 has no Bid Tracker row and the conversation_id matches nothing"*, the match left unresolved. The folder is in `_needs_review` |
+| The container's answer | `other` by the internal-sender rule, sent to a person, `no_unique_match`: `ZZTEST\|PR-90` is not on the open tracker. Prompt version `2026-10-29.6` |
+
+So the batch is clean by plan § 8's definition, and **2026-12-07 is day
+one. The floor's count is one.** Both sides sent the reply to a person. The
+labels differ, `quote` against `other`, and that is the named divergence of
+2026-10-29: an internal sender in a vendor thread is never a vendor reply,
+decided in code before the model. How the collector scored the rows is
+owed here from the 21:00 UTC report; a label difference of this kind has
+been a `divergence` row on every earlier internal item and never a FAIL.
+
+**What a day-one item from an internal address does and does not show.**
+It shows the timing: capture, snapshot, batch, then the laptop. It shows
+both engines declining to match a key that is on no row. It does not show
+the model classifying a vendor's reply, because the internal-sender rule
+answered first.
+
+**The path table as it stood, read with the collector's misreadings
+corrected. [observed]** Computed read-only over the synced copy with the
+collector from `phb-co-engine` #28. The 16:00 UTC report's own table is in
+the second column for comparison.
+
+| Path | The report printed | What the copy holds | The items |
+|---|---|---|---|
+| an incomplete PM submission | 0 | **1 observed** | `ZZ FLOW2 PR-03`, a test CO in the live tree, returned four times |
+| a vendor reply that is not a quote | 3 | 3 observed | three `declined` replies from outside senders (2026-08-25, 10-06, 10-12); rows equivalent, one more cautious |
+| an odd project number | 7 | **4 observed** | classifier items on `ZZ E2E PT-01`, `ZZ MIG\|PR-01` and `ZZ FLOW1\|PR-04`, and `ZZ FLOW2 PR-03` at intake. The other three were the two excluded test files and a folder named `Archive` |
+| near-duplicate change orders | 0 | 0 | no two open keys a word apart in any of the seven snapshots |
+| a duplicate CO Key | 1 | **0** | the 1 was `tracker:None`: twenty-two blank rows of the table read as one key |
+| a reply before its CO exists | 6 | 6 observed | six replies of 2026-10-05, 10-06 and 11-05, all from internal senders; the container declined each by the internal-sender rule |
+| a resubmission chain | 1 | **1 on the laptop's side; 0 replayed** | `ZZ FLOW2 PR-03` attempts 02 to 04, all `NOT REPLAYED` |
+| a PM completeness reply | 11 | **9 observed** | nine real replies, eight rows equivalent on each; the other two are the excluded test files |
+| a decline on both sides | 6 | 6 observed | the same six internal-sender items |
+
+Three paths were therefore not covered on 2026-12-07: near-duplicate keys,
+a duplicate CO Key, and the resubmission chain on the container's side.
+
+**Three misreadings in the collector, fixed in #28. [observed]**
+
+- *An incomplete submission.* The collector looked for the state verdict
+  `returned_for_info`. `run_workflow.py` writes four verdicts, `complete`,
+  `incomplete`, `duplicate` and `pending scrub`; `returned_for_info` is the
+  bucket's name. The plan's § 8 table carried the same word and is
+  corrected.
+- *A duplicate CO Key.* An empty cell is `null` in the tables JSON and the
+  collector turned it into the word `None`. Twenty-two blank rows became
+  one duplicate key.
+- *An odd project number.* The capture lists a bucket's own `Archive`
+  folder as a CO. It has no state and was counted anyway.
+
+Each has a test that was seen failing before its fix. None of the three
+changed a verdict on any row; they changed what the path table claimed.
+
+**The resubmission chain. [observed]** Why attempts 02 to 04 read
+`NOT REPLAYED`, and what replaying them shows.
+
+- The instrument replayed attempt NN by adding one more intake JSON per
+  run, and refused when there were fewer files than attempts. `ZZ FLOW2
+  PR-03` has one, a legacy `intake.json`.
+- The engine does not work that way. `ingest_pending` scrubs a CO again
+  when the SHA-1 of its intake workbook differs from the one in its state
+  (`extra.intake_sig`). A new intake JSON with the same form is *the same
+  submission, already handled*. So even with four intake files the old
+  instrument would have fed the same form four times, the engine would
+  have stopped after the first scrub, and attempt 02 would have read
+  DIFFERS for a reason of the instrument's making.
+- Gate A keeps a byte copy of the form it scrubbed in every attempt folder,
+  `Intake Form.xlsx`. The four in the copy have four different SHA-1s, and
+  the fourth is the laptop's current signature, `222c5f98…`, which is also
+  the captured input's. Nothing was missing.
+- With run k reading attempt k's form, **the real engine replays all
+  four**. `run_workflow.py` on a `LocalFileStore`, over the copy's own
+  inputs, attempt folders and state, read from the synced library:
+
+| Attempt | Runs | Verdict | Files compared | The container's state after it |
+|---|---|---|---|---|
+| 01 | 1 | EQUIVALENT | 6 and the state | `incomplete`, attempt 1, one history entry |
+| 02 | 2 | EQUIVALENT | 6 and the state | `incomplete`, attempt 2, three entries |
+| 03 | 3 | EQUIVALENT | 6 and the state | `incomplete`, attempt 3, five entries |
+| 04 | 4 | EQUIVALENT | 6 and the state | `incomplete`, attempt 4, seven entries, signature `222c5f98…` |
+
+- **The same run with the old behaviour**, the newest form at every run:
+  01 EQUIVALENT, then *the replay produced no attempt 02* and DIFFERS on
+  02, 03 and 04, the container's state still at attempt 1. The form is
+  what makes the chain replay.
+- **What it does not show.** Swapping the forms of attempts 02 and 03
+  changed no verdict. All four hold the same cell values (four missing
+  fields each time: the operator's re-sends in July and August, and
+  SharePoint's rewrite of 2026-12-01 under *Day one*). So the chain shows
+  the re-queue on a changed signature, the attempt numbering across runs
+  and the history growing as the laptop's did. It does not show a
+  correction changing a scrub's result. No CO in the window has been
+  corrected and completed.
+- **Not yet on the cloud store.** This was a local run of the same engine
+  and instrument. The first collector run on an image with #28 replays the
+  three attempts through Graph, and that result goes here.
+
+**The two synthetic exercises. Built, not run.** `phb-co-engine` #28,
+under plan § 8's synthetic rule and § 14c: `near-duplicate-keys` and
+`duplicate-co-key`, each a crafted `ZZSHADOW` email run three times by the
+feed job against crafted tracker rows that exist only in the exercise's own
+batches, scored against the spec's rule. Their tests use a fake model.
+**No exercise has been run against the real model**, so whether the
+classifier names both keys in the near-duplicate case is not known; that
+is what the exercise is for. Results go here.
+
+**A second real CO is waiting, and it arrived twice.** `CCHMC 18` reached
+`1 - New Requests` on 2026-12-07 with two intake files four minutes apart
+(17:22:17 and 17:26:57 UTC) and no scrub between. The laptop reads the
+newest. #28 feeds both for the run the laptop's state names; on the
+deployed image the replay would feed the first alone. If its replay reads
+DIFFERS before #28 is deployed, read it against this paragraph first.
+
+**Owed in this section:** how the collector scored day one's item; `ZZ
+FLOW2 PR-03` 01 as compared by the new image; the two exercises' results;
+attempts 02 to 04 on the cloud store; and the counted days of Tuesday to
+Thursday, each needing a snapshot before the laptop's run.
+
+*(Week 3 and on: one section for each week the window stays open past the
 floor - a path not yet covered, a FAIL not yet explained, a count reset.)*
 
 ---
@@ -709,7 +871,7 @@ shadow cannot see; any behaviour of the container on live timing.)*
 
 ## Closing
 
-*(The date the floor was met - five laptop weekdays, plan § 14a - and the
+*(The date the floor was met - four counted weekdays, plan § 14c - and the
 date the last of the other exit conditions was met, if later; the owner's
 decision that the window is done; and the deletion of the copy thirty days
 after cutover.)*
