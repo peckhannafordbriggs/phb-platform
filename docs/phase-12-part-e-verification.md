@@ -525,6 +525,53 @@ or the intake signature, because the laptop's top level describes the later
 attempt. The attempt's Gate A payload, compared as its own file, still
 carries that attempt's scrub result.
 
+**The same line at 23:00 UTC, and the three explanations checked one by
+one (2026-12-07).** `reports/20261204-230018.md` (run
+`phbplat-prod-co-shadow-collect-29940420`) prints the same three verdicts:
+`CCHMC 254` 01 EQUIVALENT, `CCHMC Temp Lab CD` 01 EQUIVALENT, `ZZ FLOW2
+PR-03` 01 DIFFERS on the one state line. It is not a second replay. The
+three records in `intake/<CO>/replays/01.json` still carry `replayed_utc`
+21:01 to 21:03 and the 21:00 run's id; the 23:00 collector reprinted them.
+
+The owner asked on 2026-12-07 which of three things the DIFFERS is: a
+capture-timing artifact, a gap in the differ, or a real disagreement
+between the engines. It was answered again from the copy and from the
+engine's source at commit `a983edf`, without leaning on the trace above,
+and it comes to the same place: **a gap in the differ's history-prefix
+rule.**
+
+| Explanation | Is it this? | What decides it |
+|---|---|---|
+| The laptop's state was captured in the middle of a run | **No** | The live state file was last written on 2026-12-01 at 17:07:51 UTC, three days before the replay, and is 2,909 bytes, the captured copy's size (read from the synced library's file time and size, not through Graph). Its own `updated_at` reads `12:07:51Z`, the same second in the laptop's local time (`docs/PHASE-14.md` item 1.4). Its top level is a finished state: `incomplete`, attempt 4, Gate A approved. The `pending scrub` in the report is not the laptop's current verdict |
+| The laptop's state reflects later attempts | **True, and it is the condition, not the cause** | Seven history entries against the container's one: attempts 1 and 2 on 2026-07-31, 3 on 2026-08-06, 4 on 2026-12-01 (the re-scrub under *Day one*, above). The prefix rule exists for exactly this case. It is the only one of the three COs whose laptop history is longer than the container's (the two real COs are one entry against one), so it is the only one to reach the branch that holds the defect |
+| A gap in the differ's history-prefix rule | **Yes** | `write_co_state` in `co_state.py` appends the state it is about to replace (that state's `updated_at`, verdict, gates and attempt) and then overwrites the top level. After its one run the container holds `history[0]` = `pending scrub` under a top level of `incomplete`, attempt 1. The laptop's record of that same moment is its `history[1]`. The rule in the image reads `ha[len(hb) - 1]`, which is `history[0]`: the state one second before the scrub finished |
+| A real disagreement between the engines | **No** | Laptop `history[1]`, stamped `2026-07-31T11:16:57Z`: `incomplete`, attempt 1, gates Approved / Pending / Pending / Pending. The container's top level carries the same verdict, attempt and four gates, and its one history entry equals the laptop's `history[0]`. Attempt 01's Gate A payload is the same on both sides in every field but its timestamp: `incomplete`, four missing (B5, E4, E10, A42), none to fix, the same reply email. The other five files agreed in the replay itself |
+
+**Reproduced, not only read.** `tests/co_output_diff.py` was taken out of
+commit `a983edf` with `git show` and run on the two real files, the
+captured `intake/ZZ FLOW2 PR-03/state.json` and the container's state in
+`batches/intake-zzflow2pr03-01-20261204-210345`. It returns the report's
+line character for character. The same file from #27's branch (`f0a3d80`)
+finds no difference, and neither version finds one on `CCHMC 254` or
+`CCHMC Temp Lab CD`. Changing the index alone, without the rest of #27,
+moves the complaint to `attempt_dir: laptop '04' / container '01'`, the
+second instance recorded above and the reason the fix is more than one
+character. **[observed]**, 2026-12-07. Nothing was written to the copy, the
+live tree or Azure; the two differ files and the script that ran them sat
+in a scratch folder.
+
+**Where it stands on 2026-12-07.** #27 is open and unmerged. The feed, the
+collector and the classifier job all still name `part-e-shadow-a983edf`
+(their definitions read at 13:35 UTC), so every report repeats the line
+until an image with #27 is deployed; the collector next runs at 16:00 UTC.
+The corrected verdict is still owed here.
+
+**What this does not cover.** Attempts 02 to 04 of `ZZ FLOW2 PR-03` are
+`NOT REPLAYED`: one intake file was captured where they need two to four.
+So the laptop's three re-scrubs of this CO have been compared with nothing,
+and "the engines agree on `ZZ FLOW2 PR-03`" is a statement about attempt 01
+only.
+
 **Still no day one, as of the 21:00 report.** 2026-12-04 had snapshots at
 12:45 and 17:45 UTC and a laptop run at 18:01:35Z, and the feed captured
 no item: 29 items, all from 2026-12-01. `WINDOW.md` reads *laptop run days
