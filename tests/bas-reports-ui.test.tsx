@@ -127,9 +127,20 @@ describe("the list", () => {
     expect(html).toContain(">Draft<");
     // An admin sees whose report it is when it is not theirs.
     expect(html).toContain("Owner: Jim Schwarz");
-    // No Run now, no History: there is nothing to run.
+    // No Run now on a row (2026-12-07: one button in the header for every
+    // report), and no History.
     expect(html).not.toContain("Run now");
     expect(html).not.toContain("History");
+    // With every handler a row can take, still no Run now - and the line
+    // that said whose reports these are is gone.
+    const live = renderToStaticMarkup(
+      createElement(ReportsTable, { data: list0(), onPause: () => {}, onResume: () => {}, onDelete: () => {}, onPage: () => {} }),
+    );
+    expect(live).toContain(">Pause<");
+    expect(live).toContain(">Resume<");
+    expect(live).toContain(">Delete<");
+    expect(live).not.toContain("Run now");
+    expect(live).not.toContain("as a module admin");
   });
 
   it("is honest when empty, and loud when the list lost a row", () => {
@@ -239,7 +250,11 @@ describe("the Usage page", () => {
     // The ceiling, read-only for a plain BAS user.
     expect(html).toContain("Safety ceiling");
     expect(html).toContain("$10.00 and 25 minutes per run");
-    expect(html).toContain("finishes partial and says so");
+    expect(html).toContain("The defaults, which nobody has changed.");
+    // The sentences that explained the feature are gone (2026-12-07).
+    expect(html).not.toContain("finishes partial and says so");
+    expect(html).not.toContain("Claude spend metered onto finished runs");
+    expect(html).not.toContain("Changed by BAS module admins");
     expect(html).not.toContain("Save ceiling");
     // No red note when the figures and the count agree.
     expect(html).not.toContain("Report this");
@@ -332,10 +347,12 @@ describe("the questions checklist", () => {
       expect(html).toContain(esc(q.text));
       expect(html).toContain(esc(questionMeta(q)));
     }
-    expect(questionMeta(LIBRARY[2]!)).toBe("Space Comfort · computed · All");
+    // "computed" needed a sentence to mean anything; the label says who answers (2026-12-07).
+    expect(questionMeta(LIBRARY[2]!)).toBe("Space Comfort · answered by code · All");
     for (const section of ["Summary", "Space Comfort", "VAV", "Data Health"]) expect(html).toContain(`>${section}<`);
     for (const button of ["Select all", "Clear"]) expect(html).toContain(`>${button}<`);
-    expect(html).toContain("The spec&#x27;s twenty questions");
+    // The preset's description line is gone; Select all and Clear are the row.
+    expect(html).not.toContain("The spec&#x27;s twenty questions");
     // Daily: its six, and nothing else's.
     const daily = checklist(emptySelection(), "daily");
     expect(checkedTab(daily)).toBe("Daily critical-site");
@@ -350,7 +367,9 @@ describe("the questions checklist", () => {
     expect(custom).toContain("Did the boiler cycle overnight?");
     expect(custom).toContain("Add a custom question to this report");
     expect(custom).toContain("save for reuse");
-    expect(custom).toContain("This report only unless saved for reuse");
+    expect(custom).toContain("my question · answered by Analyze planner");
+    expect(custom).not.toContain("This report only unless saved for reuse");
+    expect(custom).not.toContain("when that phase runs");
     // Which tab opens: the saved label's, Custom for a custom-only report, Standard otherwise.
     expect(initialQuestionsTab(emptySelection())).toBe("standard");
     expect(initialQuestionsTab({ ...emptySelection(), presetClicked: "health_daily" })).toBe("daily");
@@ -416,10 +435,10 @@ describe("the questions checklist", () => {
     state = toggleLibrary(state, "3", true);
     state = setInlineSave(state, state.inline[0]!.key, true);
     expect(orderedSelection(state, LIBRARY, MINE).map((s) => [s.kind, s.text.slice(0, 12), s.meta])).toEqual([
-      ["library", "What percent", "Q3 · Space Comfort · computed · All"],
-      ["library", "Which points", "Q20 · Data Health · computed · All"],
-      ["personal", "Did the boil", "my question · planner"],
-      ["inline", "Typed one", "this report only · planner · saved for reuse on save"],
+      ["library", "What percent", "Q3 · Space Comfort · answered by code · All"],
+      ["library", "Which points", "Q20 · Data Health · answered by code · All"],
+      ["personal", "Did the boil", "my question · answered by Analyze planner"],
+      ["inline", "Typed one", "this report only · answered by Analyze planner · saved for reuse on save"],
     ]);
     const shown = checklist(state, "daily", { showSelected: true });
     expect(shown).toContain(">Hide selected<");
@@ -560,11 +579,35 @@ describe("the shared library table", () => {
     expect(html).toContain("Shared questions (2)");
     expect(html).toContain(">Space Comfort<");
     expect(html).toContain(">Schedules<");
-    expect(html).toContain(">computed<");
-    expect(html).toContain(">planner<");
+    // The kind is worded under "Answered by" (2026-12-07), so it needs no paragraph to explain it.
+    expect(html).toContain(">Answered by<");
+    expect(html).not.toContain(">Kind<");
+    expect(html).toContain(">code<");
+    expect(html).toContain(">Analyze planner<");
+    expect(html).not.toContain(">computed<");
+    expect(html).not.toContain("questions are answered by code over the points named");
     expect(html).toContain("space temp; active setpoint (or heating and cooling setpoints); occupancy");
-    expect(html).toContain("80%");
     expect(html).toContain(">No<");
+    // No Coverage column, heading or cell (2026-12-07): six columns, and a
+    // section row that spans exactly those six, so nothing is left as a gap.
+    expect(html).not.toContain(">Coverage<");
+    expect(html).not.toContain("80%");
+    expect(html.match(/<th /g)).toHaveLength(6);
+    expect(html).toContain('colSpan="6"');
+    expect(html.match(/<tr class="[^"]*align-top">(.*?)<\/tr>/)?.[1]?.match(/<td /g)).toHaveLength(6);
+  });
+
+  it("left the coverage rule alone: each question still carries its minimum, and the engine still reads it", async () => {
+    const { readFile } = await import("node:fs/promises");
+    // Display only. The value is still on the view the table is given...
+    const service = await readFile("lib/modules/bas/reports/service.ts", "utf8");
+    expect(service).toMatch(/minCoverage: /);
+    // ...and the engine still judges a question's points against it.
+    for (const file of ["lib/modules/bas/reports/engine/inventory.ts", "lib/modules/bas/reports/engine/scope.ts"]) {
+      expect(await readFile(file, "utf8"), file).toContain("minCoverage");
+    }
+    // The table no longer reads it at all.
+    expect(await readFile("app/(modules)/bas/reports-library.tsx", "utf8")).not.toMatch(/q\.minCoverage/);
   });
 });
 

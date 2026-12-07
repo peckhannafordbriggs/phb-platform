@@ -16,7 +16,11 @@ export interface BasTab {
   /** A real route. Bookmarkable, refreshable, middle-clickable. */
   href: string;
   label: string;
-  /** One line under the heading, so a tab says what it is for before it loads. */
+  /**
+   * The description line under the module title. Since 2026-12-07 only the
+   * module's landing page may carry one, and Projects has none, so this is
+   * empty on every tab but Analyze, whose page is handled separately.
+   */
   blurb: string;
   /**
    * The active underline's colour when it is not the module's own. The
@@ -78,25 +82,22 @@ export const BAS_TABS: readonly BasTab[] = [
     // prefix, which is what tells the shell to swap.
     href: "/bas/reports",
     label: "Reports",
-    // What the list cannot show until a report exists: that a report is a
-    // fixed set of questions asked on a schedule, so weeks compare.
-    blurb:
-      "A fixed set of questions asked of a building's data on a schedule, so one week compares with the last. The owner always receives it.",
+    // No description line (2026-12-07): the module's landing page is the
+    // only one that may carry one, and every Reports page is a sub-page.
+    blurb: "",
   },
   {
     href: "/bas/health",
     label: "Collection Health",
-    // The roll horizon is the one fact that makes this screen make sense and it
-    // is nowhere on screen. Everything else it used to say was visible.
-    blurb:
-      "The controller keeps roughly two days of history, then overwrites it.",
+    // No description line (2026-12-07), as on every sub-page. Each point's
+    // own history horizon is on its row and on Point Explorer's tile.
+    blurb: "",
   },
   {
     href: "/bas/settings",
     label: "Settings",
-    // Read-only in B7.2. The blurb says what the screen is FOR rather than what
-    // it can do, so it does not have to be rewritten when B7.3 adds the forms.
-    blurb: "Which buildings and controllers this platform collects from.",
+    // No description line (2026-12-07), as on every sub-page.
+    blurb: "",
     // While it is open the shell draws the Settings bar (Back, General,
     // Usage) in place of these tabs, as Reports does: settings/bar.ts.
     adminOnly: true,

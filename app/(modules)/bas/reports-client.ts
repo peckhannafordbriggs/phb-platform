@@ -10,6 +10,9 @@ import type {
   ReportState,
   ReportStateChange,
   ReportsList,
+  RunRequestOutcome,
+  RunRequestsResult,
+  RunnableReportsList,
 } from "@/lib/modules/bas/reports/types";
 import type { SafetyCeilingView } from "@/lib/modules/bas/reports/ceiling";
 import { REPORT_PRESETS, presetMatching, type PresetKey } from "@/lib/modules/bas/reports/presets";
@@ -100,9 +103,15 @@ export const updateReport = (reportId: string, body: UpdateReportInput) =>
 /** Delete a report (2026-11-20): future runs stop; every generated run stays. 409 run_in_flight while one is queued or running. */
 export const deleteReport = (reportId: string) =>
   call<{ deleted: boolean; runsKept: number }>(`/${encodeURIComponent(reportId)}`, { method: "DELETE" });
-/** Run now (Phase 3): queue a run; 202 with the run id, or 409 run_in_flight. */
-export const requestRun = (reportId: string) =>
-  call<{ runId: string }>(`/${encodeURIComponent(reportId)}/runs`, { method: "POST" });
+/** What the Run now menu lists (2026-12-07): every report the viewer may run, with why it cannot start now when it cannot. */
+export const fetchRunnableReports = (signal?: AbortSignal) => call<RunnableReportsList>("/run-now", { signal });
+/**
+ * Run now (2026-12-07; one report per request until then): queue a run of
+ * each report named. Each goes through the single Run now's own function on
+ * the server, and the answer says what happened to each - started, or
+ * refused and why. A refusal never undoes another report's start.
+ */
+export const requestRuns = (reportIds: string[]) => call<RunRequestsResult>("/run-now", json("POST", { reportIds }));
 /** Recently deleted (2026-11-20): the viewer's deleted runs, newest deletion first, with the days left before the purge. */
 export const fetchDeletedRuns = (signal?: AbortSignal) => call<DeletedRunsList>("/runs/deleted", { signal });
 /** Delete (2026-11-20): move one run or a selection to Recently deleted; all or nothing. */
@@ -172,6 +181,108 @@ export const removeRecipient = (reportId: string, email: string) =>
 // ---------------------------------------------------------------------------
 // Pure
 // ---------------------------------------------------------------------------
+
+/** The one notice after a Run now: how many started, and each that did not, by name, with the reason. */
+export interface RunNowNotice {
+  /** ok: every one started. warn: some did. bad: none did. */
+  tone: "ok" | "warn" | "bad";
+  headline: string;
+  refusals: Array<{ reportId: string; name: string; reason: string }>;
+}
+
+const reportsWord = (n: number) => `${n} report${n === 1 ? "" : "s"}`;
+
+/**
+ * The Run now notice, from what the server said happened to each report.
+ * Names come from the menu's own list - the server sends ids, so a refusal
+ * for a report the person cannot see never carries its name.
+ */
+export function describeRunNowOutcome(outcomes: readonly RunRequestOutcome[], names: ReadonlyMap<string, string>): RunNowNotice {
+  const started = outcomes.filter((o) => o.started).length;
+  const refusals = outcomes
+    .filter((o) => !o.started)
+    .map((o) => ({
+      reportId: o.reportId,
+      name: names.get(o.reportId) ?? `Report ${o.reportId}`,
+      reason: o.reason ?? "It could not be started.",
+    }));
+  const startedText = started === 0 ? "No report was started." : `${reportsWord(started)} started.`;
+  return {
+    tone: refusals.length === 0 ? "ok" : started === 0 ? "bad" : "warn",
+    headline: refusals.length === 0 ? startedText : `${startedText} ${refusals.length} did not start:`,
+    refusals,
+  };
+}
+
+/**
+ * Whether the header offers *Activate* and *Activate and run now*
+ * (2026-12-07): after a successful save, of a report that is a draft or
+ * paused. Never for an active report, which has nothing to activate, and
+ * never for one paused because its owner is disabled, which only a module
+ * admin's owner transfer brings back.
+ */
+export function offersActivation(state: ReportState | null, savedThisVisit: boolean): boolean {
+  return savedThisVisit && (state === "draft" || state === "paused");
+}
+
+/** What pressing one of the two buttons did. `run` is null when no run was asked for. */
+export interface ActivationResult extends ReportStateChange {
+  run: RunRequestOutcome | null;
+}
+
+/**
+ * *Activate*, and *Activate and run now*. Activation first: if it is
+ * refused nothing else is tried and the refusal is thrown as the server
+ * wrote it. Then, when asked, ONE run through the Run now menu's own
+ * request - the same checks, the same manual run - whose outcome is
+ * returned and never thrown, because by then the report IS active and the
+ * screen has to say both things.
+ */
+export async function activateSavedReport(reportId: string, andRun: boolean): Promise<ActivationResult> {
+  const change = await changeReportState(reportId, "activate");
+  if (!andRun) return { ...change, run: null };
+  const { outcomes } = await requestRuns([reportId]);
+  return {
+    ...change,
+    run: outcomes[0] ?? { reportId, started: false, runId: null, code: "unexpected", reason: "The run was not started." },
+  };
+}
+
+/** The parts of the editor a refused save can be about. */
+export type EditorField = "name" | "building" | "questions" | "schedule";
+
+/**
+ * Where a refused save takes the person (2026-12-07): the field or section
+ * the refusal is about, or null when it names none and the message stands
+ * at the top of the page. By the service's code where it has one; a 422
+ * carries only the first issue's sentence, so the field is read from the
+ * sentence the schema wrote.
+ */
+export function fieldForSaveError(code: string, message: string): EditorField | null {
+  switch (code) {
+    case "name_taken":
+      return "name";
+    case "site_not_found":
+    case "station_other_building":
+      return "building";
+    case "invalid_schedule":
+      return "schedule";
+    case "question_exists":
+    case "library_question_not_found":
+    case "library_question_disabled":
+    case "personal_question_not_found":
+    case "personal_question_not_owner":
+    case "report_not_ready":
+      return /schedule/i.test(message) ? "schedule" : "questions";
+    case "validation_failed":
+      if (/\bname/i.test(message)) return "name";
+      if (/question/i.test(message)) return "questions";
+      if (/schedule|weekday|time as|start date|day of|interval/i.test(message)) return "schedule";
+      return null;
+    default:
+      return null;
+  }
+}
 
 /**
  * Quiet when fine, loud when broken: an active report is calm teal, a draft
@@ -436,9 +547,26 @@ export function describeSelection(state: QuestionSelectionState, library: Librar
 }
 
 
-/** The label beside a shared question: its section, how it is answered, and what it applies to. */
+/**
+ * Who answers a question, in the words a person reads (2026-12-07). The
+ * stored kinds are `computed` and `planner`; on their own they needed a
+ * sentence beside them to mean anything, and the sentence is gone. This is
+ * the one place the two are worded, for the Questions table's *Answered by*
+ * column and for the line beside a question in the report editor.
+ */
+export const QUESTION_ANSWERED_BY: Record<LibraryQuestionView["kind"], string> = {
+  computed: "code",
+  planner: "Analyze planner",
+};
+
+/** "answered by code", "answered by Analyze planner". */
+export function answeredBy(kind: LibraryQuestionView["kind"]): string {
+  return `answered by ${QUESTION_ANSWERED_BY[kind]}`;
+}
+
+/** The label beside a shared question: its section, who answers it, and what it applies to. */
 export function questionMeta(q: Pick<LibraryQuestionView, "sectionLabel" | "kind" | "appliesToLabel">): string {
-  return `${q.sectionLabel} · ${q.kind} · ${q.appliesToLabel}`;
+  return `${q.sectionLabel} · ${answeredBy(q.kind)} · ${q.appliesToLabel}`;
 }
 
 export interface SelectedQuestion {
@@ -464,7 +592,7 @@ export function orderedSelection(
       .filter((q) => ticked.has(q.libraryQuestionId))
       .sort((a, b) => a.position - b.position)
       .map((q) => ({ kind: "library" as const, text: q.text, meta: `Q${q.position} · ${questionMeta(q)}` })),
-    ...state.personal.map((id) => ({ kind: "personal" as const, text: mine.get(id) ?? "(a question of the owner's)", meta: "my question · planner" })),
-    ...state.inline.map((d) => ({ kind: "inline" as const, text: d.text, meta: d.save ? "this report only · planner · saved for reuse on save" : "this report only · planner" })),
+    ...state.personal.map((id) => ({ kind: "personal" as const, text: mine.get(id) ?? "(a question of the owner's)", meta: `my question · ${answeredBy("planner")}` })),
+    ...state.inline.map((d) => ({ kind: "inline" as const, text: d.text, meta: d.save ? `this report only · ${answeredBy("planner")} · saved for reuse on save` : `this report only · ${answeredBy("planner")}` })),
   ];
 }

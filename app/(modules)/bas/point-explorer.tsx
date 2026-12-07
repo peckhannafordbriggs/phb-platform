@@ -1706,8 +1706,6 @@ function GapTable({
     <Panel
       title={showing ? `Known data gaps for ${pointName} — periods we did not collect` : "Known data gaps — periods we did not collect"}
       count={gaps.length}
-      // Same misreading, same one line, same wording as the health screen.
-      description="A gap means we were not watching, not that equipment was off."
     >
       {gaps.length === 0 ? (
         <p className="px-4 py-8 text-center text-sm text-[var(--muted)]">

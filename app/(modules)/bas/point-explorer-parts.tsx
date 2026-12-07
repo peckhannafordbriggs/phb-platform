@@ -408,12 +408,11 @@ export function TrendSummaryCard({
         <p className="mt-1 text-xs text-[var(--muted)]" data-testid="bas-trend-summary-several">
           A summary describes one point. With {lines} lines on the chart, plot one point to explain its trend.
         </p>
-      ) : shown === null && error === null && (
-        <p className="mt-1 text-xs text-[var(--muted)]">
-          {point.valueKind === "string"
-            ? "A text point has no trend to summarise."
-            : "How the equipment behind this point is running, whether it needs a look, and what to check next - from numbers worked out on this page and the points related to it."}
-        </p>
+      ) : shown === null && error === null && point.valueKind === "string" && (
+        // Why the button is disabled, for this point. The sentence that used
+        // to sit here for every other point described the card and is gone
+        // (2026-12-07): the heading and the button are the card.
+        <p className="mt-1 text-xs text-[var(--muted)]">A text point has no trend to summarise.</p>
       )}
       {error !== null && (
         <p className="mt-2 rounded-[var(--radius-row)] border p-2 text-xs" style={TONE_STYLE.bad} role="alert">

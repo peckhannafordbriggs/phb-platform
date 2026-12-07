@@ -2,6 +2,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import { hasModuleAdmin, type Viewer } from "@/lib/authz";
 import { prisma } from "@/lib/db";
 import { writeAuditEvent, type AuditAction } from "@/lib/audit";
+import { logUnexpected } from "@/lib/logger";
 import { BAS_MODULE_KEY } from "../constants";
 import { BasError } from "../errors";
 import { basSiteScope } from "../service";
@@ -49,6 +50,10 @@ import {
   type ReportStateChange,
   type ReportSummary,
   type ReportsList,
+  type RunBlockedReason,
+  type RunRequestOutcome,
+  type RunRequestsResult,
+  type RunnableReportsList,
   type StationPickerEntry,
 } from "./types";
 import { orderStationTree } from "../station-tree";
@@ -386,21 +391,33 @@ async function audit(
 // ---------------------------------------------------------------------------
 
 /**
+ * The reports a viewer may see, as a filter: their own, or every report for
+ * a module admin; within their site entitlement; never a deleted one - a
+ * deleted report is on nobody's list, an admin's included, in the rows and
+ * in the count beside them (2026-11-20). The list form of
+ * `loadVisibleReport`'s rule, shared by the Scheduled list and the Run now
+ * menu so the two cannot disagree about whose reports they are.
+ */
+async function visibleReportsWhere(viewer: Viewer): Promise<{ where: Prisma.BasReportDefinitionWhereInput; admin: boolean }> {
+  const admin = await canAdminister(viewer);
+  const { entitled } = await basSiteScope(viewer);
+  return {
+    admin,
+    where: {
+      deletedAt: null,
+      ...(admin ? {} : { ownerEmployeeId: viewer.id }),
+      ...(entitled === null ? {} : { siteId: { in: entitled } }),
+    },
+  };
+}
+
+/**
  * The Scheduled list: 25 a page, newest first (2026-11-23) - created_at, then
  * report_id - and never a deleted report. The count is taken first and the
  * page held to the last one.
  */
 export async function listReports(viewer: Viewer, pageText: string | number | null = null): Promise<ReportsList> {
-  const admin = await canAdminister(viewer);
-  const { entitled } = await basSiteScope(viewer);
-
-  // A deleted report is on nobody's Scheduled list, an admin's included -
-  // in the rows and in the count beside them (2026-11-20).
-  const where: Prisma.BasReportDefinitionWhereInput = {
-    deletedAt: null,
-    ...(admin ? {} : { ownerEmployeeId: viewer.id }),
-    ...(entitled === null ? {} : { siteId: { in: entitled } }),
-  };
+  const { where, admin } = await visibleReportsWhere(viewer);
 
   // Counted without the include, so a join that drops a row is visible.
   const reportsInDatabase = await prisma.basReportDefinition.count({ where });
@@ -1422,6 +1439,105 @@ export async function requestRun(viewer: Viewer, reportIdText: string, now = new
   });
 
   return { runId: runId.toString() };
+}
+
+/** The most reports the Run now menu lists. The count beside them says when there are more. */
+export const RUN_NOW_LIST_CAP = 500;
+
+/**
+ * What the Run now menu lists (2026-12-07): every report the viewer may run
+ * today, which is every report they may see - `requestRun`'s own gate. By
+ * name, then id. A draft and a paused report are listed and can be run, as
+ * they always could from their rows; a deleted schedule is not listed. Each
+ * row carries why it cannot start this moment, when it cannot, so the menu
+ * greys it with the reason instead of offering a click that will be refused.
+ */
+export async function listRunnableReports(viewer: Viewer): Promise<RunnableReportsList> {
+  const { where } = await visibleReportsWhere(viewer);
+
+  // Counted without the joins, so a join that drops a row is visible.
+  const reportsInDatabase = await prisma.basReportDefinition.count({ where });
+  const rows = await prisma.basReportDefinition.findMany({
+    where,
+    orderBy: [{ name: "asc" }, { reportId: "asc" }],
+    take: RUN_NOW_LIST_CAP,
+    select: {
+      reportId: true,
+      name: true,
+      state: true,
+      ownerEmployeeId: true,
+      owner: { select: { email: true, firstName: true, lastName: true } },
+      site: { select: { name: true } },
+      _count: { select: { questions: true } },
+      // A run in the way, if there is one. Never a deleted run: only a
+      // finished run can be deleted.
+      runs: {
+        where: { status: { in: ["queued", "running"] } },
+        orderBy: { runId: "desc" },
+        take: 1,
+        select: { status: true },
+      },
+    },
+  });
+
+  return {
+    reports: rows.map((row) => {
+      const inFlight = row.runs[0]?.status;
+      const blocked: RunBlockedReason | null =
+        row._count.questions === 0 ? "no_questions" : inFlight === "running" ? "run_running" : inFlight === "queued" ? "run_queued" : null;
+      return {
+        reportId: row.reportId.toString(),
+        name: row.name,
+        siteName: row.site.name,
+        state: toState(row.state),
+        ownerName: personName(row.owner),
+        isOwner: row.ownerEmployeeId === viewer.id,
+        blocked,
+      };
+    }),
+    reportsInDatabase,
+  };
+}
+
+/**
+ * Run now on several reports (2026-12-07): `requestRun`, once per report, in
+ * the order asked, each in its own transaction. That is the whole of it, on
+ * purpose - there is no second way to queue a run, so every check a single
+ * Run now makes (the report is the viewer's to run and not deleted, it has a
+ * question, no run of it is queued or running) is made for each one, each
+ * run is the ordinary `manual` run the worker executes under the module's
+ * safety ceiling, and each is audited as one.
+ *
+ * ONE REFUSAL NEVER UNDOES ANOTHER'S START. A report that cannot start is
+ * reported with the service's code and sentence and the loop goes on; the
+ * runs already queued stay queued. An id sent twice is asked once.
+ *
+ * An unexpected failure is caught per report too, logged in full here and
+ * answered with a plain sentence, because by then earlier reports HAVE
+ * started and a thrown error would leave the person not knowing which.
+ */
+export async function requestRuns(viewer: Viewer, reportIdTexts: readonly string[], now = new Date()): Promise<RunRequestsResult> {
+  const outcomes: RunRequestOutcome[] = [];
+  for (const reportId of [...new Set(reportIdTexts)]) {
+    try {
+      const { runId } = await requestRun(viewer, reportId, now);
+      outcomes.push({ reportId, started: true, runId, code: null, reason: null });
+    } catch (cause) {
+      if (cause instanceof BasError) {
+        outcomes.push({ reportId, started: false, runId: null, code: cause.code, reason: cause.message });
+      } else {
+        logUnexpected("bas.report_run_request_failed", cause, { employeeId: viewer.id, reason: `report ${reportId}` });
+        outcomes.push({
+          reportId,
+          started: false,
+          runId: null,
+          code: "unexpected",
+          reason: "Something went wrong starting this report. Nothing was queued for it.",
+        });
+      }
+    }
+  }
+  return { outcomes };
 }
 
 /**

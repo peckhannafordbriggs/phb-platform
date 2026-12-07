@@ -11,6 +11,7 @@ import {
   fetchPersonal,
   fetchPromotionOptions,
   promoteQuestion,
+  QUESTION_ANSWERED_BY,
   updatePersonal,
 } from "./reports-client";
 import { Button, INPUT } from "@/components/ui";
@@ -128,9 +129,6 @@ export function ReportsLibraryView() {
 
       <section className="card p-5">
         <h2 className="eyebrow text-[var(--muted)]">My questions ({personal.length})</h2>
-        <p className="mt-2 text-sm text-[var(--muted)]">
-          Questions you wrote and saved. Yours alone; they go on your own reports.
-        </p>
         <ul className="mt-3 divide-y divide-[var(--divider-soft)] rounded-[var(--radius-row)] border border-[var(--border)]">
           {personal.length === 0 && <li className="px-3 py-3 text-sm text-[var(--muted)]">Nothing saved yet.</li>}
           {personal.map((p) => (
@@ -184,20 +182,23 @@ export function ReportsLibraryView() {
   );
 }
 
-/** Pure, for tests: the shared library grouped by section. `action` is the admin's promote button, or nothing. */
+/**
+ * Pure, for tests: the shared library grouped by section. `action` is the
+ * admin's promote button, or nothing.
+ *
+ * Two things left the table on 2026-12-07. The paragraph under the heading
+ * that explained "computed" and "planner": the column is headed *Answered
+ * by* and reads *code* or *Analyze planner* instead, so it needs no
+ * explaining. And the Coverage column, which showed each question's
+ * `minCoverage` and edited nothing - the value, and the engine's use of it,
+ * are exactly as they were; only the display is gone.
+ */
 export function SharedLibraryTable({ library, action = null }: { library: LibraryQuestionView[]; action?: React.ReactNode }) {
   return (
     <section className="card p-0">
-      <div className="px-5 py-4">
-        <div className="flex items-start justify-between gap-3">
-          <h2 className="eyebrow text-[var(--muted)]">Shared questions ({library.length})</h2>
-          {action}
-        </div>
-        <p className="mt-2 text-sm text-[var(--muted)]">
-          <span className="font-medium">computed</span> questions are answered by code over the points named;{" "}
-          <span className="font-medium">planner</span> questions by the Analyze planner. A question runs only
-          when every point it needs is trended for at least the coverage shown.
-        </p>
+      <div className="flex items-start justify-between gap-3 px-5 py-4">
+        <h2 className="eyebrow text-[var(--muted)]">Shared questions ({library.length})</h2>
+        {action}
       </div>
       <div className="max-h-[36rem] overflow-auto">
         <table className="w-full text-[0.8125rem]">
@@ -205,10 +206,9 @@ export function SharedLibraryTable({ library, action = null }: { library: Librar
             <tr>
               <th className="eyebrow px-5 py-2.5 text-[var(--muted)]">#</th>
               <th className="eyebrow py-2.5 pr-3 text-[var(--muted)]">Question</th>
-              <th className="eyebrow py-2.5 pr-3 text-[var(--muted)]">Kind</th>
+              <th className="eyebrow py-2.5 pr-3 text-[var(--muted)]">Answered by</th>
               <th className="eyebrow py-2.5 pr-3 text-[var(--muted)]">Applies to</th>
               <th className="eyebrow py-2.5 pr-3 text-[var(--muted)]">Points required</th>
-              <th className="eyebrow py-2.5 pr-3 text-[var(--muted)]">Coverage</th>
               <th className="eyebrow py-2.5 pr-5 text-[var(--muted)]">Enabled</th>
             </tr>
           </thead>
@@ -218,18 +218,17 @@ export function SharedLibraryTable({ library, action = null }: { library: Librar
               if (rows.length === 0) return null;
               return [
                 <tr key={`s-${section.key}`} className="border-t border-[var(--divider-soft)] bg-[var(--surface)]">
-                  <td colSpan={7} className="px-5 py-1 font-medium">{section.label}</td>
+                  <td colSpan={6} className="px-5 py-1 font-medium">{section.label}</td>
                 </tr>,
                 ...rows.map((q) => (
                   <tr key={q.libraryQuestionId} className="border-t border-[var(--divider-soft)] align-top">
                     <td className="px-5 py-2 tabular-nums text-[var(--muted)]">{q.position}</td>
                     <td className="py-2 pr-3">{q.text}</td>
                     <td className="py-2 pr-3">
-                      <span className="inline-block rounded-full border border-[var(--border)] px-2 py-0.5 text-[0.6875rem]">{q.kind}</span>
+                      <span className="inline-block whitespace-nowrap rounded-full border border-[var(--border)] px-2 py-0.5 text-[0.6875rem]">{QUESTION_ANSWERED_BY[q.kind]}</span>
                     </td>
                     <td className="py-2 pr-3">{q.appliesToLabel}</td>
                     <td className="py-2 pr-3 text-[var(--muted)]">{q.requiredRolesText}</td>
-                    <td className="py-2 pr-3 tabular-nums">{Math.round(q.minCoverage * 100)}%</td>
                     <td className="py-2 pr-5">{q.enabled ? "Yes" : "No"}</td>
                   </tr>
                 )),

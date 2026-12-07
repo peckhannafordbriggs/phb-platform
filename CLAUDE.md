@@ -1558,8 +1558,8 @@ is `enqueueRun` + claim + `executeQueuedRun`, and the dev script is the
 three in one call, so there is one execution path. Two caps: `budget_usd`
 and the new `max_minutes` (1-25, default 20), a deadline read before every
 question and narrative call; past it the run finishes partial naming the
-cap and what was skipped. *Run now* on Scheduled, owner or admin, one in
-flight per report. Infrastructure behind `enableBasReports`: two Container
+cap and what was skipped. *Run now* on Scheduled (one button in the bar
+since 2026-12-07), owner or admin, one in flight per report. Infrastructure behind `enableBasReports`: two Container
 Apps Jobs from `Dockerfile.bas-reports` (`bas-reports:<sha>`, built by
 `deploy.yml`), the scheduler on `*/15 * * * *` UTC, the worker on a
 PostgreSQL scaler, two executions at most, 30-minute timeout, **no new role
@@ -2174,7 +2174,8 @@ note entered Trash its entry is cleared to an id-only row (CHECK-held) that
 keeps the note out of both lists for good, because the note is still in the
 folder; it runs at the start of every Needs Review request and every read
 applies the cut-off, with no job. Audited as `review.note_set_aside` /
-`review.note_restored`. The tab's blurb now says replies are real email.
+`review.note_restored`. The tab's blurb said replies are real email until
+2026-12-07; it is said at the reply strip and the send confirmation.
 Same branch: **the reading pane keeps what Outlook draws** - borders in any
 part order, Outlook's length spellings, `background` as a lone colour,
 `<font>` / `<center>` and checked table attributes, and the message's own
@@ -2257,6 +2258,40 @@ break the drawn line, and are not missing. No threshold in
 `analysis/thresholds.ts`, no fingerprint, no schema changed; stored reports
 render as before; `TREND_SUMMARY_VERSION` 3 → 4. `WHY-ITS-BUILT-THIS-WAY.md`
 § 103; `runbook.md` → *How trend coverage is decided*.
+
+**The BAS and Change Orders screens state facts, reports have one Run now,
+and a saved report is activated from the top (2026-12-07).** Interface only,
+no migration. (1) **Static helper text is gone** from every Building
+Automation and Change Orders page except Analyze: a sentence that is the same
+for every person and every record, sits under a title, tab or card heading
+and describes the section or how the feature works. Twenty-one, among them
+the gap line § 58 had kept, the line under the module title on every
+sub-page, the Questions paragraph and the Needs Review header warning - which
+is still said at the reply strip and the send confirmation, held by a test.
+Empty states, facts about this point / station / report / mailbox, warnings,
+field hints and confirmation wording stayed. **One short line under the title
+on a module's landing page only** (Change Orders: *Reading
+changeorder@phb1899.com live.*); an empty `blurb` draws nothing. Where a
+label needed its sentence, the label changed: the Questions column is
+*Answered by*, *code* or *Analyze planner*. (2) **The Questions table has no
+Coverage column**; `minCoverage` and the engine's use of it are untouched,
+held by a test. (3) **One red *Run now*** in the bar of Reports and of
+Scheduled, none on a row: a list of the reports the person may run (their
+own; every report for a module admin; paused and draft listed, a deleted
+schedule never), a tick box each, *Run selected (N)*, and one notice.
+`requestRuns` is `requestRun` once per report, each its own transaction -
+**do not add a second way to queue a run** - so a refusal never undoes
+another's start and the answer is 200 with an outcome per report. (4) Saving
+a **draft or paused** report puts *Activate* and the red *Activate and run
+now* in the bar (`offersActivation`; a new report's page reads `?saved=1`
+once); a refused save goes to the field it is about. The editor's old
+activate / pause / delete controls stay: they act without a save. The two
+list screens and the editor draw `BasShell` themselves, as client components,
+because the header's button and the body share state; the pages still guard.
+`WHY-ITS-BUILT-THIS-WAY.md` § 104; `runbook.md` → *Reports: Run now is one
+button at the top right, and the two buttons after a save*, *A Building
+Automation or Change Orders screen no longer explains itself under a
+heading*.
 
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 

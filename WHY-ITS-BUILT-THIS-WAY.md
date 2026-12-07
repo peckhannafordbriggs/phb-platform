@@ -1752,6 +1752,11 @@ person misreading a **number**, or does it explain the **UI**? The first stays
 real misreading by a real user; *reads as a stuck sensor, not a stable room*
 is the product working. The second goes.
 
+*Amended 2026-12-07 (§ 104):* the gap sentence was removed too, by the
+owner's decision, under a wider rule - any sentence under a heading that is
+the same for every person and every record. The two gap tables' headings
+still say *periods we did not collect*.
+
 The check cards are the case worth writing down. They were always rendered,
 green included, because a card that appears only when something is wrong
 cannot be told apart from a check that stopped running (§ 43's lesson, again).
@@ -4969,3 +4974,95 @@ missing and every setpoint is a data problem. Call a not-judged point
 covered and Data Health says *Good* about trends nobody could check.
 Cluster gaps with stops and an incident that has been open for three weeks
 reads *New*. Fifteen mutations, each of these among them, fail a named test.
+
+## 104 · The screens say facts, not explanations; one Run now for every report; and a saved report is activated from the top of the page
+
+**What.** Three changes to Building Automation and Change Orders on
+2026-12-07, interface only, no migration.
+
+*Static helper text is gone.* A sentence that is the same for every person
+and every record, sits under a title, tab or card heading, and describes
+what the section is or how the feature works, was removed from every page
+of the two modules but Analyze. Twenty-one of them, listed in the pull
+request. What stayed: empty states; anything that states a fact about this
+point, station, report or mailbox; errors, warnings and validation; the
+wording of confirmations and previews for an action that changes or deletes
+something; labels, units, legends, placeholders, field hints. One short line
+under the module title on each module's landing page, and none on a
+sub-page. The Questions table lost its Coverage column.
+
+*One Run now.* The button on every Scheduled row became one red button in
+the bar of Reports and of Scheduled, opening a list with a tick box per
+report.
+
+*Activate from the top after a save.* Saving a draft or a paused report
+puts *Activate* and the red *Activate and run now* in the bar.
+
+**Why the sentences went.** § 58 removed the sentences that explained the
+UI and kept the ones that stop a number being misread. This goes one step
+further on the owner's instruction: a sentence a person has read once is,
+from the second visit on, the thing between them and the figure they came
+for, and on these screens the people are the same few every day. Where a
+sentence was holding up a label, the label was fixed instead - *computed*
+and *planner* meant nothing without their paragraph, so the column is
+*Answered by* and the cells read *code* and *Analyze planner*.
+
+**Why the Needs Review warning could go from the header.** *Replies sent
+here are real email* was the one removed line that guards an action. It is
+still said at the two places the action happens - the strip above a reply
+and the confirmation before a send - and a test holds those two to the
+source, so the header was the third telling, not the only one.
+
+**Why the menu calls the single function in a loop.** `requestRuns` is
+`requestRun` once per report, each in its own transaction, and nothing
+else. A batch insert would have been one more way to queue a run, and every
+check a run goes through - the report is the caller's and not deleted, it
+has a question, nothing of it is queued or running, the audit row - would
+have had a second copy to keep in step. The safety ceiling is the worker's,
+read when a run executes, so a run queued this way is under it like any
+other; a test queues two from the menu's request and watches the worker
+stop each at a lowered ceiling.
+
+**Why 200 whatever the mix, and no rollback.** Each report's start is its
+own transaction on purpose: the instruction was that starting some must not
+be undone because another was refused, and the opposite - all or nothing -
+would make one report with a run in flight block nine that could go. So
+there is no single status that is true of the request, and the answer is a
+list: started with a run id, or refused with the service's code and
+sentence. The notice names the refused ones from the menu's own list, so a
+refusal for a report the person cannot see never carries its name.
+
+**Why blocked reports are listed greyed and not hidden.** A report that is
+missing from a list of "what I can run" reads as a permission problem or a
+bug. *A run is queued* beside it reads as what it is. The greying is a
+courtesy from the moment the list opened; the server still decides.
+
+**Why the two screens and the editor draw the module shell themselves.**
+Every other BAS page renders the shell from the server. These three have a
+button in the header whose result the body shows - the notice and the
+reloaded list; the two buttons that exist only after this component's own
+save - and that is client state shared across the shell's boundary. The
+pages still call `requireModuleAccess` and `hasModuleAdmin` on the server
+and still decide the shell's props; nothing about who may see the page
+moved.
+
+**Why a refused save now goes to the field.** A successful save scrolls to
+the top, where the two buttons are. A refused one that left its message at
+the top as before would have looked, from where the Save button is, like
+nothing happened; so the message is shown at the field or section it is
+about and that takes the focus. A refusal that names nothing still stands
+at the top.
+
+**Why the old activate control stayed.** The header's buttons exist only
+after a save in this visit. The control in the editor's last section
+activates, resumes, pauses and deletes a report at any time, without a
+save; the two do not replace it.
+
+**What breaks if you undo it.** Queue runs in one statement and the
+in-flight check, the audit row and the "not found for a stranger" rule each
+need a second implementation - `tests/bas-reports-run-now.test.ts` fails on
+the duplicate id, the report with a run in the way and the other person's
+report. Make the request all-or-nothing and one busy report blocks the
+rest. Put a description back on a sub-page and `tests/co-tabs.test.ts`
+fails; put the coverage cell back and `tests/bas-reports-ui.test.tsx`
+counts seven columns.

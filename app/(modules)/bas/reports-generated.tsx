@@ -125,7 +125,7 @@ export function hasRunFilters(filters: RunsList["filters"] | undefined): boolean
   return filters !== undefined && (filters.report !== null || filters.building !== null || filters.status !== null);
 }
 
-export function GeneratedView() {
+export function GeneratedView({ reloadSignal = 0 }: { reloadSignal?: number }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryKey = runsQueryString(runsQueryFrom(searchParams));
@@ -181,6 +181,15 @@ export function GeneratedView() {
     }, RUNS_POLL_MS);
     return () => clearInterval(timer);
   }, [load]);
+
+  // The header's Run now finished (2026-12-07): show the runs it queued
+  // without waiting for the poll. The screen bumps the number.
+  const seenSignal = useRef(reloadSignal);
+  useEffect(() => {
+    if (seenSignal.current === reloadSignal) return;
+    seenSignal.current = reloadSignal;
+    void load();
+  }, [reloadSignal, load]);
 
   const [busyRunId, setBusyRunId] = useState<string | null>(null);
   const resend = useCallback(

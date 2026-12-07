@@ -164,9 +164,6 @@ export function DeletedRunsTable({
   const someTicked = data.runs.some((r) => selected.has(r.runId));
   return (
     <section className="card p-0">
-      <p className="border-b border-[var(--divider-soft)] px-4 py-3 text-sm text-[var(--muted)]">
-        A deleted run stays here for {RECYCLE_DAYS} days with its findings and PDF, then it is removed for good.
-      </p>
       {data.runs.length !== data.runsInDatabase && (
         <p className="m-4 rounded-[var(--radius-row)] border p-3 text-sm" style={TONE_STYLE.bad} role="alert">
           This list shows {data.runs.length} of the {data.runsInDatabase} deleted runs you may see.

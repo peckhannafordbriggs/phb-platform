@@ -1658,8 +1658,6 @@ function DataGapTable({
     <Panel
       title="Recorded data gaps — periods we did not collect"
       count={gaps.length}
-      // Survives the cut: somebody will read a gap as equipment being off.
-      description="A gap means we were not watching, not that equipment was off."
     >
       {gaps.length === 0 ? (
         <Empty>

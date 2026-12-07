@@ -147,6 +147,57 @@ export interface ReportsList {
 }
 
 /**
+ * Why a report on the Run now menu cannot be started this moment
+ * (2026-12-07): it has no question, or a run of it is already queued or
+ * running. The same two refusals `requestRun` makes, known before the click
+ * so the row can say so; the service still decides when the request arrives.
+ */
+export type RunBlockedReason = "no_questions" | "run_queued" | "run_running";
+
+/** The reason in the menu's words, beside the row it greys. */
+export const RUN_BLOCKED_WORDS: Record<RunBlockedReason, string> = {
+  no_questions: "No questions yet",
+  run_queued: "A run is queued",
+  run_running: "A run is running",
+};
+
+/** One report on the Run now menu: what to call it, where, its state, and whether it can start now. */
+export interface RunnableReport {
+  reportId: string;
+  name: string;
+  siteName: string;
+  state: ReportState;
+  ownerName: string;
+  /** Whether the viewer owns it. A module admin is offered every report; this says which are theirs. */
+  isOwner: boolean;
+  blocked: RunBlockedReason | null;
+}
+
+export interface RunnableReportsList {
+  /** Every report the viewer may run - their own, or every report for a module admin - by name. Never a deleted one. */
+  reports: RunnableReport[];
+  /** The same reports counted with no joins: the guard every BAS list carries. */
+  reportsInDatabase: number;
+}
+
+/**
+ * What happened to one report of a Run now request. `started` with its run,
+ * or refused with the service's own code and sentence. One per report asked
+ * for, in the order asked.
+ */
+export interface RunRequestOutcome {
+  reportId: string;
+  started: boolean;
+  runId: string | null;
+  code: string | null;
+  reason: string | null;
+}
+
+export interface RunRequestsResult {
+  outcomes: RunRequestOutcome[];
+}
+
+/**
  * What the promotion form offers (Reports, Phase 6): whether the viewer may
  * promote at all - a BAS module admin - and the sections, equipment types
  * and point roles a promoted question may name.
