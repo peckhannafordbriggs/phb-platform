@@ -571,8 +571,9 @@ table was wrong in four places; `phb-co-engine` #28 carries the two
 `ZZSHADOW` exercises (near-duplicate keys, a duplicate CO Key), the replay
 of a resubmission with the form the laptop kept at each attempt (the
 engine re-scrubs on the form's bytes, not on a new intake file), and the
-collector's corrections. **None of it runs until a shadow image is built
-from that merge and deployed.** `runbook.md` → *The synthetic exercises*.
+collector's corrections. **Merged, built and deployed the same day as
+`part-e-shadow-ab9c3a3`**; the record's *Week 2* has what each run showed.
+`runbook.md` → *The synthetic exercises*.
 
 **Two findings from cutover prep, 2026-11-02, both true today.** (1) The
 `phb-co-engine` image never carried `infra/`: the three shadow jobs in the
