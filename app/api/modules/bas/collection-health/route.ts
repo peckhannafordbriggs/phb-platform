@@ -10,7 +10,7 @@ import {
   parseSiteId,
   parseStationId,
 } from "@/lib/modules/bas/service";
-import { ok, withBas } from "@/lib/modules/bas/route-helpers";
+import { ok, withBasSettings } from "@/lib/modules/bas/route-helpers";
 
 // Prisma needs Node, and every route under app/api/modules/* is database-backed.
 export const runtime = "nodejs";
@@ -51,9 +51,19 @@ const QuerySchema = z.object({
  * availability checks and five different `now()` values per refresh - so the
  * tiles could disagree with the table they sit above. See
  * `getCollectionHealth`, which reads all of it inside one transaction.
+ *
+ * MODULE ADMINS ONLY (2026-12-07), by the Settings wrapper as it is:
+ * `withBasSettings` is `requireModuleAdmin`, so a BAS user without the
+ * grant's `is_module_admin` flag is answered 404 here exactly as on any
+ * Settings route, before the query string is read or the database asked.
+ * Collection Health is an operator's screen and this is the only route behind
+ * it; hiding the tab would not have been a refusal. The service function is
+ * still called from the server by screens that show their own, narrower part
+ * of it (the Projects cards, Home) - what reaches a browser from THIS route
+ * is the whole screen, and that is what is gated.
  */
 export async function GET(request: Request) {
-  return withBas(
+  return withBasSettings(
     ROUTE,
     async (
       viewer,

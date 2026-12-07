@@ -390,6 +390,13 @@ describe("the module opens on Projects", () => {
   });
 
   it("/bas/health renders Collection Health - the deep link moved with the screen", async () => {
+    // A module admin since 2026-12-07: the screen is theirs alone. What a
+    // plain BAS user gets there is tests/bas-collection-health-admin-only.test.tsx.
+    const admin = await createEmployee({ entraOid: "oid-dash-health-admin" });
+    await grantModule(admin.id, BAS_MODULE_KEY);
+    await grantModuleAdmin(admin.id, BAS_MODULE_KEY);
+    signedInAs("oid-dash-health-admin");
+
     const HealthPage = (await import("@/app/(modules)/bas/health/page")).default;
     const element = (await HealthPage()) as ShellElement;
 
@@ -532,6 +539,14 @@ describe("the dashboard route", () => {
   });
 
   it("returns the cards for a granted employee", async () => {
+    // With the at-risk figure, so a module admin (2026-12-07): everyone else
+    // is answered with the narrow cards, which carry no such figure - held in
+    // tests/bas-collection-health-admin-only.test.tsx.
+    const admin = await createEmployee({ entraOid: "oid-dash-route-admin" });
+    await grantModule(admin.id, BAS_MODULE_KEY);
+    await grantModuleAdmin(admin.id, BAS_MODULE_KEY);
+    signedInAs("oid-dash-route-admin");
+
     const response = await dashboardRoute();
     expect(response.status).toBe(200);
     const body = (await response.json()) as { data: BasDashboard };

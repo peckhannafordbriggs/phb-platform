@@ -132,7 +132,15 @@ const GAP_CAUSE_LABEL: Record<string, string> = {
   unknown: "Unknown",
 };
 
-export function PointExplorer() {
+/**
+ * `canAdminister` is the page's, from `hasModuleAdmin` - never inferred here.
+ * It changes one sentence (2026-12-07): where an empty chart sends the reader.
+ * Collection Health is the module admins' screen, so only they are pointed at
+ * it; everyone else is pointed at a module admin. Nothing else on this screen
+ * depends on it: the tiles, the breaks, the shaded gaps and the Known data
+ * gaps card are the same for every BAS user.
+ */
+export function PointExplorer({ canAdminister = false }: { canAdminister?: boolean } = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -592,6 +600,7 @@ export function PointExplorer() {
             slots={slots}
             onAdd={(id) => setLines(addSlot(slots, id))}
             onRemove={(id) => setLines(removeSlot(slots, id))}
+            canAdminister={canAdminister}
           />
 
           {/* ----------------------------------------------------- gaps */}
@@ -714,6 +723,21 @@ function saveBlob(blob: Blob, filename: string): void {
 }
 
 /**
+ * What an empty chart on a preset range suggests next, by reader (2026-12-07).
+ *
+ * The admin's sentence is the one this screen has always shown. Collection
+ * Health is the module admins' screen now, and a sentence that sends anyone
+ * else there sends them to a 404 - so they are sent to the person who can
+ * open it instead. Neither is a link: the admin has the tab, and for
+ * everyone else there is nowhere on the platform to link to.
+ */
+export const NO_READINGS_NEXT_STEP = {
+  admin: "Widen the range, or check Collection Health — this point may not be collecting at all.",
+  everyoneElse:
+    "Widen the range, or ask a Building Automation module admin — this point may not be collecting at all.",
+} as const;
+
+/**
  * The trend, with the line BROKEN wherever there is no data.
  *
  * A line drawn straight across a gap asserts readings that were never taken. On
@@ -757,6 +781,7 @@ export function TrendPanel({
   slots,
   onAdd,
   onRemove,
+  canAdminister = false,
 }: {
   data: PointExplorerData;
   unit: string | null;
@@ -769,6 +794,12 @@ export function TrendPanel({
   onAdd?: (pointId: string) => void;
   /** The legend's remove button. */
   onRemove?: (pointId: string) => void;
+  /**
+   * Whether the reader is a BAS module admin. Decides where the empty state
+   * sends them (`NO_READINGS_NEXT_STEP`) and nothing else. Defaults to the
+   * version that names no screen the reader may not have.
+   */
+  canAdminister?: boolean;
 }) {
   const plotted: PointOption[] =
     data.selectedPoint === null ? [] : [data.selectedPoint, ...data.comparisons.map((c) => c.point)];
@@ -985,7 +1016,7 @@ export function TrendPanel({
             ? "No point selected."
             : describeNoReadings(data.selectedPoint.pointName, data.range, data.pointExtent)}
           {data.range.kind === "preset" &&
-            " Widen the range, or check Collection Health — this point may not be collecting at all."}
+            ` ${canAdminister ? NO_READINGS_NEXT_STEP.admin : NO_READINGS_NEXT_STEP.everyoneElse}`}
         </p>
       ) : (
         <>

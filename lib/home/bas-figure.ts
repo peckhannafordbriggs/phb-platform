@@ -30,10 +30,7 @@ export function basFigure(totals: {
   minutesSinceNewestReading: number | null;
 }): Figure {
   const atRisk = totals.pointsAtRisk;
-  const status =
-    totals.minutesSinceNewestReading === null
-      ? "No readings yet"
-      : `newest reading ${formatMinutes(totals.minutesSinceNewestReading)} ago`;
+  const status = newestReadingStatus(totals.minutesSinceNewestReading);
 
   if (atRisk === 0) {
     return { state: "none", value: "No points at risk", status };
@@ -47,4 +44,18 @@ export function basFigure(totals: {
     status,
     alarm: true,
   };
+}
+
+/**
+ * The small line on its own: how old the newest reading is.
+ *
+ * Split out (2026-12-07) because a Projects card for a BAS user who is not a
+ * module admin shows this line and no figure above it, and the two cards must
+ * say it in the same words. `basFigure` calls this; nothing about the Home
+ * tile or the admin's card changed.
+ */
+export function newestReadingStatus(minutesSinceNewestReading: number | null): string {
+  return minutesSinceNewestReading === null
+    ? "No readings yet"
+    : `newest reading ${formatMinutes(minutesSinceNewestReading)} ago`;
 }

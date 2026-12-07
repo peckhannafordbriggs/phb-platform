@@ -268,7 +268,7 @@ is `docs/DESIGN-BRIEF.md` and the token comments in `app/globals.css`.
 ### BAS — working, on real building data
 
 Twenty-four `bas_*` tables, six views, the collector running, six tabs — a Projects tab
-of cards, Point Explorer, Analyze, Reports, Collection Health, and a Settings tab behind a
+of cards, Point Explorer, Analyze, Reports, and Collection Health and Settings behind a
 module-admin permission — and scoped database accounts for the collector, the web app and
 Analyze. How the data is backed up is in § 7.
 
@@ -428,7 +428,7 @@ screen does not show a mail send, a BAS question or a profile change*).
 
 **Someone leaves.** Disable them in Admin. Don't delete.
 
-**Checking BAS health.** The Projects tab at `/bas` shows each project's points at risk; the Collection Health screen at `/bas/health` has the detail. *Points at risk* counts
+**Checking BAS health.** The Projects tab at `/bas` shows each project's points at risk; the Collection Health screen at `/bas/health` has the detail. **Both need the Building Automation module-admin permission** (since 2026-12-07): without it the cards show only how old the newest reading is and `/bas/health` answers *not found* — `runbook.md` → *A user says Collection Health is missing*. *Points at risk* counts
 both confirmed data loss and points whose capacity is unknown — **unknown is not safe and
 never renders green.**
 
@@ -538,7 +538,9 @@ corpus is about the automation; this repository's `docs/` is about the platform.
 1. **Confirm you can sign in and reach the admin screen.** If not, nothing else matters —
    go to `runbook.md` → *Zero admins after seeding*.
 2. **Check the BAS Collection Health screen.** It's the only part of this system where
-   neglect destroys something irrecoverable.
+   neglect destroys something irrecoverable. It opens only for a Building Automation
+   module admin: if you have no *Collection Health* tab, a platform admin turns on *Can
+   change settings* under Building Automation on your row in *Admin → Employees*.
 3. **Read `WHY-ITS-BUILT-THIS-WAY.md` before your first change.** Most of what looks odd is
    odd on purpose.
 

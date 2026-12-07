@@ -11,6 +11,7 @@ import type {
   HiddenDuplicateNote,
   HorizonSource,
   IngestRunRow,
+  NarrowBasDashboard,
   PointExplorer,
   PointHealthRow,
   PointHorizon,
@@ -1449,6 +1450,43 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
   });
 
   return dashboard;
+}
+
+/**
+ * The full cards, cut down to what a BAS user who is not a module admin is
+ * sent (2026-12-07). Pure.
+ *
+ * AN ALLOWLIST, WRITTEN OUT. Each field is copied by name; nothing is spread
+ * and nothing is deleted. A field added to `DashboardProject` later therefore
+ * stays out of a non-admin's response until somebody adds it here on purpose,
+ * which is the direction a mistake should fail in.
+ *
+ * `newestReading` is `null` exactly where `health` is - a project with no
+ * active point - so the two audiences' cards agree about which projects have
+ * anything to report. The age is the same number the admin's card prints
+ * under its figure, from the same query and the same `now()`.
+ *
+ * WHO GETS WHICH is the route's decision (/api/modules/bas/dashboard), made
+ * with the Settings check: narrowing is a decision about a response, not
+ * about the data. `getDashboard` stays the whole figure, because it is what
+ * the at-risk tests hold to Collection Health, project by project.
+ */
+export function narrowDashboard(dashboard: BasDashboard): NarrowBasDashboard {
+  return {
+    observedAt: dashboard.observedAt,
+    projects: dashboard.projects.map((project) => ({
+      projectId: project.projectId,
+      name: project.name,
+      orgName: project.orgName,
+      buildings: project.buildings,
+      stations: project.stations,
+      newestReading:
+        project.health === null
+          ? null
+          : { minutesAgo: project.health.minutesSinceNewestReading },
+    })),
+    projectsInDatabase: dashboard.projectsInDatabase,
+  };
 }
 
 export function clampWindowDays(requested: number | undefined): number {

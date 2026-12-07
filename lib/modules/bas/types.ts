@@ -355,6 +355,48 @@ export interface BasDashboard {
   projectsInDatabase: number;
 }
 
+/**
+ * A Projects card as a BAS user who is NOT a module admin is sent it
+ * (2026-12-07). The narrower response, decided on the server.
+ *
+ * Collection Health became the module admins' screen that day, and a card's
+ * at-risk figure is Collection Health's, scoped to the project. So a
+ * non-admin's card is the project's name, its two counts and ONE fact about
+ * collection: how old the newest reading is - the thing anybody looking at
+ * the data needs, and can see for themselves is wrong when it says "13 d".
+ *
+ * NO `health` KEY, AND NOTHING THAT COUNTS A RISK STATE: no `pointsAtRisk`,
+ * no `riskCounts`, no `pointsHistoryUnknown`, no `activePoints`. The page
+ * cannot hide what the response does not carry, and that is the point - a
+ * figure sent and not drawn is still in the browser. `narrowDashboard`
+ * (service.ts) builds this field by field, never by spreading the full card.
+ */
+export interface NarrowDashboardProject {
+  projectId: string;
+  name: string;
+  orgName: string;
+  buildings: number;
+  stations: number;
+  /**
+   * `null` exactly when the admin's card has no health line: the project has
+   * no active point, so there is nothing whose reading could be new or old.
+   * Otherwise the minutes since the project's newest reading, `null` inside
+   * when it holds none yet - said as "No readings yet", never as zero.
+   */
+  newestReading: { minutesAgo: number | null } | null;
+}
+
+export interface NarrowBasDashboard {
+  observedAt: string;
+  projects: NarrowDashboardProject[];
+  /** The same joinless guard as `BasDashboard.projectsInDatabase`. */
+  projectsInDatabase: number;
+}
+
+/** What the Projects route answers: the full cards to a module admin, the narrow ones to everyone else. */
+export type DashboardPayload = BasDashboard | NarrowBasDashboard;
+export type DashboardCard = DashboardProject | NarrowDashboardProject;
+
 export interface PointHealthRow {
   pointId: string;
   pointName: string;

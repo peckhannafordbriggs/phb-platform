@@ -36,6 +36,7 @@ import {
   createEmployee,
   disconnectDb,
   grantModule,
+  grantModuleAdmin,
   resetDb,
   seedBasModule,
   seedChangeOrdersModule,
@@ -72,6 +73,11 @@ beforeEach(async () => {
 
   const employee = await createEmployee({ entraOid: "oid-health" });
   await grantModule(employee.id, BAS_MODULE_KEY);
+  // A module admin since 2026-12-07: the route this file calls is the module
+  // admins' alone. The flag changes nothing the service computes - every
+  // assertion below is the one it was. That a granted employee WITHOUT the
+  // flag is refused is tests/bas-collection-health-admin-only.test.tsx.
+  await grantModuleAdmin(employee.id, BAS_MODULE_KEY);
   signedInAs("oid-health");
 
   viewer = {

@@ -10653,7 +10653,9 @@ drives every state, will say where.
 **Symptom.** Opening Building Automation from the sidebar, or a bookmark to
 `/bas`, shows a grid of project cards rather than the tiles and tables. The
 tab bar reads *Projects · Point Explorer · Analyze · Collection Health ·
-Settings*.
+Settings*. (Reports joined it on 2026-11-10; and since 2026-12-07 the last
+two are offered to module admins only - *A user says Collection Health is
+missing*, below.)
 
 **Cause.** Since 2026-09-30 the module opens on **Projects**: one card
 per row of `bas_projects`, never hardcoded, about three across. Collection
@@ -10677,6 +10679,11 @@ means Collection Health.
 Top to bottom: the project's name; its health line in the Home tile's exact
 words - *No points at risk*, or *N points at risk* in a maroon mark; the age
 of the project's newest reading; and *N buildings · N JACEs*.
+
+That is a module admin's card. Since 2026-12-07 any other BAS user's card is
+the name, the newest reading's age and the counts, with no health line: the
+server sends them a narrower answer. *A user says Collection Health is
+missing*, below, has the whole of it.
 
 **The at-risk number is Collection Health's, filtered to that project.** The
 service (`getDashboard` in `lib/modules/bas/service.ts`) counts the six
@@ -10758,6 +10765,97 @@ point loads as before. The URL is a real link - the back button returns to the
 Projects tab and a middle-click opens a tab.
 
 ---
+
+## A user says Collection Health is missing
+
+**Symptom.** Any of these, from a person who has Building Automation access:
+
+- there is no *Collection Health* tab; their bar reads *Projects · Point
+  Explorer · Analyze · Reports*, and no *Settings* either;
+- a bookmark, or a link somebody sent, to `/bas/health` shows the platform's
+  *not found* page;
+- their Projects cards show the project's name, *newest reading N ago* and
+  the building and JACE counts, and no *No points at risk* / *N points at
+  risk of data loss* line, while a colleague's cards have one;
+- on Point Explorer an empty chart ends *…or ask a Building Automation module
+  admin* where a colleague reads *…or check Collection Health*.
+
+**Cause.** Not a fault. Since 2026-12-07 Collection Health is for **Building
+Automation module admins only**. It is an operator's screen - collector runs,
+roll horizons, vanished points - and the people who can act on it are the
+module admins. The check is the one that gates the Settings tab: the
+`is_module_admin` flag on the person's Building Automation grant. Nothing
+else decides it. A platform admin without that flag is a non-admin here, and
+there is no way to give somebody Collection Health without Settings.
+
+Three things enforce it, and only the first is cosmetic:
+
+| | Where | A non-admin gets |
+|---|---|---|
+| The tab | `adminOnly` on the entry in `app/(modules)/bas/tabs.ts` | no tab, and no `/bas/health` in the page source |
+| The page | `requireModuleAdmin` in `app/(modules)/bas/health/page.tsx` | the same 404 as on `/bas/settings` |
+| The data | `withBasSettings` on `/api/modules/bas/collection-health` | 404, before the query string is read |
+
+**Fix, if the person should have it.** *Admin → Employees*, expand the
+person's row, and under *Building Automation* turn on **Can change
+settings**. It takes effect on their next page load; there is nothing to
+restart and they do not need to sign out. It is audited like any other grant
+change, and it gives them the Settings tab too.
+
+To see who has it today:
+
+```sql
+SELECT e.email, g.is_module_admin
+  FROM module_grants g
+  JOIN employees e ON e.id = g.employee_id
+ WHERE g.module_key = 'bas'
+ ORDER BY g.is_module_admin DESC, e.email;
+```
+
+**Fix, if the person only wants to know whether the data is current.** They
+can still tell, and this is what to point them at:
+
+| Question | Where a non-admin reads it |
+|---|---|
+| Is this project's data arriving? | The Projects card: *newest reading N ago*. A collector that has stopped shows as an age that keeps growing - *newest reading 13.0 days ago* - on every card |
+| Is this point reporting? | Point Explorer → the *Data health* tile: how often it reports, the share of the period missing, the station's history |
+| Where are the holes in this trend? | Point Explorer: the line breaks at each one, the breaks are listed under the chart, the gaps are marked on it |
+| What did we fail to collect? | Point Explorer → the *Known data gaps* card |
+
+What they are no longer shown anywhere in the module: the count of points at
+risk of data loss, the count whose history size is unknown, collector runs,
+and the three checks. A report's *Data Health* section is unchanged and still
+says what it says to whoever can read the report.
+
+**"The admin's card says 2 points at risk and mine says nothing."** By
+design, and the two are not disagreeing: the server sends a non-admin a
+narrower answer (`narrowDashboard` in `lib/modules/bas/service.ts`, chosen in
+`app/api/modules/bas/dashboard/route.ts`), with no at-risk figure in it at
+all. The page does not hide a figure it was sent. A non-admin's card never
+says *No points at risk* either - a card that showed the calm line and
+dropped only the alarm would read as "fine" exactly when it is not.
+
+**If a module admin is refused.** Check the grant row with the query above;
+the flag is read from the database on every request, so a stale session is
+not the cause. Then check the module row: a module whose `modules.status` is
+`hidden` answers everybody 404, admins included.
+
+**Known, and not changed by this (2026-12-07): Home.** Home is outside the
+Building Automation module and was left as it was, pending the owner's
+decision:
+
+- Home's *Building Automation* card still shows every BAS user the at-risk
+  headline (*No points at risk* / *N points at risk of data loss*) over the
+  newest reading's age. It comes from the same service call
+  (`basCardFor` in `lib/home/service.ts`), on the server; the gated route is
+  not involved.
+- Home's *since you were last here* line *N new data gaps recorded in
+  Building Automation* still links to `/bas/health` (`newGapsSince`, same
+  file). **For anyone but a module admin that link now opens the not-found
+  page.** If somebody reports exactly that, this is why; the gaps themselves
+  are on Point Explorer's *Known data gaps* card for the point concerned.
+
+`WHY-ITS-BUILT-THIS-WAY.md` § 105; `tests/bas-collection-health-admin-only.test.tsx`.
 
 ## The Home tile says "N points at risk" in a maroon box, and Collection Health should agree
 

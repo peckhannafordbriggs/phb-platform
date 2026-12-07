@@ -28,7 +28,6 @@ import {
 import type {
   ApplySuggestionsResult,
   StationAssignment,
-  BasDashboard,
   BasSettingsTree,
   BasVocabularies,
   BuildingEquipmentList,
@@ -37,6 +36,7 @@ import type {
   CollectionHealth,
   CollectorPass,
   Completeness,
+  DashboardPayload,
   PointHorizon,
   InactiveReason,
   PointExplorer,
@@ -1042,8 +1042,14 @@ export function describeHeadroom(headroom: Headroom): string {
 
 // ------------------------------------------------------- B4: Point Explorer
 
-/** The Projects tab's one request (the route is still /dashboard): every project card, from one `now()`. */
-export async function fetchDashboard(signal?: AbortSignal): Promise<BasDashboard> {
+/**
+ * The Projects tab's one request (the route is still /dashboard): every project card, from one `now()`.
+ *
+ * Two shapes (2026-12-07): the full cards for a BAS module admin, the narrow
+ * ones - no at-risk figure of any kind - for everyone else. The server
+ * decides which; this only carries what it was given.
+ */
+export async function fetchDashboard(signal?: AbortSignal): Promise<DashboardPayload> {
   let response: Response;
   try {
     response = await fetch(`${BASE}/dashboard`, { signal, cache: "no-store" });
@@ -1053,7 +1059,7 @@ export async function fetchDashboard(signal?: AbortSignal): Promise<BasDashboard
   }
 
   const payload = (await response.json().catch(() => null)) as
-    | { data?: BasDashboard; error?: { code?: string; message?: string } }
+    | { data?: DashboardPayload; error?: { code?: string; message?: string } }
     | null;
 
   if (!response.ok || payload?.error !== undefined) {

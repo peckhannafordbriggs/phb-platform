@@ -145,8 +145,8 @@ Request to a module's admin surface
 
 | | Can | Cannot |
 |---|---|---|
-| BAS grant | See Collection Health and Point Explorer | Open Settings — 404, and the tab is not rendered |
-| BAS grant + `is_module_admin` | Also open Settings | Reach `/admin`, grant anything, disable anyone |
+| BAS grant | See Projects, Point Explorer, Analyze and Reports | Open Collection Health or Settings — 404, and neither tab is rendered. Be sent an at-risk figure on the Projects cards |
+| BAS grant + `is_module_admin` | Also open Collection Health (module admins only since 2026-12-07) and Settings, and see the Projects cards' at-risk figure | Reach `/admin`, grant anything, disable anyone |
 | `is_platform_admin` | Grant module admin to others | Open Settings without being granted it — **404**, same as anyone |
 
 **A platform admin gets no implicit module access**, here or anywhere:
