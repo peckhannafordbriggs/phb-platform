@@ -123,6 +123,17 @@ export const runSelectionSchema = z
   })
   .strict();
 
+/**
+ * Run now on a selection of reports (2026-12-07): the ids ticked on the
+ * menu. Shape only; which of them the caller may run, and which can start,
+ * is `requestRun`'s answer for each one.
+ */
+export const runReportsSchema = z
+  .object({
+    reportIds: z.array(z.string().regex(/^[0-9]{1,20}$/, "A report id is digits.")).min(1, "Choose at least one report.").max(200),
+  })
+  .strict();
+
 export const createReportSchema = z
   .object({
     name: reportName,
@@ -253,3 +264,4 @@ export type SafetyCeilingInput = z.infer<typeof safetyCeilingSchema>;
 export type AddRecipientInput = z.infer<typeof addRecipientSchema>;
 export type TransferOwnerInput = z.infer<typeof transferOwnerSchema>;
 export type RunSelectionInput = z.infer<typeof runSelectionSchema>;
+export type RunReportsInput = z.infer<typeof runReportsSchema>;

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   RECYCLE_DAYS,
   REPORT_DELETE_IN_FLIGHT_TITLE,
@@ -33,12 +33,15 @@ import {
   type ReportQuestionView,
 } from "@/lib/modules/bas/reports/types";
 import type { CreateReportInput, UpdateReportInput } from "@/lib/validation/bas-reports";
+import { BasShell } from "./bas-shell";
 import { ApiError } from "./health-client";
 import {
   EXTERNAL_CHIP,
   OWNER_ROW_LABEL,
+  activateSavedReport,
   addInline,
   addRecipient,
+  answeredBy,
   changeReportState,
   clearTab,
   countSelection,
@@ -51,7 +54,9 @@ import {
   fetchPersonal,
   fetchReport,
   fetchReportOptions,
+  fieldForSaveError,
   formFromSchedule,
+  offersActivation,
   orderedSelection,
   presetQuestionIds,
   questionMeta,
@@ -67,6 +72,7 @@ import {
   togglePersonal,
   transferOwner,
   updateReport,
+  type EditorField,
   type QuestionSelectionState,
   type ScheduleForm,
   type SelectedQuestion,
@@ -149,8 +155,40 @@ export function describeRetentionChoice(choice: RetentionChoice): string {
  * The schedule is previewed with the SAME function the server stores it
  * with (`computeNextRun`), in the building's zone and in UTC, so what the
  * form promises and what the row holds cannot differ.
+ *
+ * AFTER A SAVE, ACTIVATE FROM THE TOP (2026-12-07). A successful save of a
+ * report that is a draft or paused puts two buttons in the header's actions
+ * slot - *Activate*, and the red *Activate and run now* - and scrolls back
+ * up to them. Activate makes the schedule active and says when it next
+ * runs; Activate and run now does that, starts one run through the Run now
+ * menu's own request, and goes to the Reports tab where the run is. Leaving
+ * without pressing either changes nothing: saved, and not active. Saving an
+ * active report shows neither. That is why the editor draws the module
+ * shell itself: the header's buttons are this component's state. The page
+ * still guards and still decides the shell's two props.
+ *
+ * The old controls in the last section stay: they activate, resume, pause
+ * and delete a report without a save in this visit, which the header's two
+ * buttons do not do.
+ *
+ * A REFUSED SAVE TAKES THE PERSON TO WHAT WAS WRONG, because a successful
+ * one now takes them to the top. The message is shown at the field or
+ * section it is about and that is scrolled to and focused; a refusal that
+ * names nothing is shown, as before, at the top.
  */
-export function ReportEditor({ reportId, viewer }: { reportId: string | null; viewer: EditorViewer }) {
+export function ReportEditor({
+  reportId,
+  viewer,
+  shell,
+  justSaved = false,
+}: {
+  reportId: string | null;
+  viewer: EditorViewer;
+  /** The module shell's two props, decided on the server by the page that renders this. */
+  shell: { blurb: string; canAdminister: boolean };
+  /** The page was opened by the save that created this report (`?saved=1`). */
+  justSaved?: boolean;
+}) {
   const router = useRouter();
   const [options, setOptions] = useState<ReportOptions | null>(null);
   const [library, setLibrary] = useState<LibraryQuestionView[] | null>(null);
@@ -159,9 +197,34 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
   const [form, setForm] = useState<DetailsForm | null>(null);
   const [selection, setSelection] = useState<QuestionSelectionState>(emptySelection());
   const [error, setError] = useState<ApiError | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** The field or section a refused save is about; null shows the message at the top. */
+  const [errorField, setErrorField] = useState<EditorField | null>(null);
+  /** Set by a refused save or activation: go to that field. A new object each time, so the same field twice still moves. */
+  const [located, setLocated] = useState<{ field: EditorField | null } | null>(null);
+  const [notice, setNotice] = useState<string | null>(justSaved ? "Draft saved." : null);
+  /** A save succeeded while this page was open - what the header's two buttons wait for. */
+  const [savedThisVisit, setSavedThisVisit] = useState(justSaved);
   const [busy, setBusy] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+
+  // `?saved=1` has been read; a reload should not offer the buttons again.
+  useEffect(() => {
+    if (justSaved) window.history.replaceState(null, "", window.location.pathname);
+  }, [justSaved]);
+
+  // Take the person to what a refused save was about.
+  useEffect(() => {
+    if (located === null) return;
+    if (located.field === "name") {
+      nameRef.current?.scrollIntoView({ block: "center" });
+      nameRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const target = document.getElementById(located.field === null ? TOP_ERROR_ID : sectionDomId(located.field));
+    target?.scrollIntoView({ block: "start" });
+    target?.focus({ preventScroll: true });
+  }, [located]);
 
   const loadReport = useCallback(async (signal?: AbortSignal) => {
     if (reportId === null) return null;
@@ -222,11 +285,25 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
     return () => controller.abort();
   }, [loadReport]);
 
-  /** Run a write, then reload the report. Errors shown as the server wrote them. */
+  /** A refusal: shown at the field it is about when `locate`, and the person taken there. */
+  const refuse = useCallback((cause: unknown, locate: boolean) => {
+    const apiError = cause instanceof ApiError ? cause : new ApiError("unexpected", "Something went wrong.");
+    setError(apiError);
+    if (!locate) return;
+    const field = fieldForSaveError(apiError.code, apiError.message);
+    setErrorField(field);
+    setLocated({ field });
+  }, []);
+
+  /**
+   * Run a write, then reload the report. Errors shown as the server wrote
+   * them. `locate` is for a save: the refusal goes to the field it is about.
+   */
   const run = useCallback(
-    async (action: () => Promise<unknown>, done?: string): Promise<boolean> => {
+    async (action: () => Promise<unknown>, done?: string, locate = false): Promise<boolean> => {
       setBusy(true);
       setError(null);
+      setErrorField(null);
       setNotice(null);
       try {
         await action();
@@ -234,13 +311,13 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
         if (done !== undefined) setNotice(done);
         return true;
       } catch (cause) {
-        setError(cause instanceof ApiError ? cause : new ApiError("unexpected", "Something went wrong."));
+        refuse(cause, locate);
         return false;
       } finally {
         setBusy(false);
       }
     },
-    [loadReport],
+    [loadReport, refuse],
   );
 
   const site = useMemo(
@@ -260,8 +337,14 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
     }
   }, [spec, scheduleIssue, form, timezone]);
 
+  const inShell = (children: React.ReactNode, actions?: React.ReactNode) => (
+    <BasShell blurb={shell.blurb} canAdminister={shell.canAdminister} actions={actions}>
+      {children}
+    </BasShell>
+  );
+
   if (form === null || options === null || library === null) {
-    return <p className="p-6 text-sm text-[var(--muted)]">{error?.message ?? "Loading…"}</p>;
+    return inShell(<p className="p-6 text-sm text-[var(--muted)]">{error?.message ?? "Loading…"}</p>);
   }
 
   const set = (patch: Partial<DetailsForm>) => setForm((f) => (f === null ? f : { ...f, ...patch }));
@@ -282,22 +365,67 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
     };
   };
 
+  /** A save the form can refuse without asking the server: say it at the field, and go there. */
+  const refuseAt = (field: EditorField, message: string) => {
+    setNotice(null);
+    setError(new ApiError("validation_failed", message));
+    setErrorField(field);
+    setLocated({ field });
+  };
+
   const saveDetails = async () => {
+    if (form.name.trim().length === 0) return refuseAt("name", "Enter a name for the report.");
     const body = detailsBody();
-    if (body === null) {
-      setError(new ApiError("validation_failed", scheduleIssue ?? "Complete the schedule."));
-      return;
-    }
+    if (body === null || scheduleIssue !== null) return refuseAt("schedule", scheduleIssue ?? "Complete the schedule.");
     const savesForReuse = selection.inline.some((d) => d.save);
     if (reportId === null) {
-      await run(async () => {
-        const created = await createReport(body);
-        router.push(`/bas/reports/${encodeURIComponent(created.reportId)}`);
-      }, "Draft saved.");
+      // The report's own page opens saying so (`?saved=1`), which is where
+      // the header's two buttons are offered.
+      await run(
+        async () => {
+          const created = await createReport(body);
+          router.push(`/bas/reports/${encodeURIComponent(created.reportId)}?saved=1`);
+        },
+        "Draft saved.",
+        true,
+      );
     } else {
       const patch: UpdateReportInput = { ...body };
-      const ok = await run(() => updateReport(reportId, patch), "Saved.");
-      if (ok && savesForReuse) await reloadPersonal();
+      const ok = await run(() => updateReport(reportId, patch), "Saved.", true);
+      if (!ok) return;
+      setSavedThisVisit(true);
+      // Back to the top, where the notice is and, for a report that is not
+      // active, the two buttons.
+      window.scrollTo({ top: 0 });
+      if (savesForReuse) await reloadPersonal();
+    }
+  };
+
+  /** The header's two buttons. Activation, then - when asked - one run through Run now's own request. */
+  const activate = async (andRun: boolean) => {
+    if (report === null) return;
+    setBusy(true);
+    setError(null);
+    setErrorField(null);
+    setNotice(null);
+    try {
+      const result = await activateSavedReport(report.reportId, andRun);
+      if (result.run !== null && result.run.started) {
+        // To the Reports tab, where the run is.
+        router.push("/bas/reports");
+        return;
+      }
+      await loadReport();
+      setNotice(`Activated. Next run: ${describeNextRun(result.nextRunAt, report.site.timezone)}.`);
+      if (result.run !== null) {
+        // Active, and the run was refused: both are true and both are said.
+        setError(new ApiError(result.run.code ?? "unexpected", `The run did not start. ${result.run.reason ?? "It could not be started."}`));
+      }
+      window.scrollTo({ top: 0 });
+    } catch (cause) {
+      refuse(cause, true);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -310,7 +438,9 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
   // Delete is refused while a run is in flight (2026-11-20); the button says so before the server does.
   const reportRunInFlight = report?.lastRun?.status === "queued" || report?.lastRun?.status === "running";
 
-  return (
+  const at = (field: EditorField) => (error !== null && errorField === field ? error.message : undefined);
+
+  return inShell(
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3">
         <Link href="/bas/reports/scheduled" className="text-sm text-[var(--muted)] hover:underline">
@@ -319,8 +449,8 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
         {report !== null && <StateChip state={report.state} />}
       </div>
 
-      {error !== null && (
-        <p className="rounded-[var(--radius-row)] border p-4 text-sm" style={TONE_STYLE.bad} role="alert">
+      {error !== null && errorField === null && (
+        <p id={TOP_ERROR_ID} tabIndex={-1} className="scroll-mt-6 rounded-[var(--radius-row)] border p-4 text-sm" style={TONE_STYLE.bad} role="alert">
           {error.message}
         </p>
       )}
@@ -331,9 +461,17 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
       )}
 
       {/* 1. Details */}
-      <Section title="Details" n={1}>
-        <Field label="Name">
-          <input className={FIELD} value={form.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} required />
+      <Section title="Details" n={1} id={sectionDomId("building")} error={at("building")}>
+        <Field label="Name" error={at("name")}>
+          <input
+            ref={nameRef}
+            className={FIELD}
+            value={form.name}
+            maxLength={120}
+            onChange={(e) => set({ name: e.target.value })}
+            required
+            aria-invalid={at("name") !== undefined ? true : undefined}
+          />
         </Field>
         <Field label="Description" hint="Optional.">
           <textarea className={FIELD + " h-auto py-2"} rows={2} maxLength={2000} value={form.description} onChange={(e) => set({ description: e.target.value })} />
@@ -397,7 +535,7 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
       </Section>
 
       {/* 2. Questions */}
-      <Section title="Questions" n={2}>
+      <Section title="Questions" n={2} id={sectionDomId("questions")} error={at("questions")}>
         <QuestionsChecklist
           library={library}
           personal={personal ?? []}
@@ -418,13 +556,10 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
           value={form.analysisWindow}
           onChange={(analysisWindow) => set({ analysisWindow })}
         />
-        <p className="mt-2 text-xs text-[var(--muted)]">
-          How far back each run looks. Independent of how often it runs.
-        </p>
       </Section>
 
       {/* 4. Schedule */}
-      <Section title="Schedule" n={4}>
+      <Section title="Schedule" n={4} id={sectionDomId("schedule")} error={at("schedule")}>
         <ScheduleFields
           form={form.schedule}
           timeOfDay={form.timeOfDay}
@@ -556,7 +691,11 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
           }
         />
       )}
-    </div>
+    </div>,
+    // Undefined, never an empty fragment: the bar draws its actions slot only when there is something in it.
+    offersActivation(report?.state ?? null, savedThisVisit) ? (
+      <SavedReportActions busy={busy} onActivate={() => void activate(false)} onActivateAndRun={() => void activate(true)} />
+    ) : undefined,
   );
 }
 
@@ -564,22 +703,80 @@ export function ReportEditor({ reportId, viewer }: { reportId: string | null; vi
 // Pieces
 // ---------------------------------------------------------------------------
 
-function Section({ title, n, children }: { title: string; n: number; children: React.ReactNode }) {
+/** The message at the top of the page, for a refusal that is about no one field. */
+const TOP_ERROR_ID = "bas-report-error";
+
+/** The section a refused save scrolls to. Name has its own input; the building is in Details. */
+function sectionDomId(field: Exclude<EditorField, "name">): string {
+  return `bas-report-section-${field}`;
+}
+
+/**
+ * The header's two buttons after a save of a report that is not active
+ * (2026-12-07), in the bar's actions slot: the secondary first and the red
+ * primary last, as every module's header has them. Pure in its props.
+ */
+export function SavedReportActions({
+  busy = false,
+  onActivate,
+  onActivateAndRun,
+}: {
+  busy?: boolean;
+  onActivate?: () => void;
+  onActivateAndRun?: () => void;
+}) {
   return (
-    <section className="card p-5">
+    <>
+      <Button disabled={busy} onClick={onActivate} testId="report-activate">
+        Activate
+      </Button>
+      <Button variant="primary" disabled={busy} onClick={onActivateAndRun} testId="report-activate-run">
+        Activate and run now
+      </Button>
+    </>
+  );
+}
+
+function Section({
+  title,
+  n,
+  id,
+  error,
+  children,
+}: {
+  title: string;
+  n: number;
+  /** Set on a section a refused save can be about, so the page can go to it. */
+  id?: string;
+  /** The refusal, when it is about this section. */
+  error?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section id={id} tabIndex={id === undefined ? undefined : -1} className="card scroll-mt-6 p-5 focus-visible:outline-none!">
       <h2 className="eyebrow text-[var(--muted)]">
         {n}. {title}
       </h2>
+      {error !== undefined && (
+        <p className="mt-3 rounded-[var(--radius-row)] border p-3 text-sm" style={TONE_STYLE.bad} role="alert">
+          {error}
+        </p>
+      )}
       <div className="mt-3">{children}</div>
     </section>
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: React.ReactNode }) {
   return (
     <label className="mb-3 block text-sm">
       <span className="text-[0.75rem] text-[var(--muted)]">{label}</span>
       {children}
+      {error !== undefined && (
+        <span className="mt-1 block text-xs" style={{ color: TONE_INK.bad }} role="alert">
+          {error}
+        </span>
+      )}
       {hint !== undefined && <span className="mt-1 block text-xs text-[var(--muted)]">{hint}</span>}
     </label>
   );
@@ -776,16 +973,13 @@ function PresetTab({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-[var(--muted)]">{REPORT_PRESETS[presetKey].description}</p>
-        <div className="flex gap-2" role="group" aria-label={`${REPORT_PRESETS[presetKey].label} selection`}>
-          <Button size="sm" disabled={disabled || tickedHere === rows.length} onClick={() => onChange(selectTab(selection, presetKey, library))}>
-            Select all
-          </Button>
-          <Button size="sm" disabled={disabled || tickedHere === 0} onClick={() => onChange(clearTab(selection, presetKey, library))}>
-            Clear
-          </Button>
-        </div>
+      <div className="flex justify-end gap-2" role="group" aria-label={`${REPORT_PRESETS[presetKey].label} selection`}>
+        <Button size="sm" disabled={disabled || tickedHere === rows.length} onClick={() => onChange(selectTab(selection, presetKey, library))}>
+          Select all
+        </Button>
+        <Button size="sm" disabled={disabled || tickedHere === 0} onClick={() => onChange(clearTab(selection, presetKey, library))}>
+          Clear
+        </Button>
       </div>
       <div className="max-h-[30rem] overflow-auto rounded-[var(--radius-row)] border border-[var(--border)]" role="group" aria-label={`${REPORT_PRESETS[presetKey].label} questions`}>
         {LIBRARY_SECTIONS.map((section) => {
@@ -867,7 +1061,7 @@ function CustomTab({
                   />
                   <span className="min-w-0 flex-1">
                     {p.text}
-                    <span className="ml-2 text-xs text-[var(--muted)]">my question · planner</span>
+                    <span className="ml-2 text-xs text-[var(--muted)]">my question · {answeredBy("planner")}</span>
                   </span>
                 </label>
               </li>
@@ -896,7 +1090,7 @@ function CustomTab({
             <li key={d.key} className="flex items-start gap-3 px-3 py-2 text-sm">
               <span className="min-w-0 flex-1">
                 {d.text}
-                <span className="ml-2 text-xs text-[var(--muted)]">this report only · planner</span>
+                <span className="ml-2 text-xs text-[var(--muted)]">this report only · {answeredBy("planner")}</span>
               </span>
               {canUsePersonal && (
                 <label className="flex shrink-0 items-center gap-1.5 text-xs">
@@ -938,9 +1132,6 @@ function CustomTab({
               save for reuse
             </label>
           )}
-          <span className="text-xs text-[var(--muted)]">
-            This report only unless saved for reuse. Saved with the report; answered by the Analyze planner when that phase runs.
-          </span>
         </div>
       </div>
     </div>

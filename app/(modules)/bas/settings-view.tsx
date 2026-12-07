@@ -234,13 +234,10 @@ export function BasSettings() {
 
       {tree.unassignedStations.length > 0 && (
         <section>
+          {/* The heading says what the sentence under it used to (2026-12-07). */}
           <h2 className="text-sm font-medium text-[var(--foreground)]">
-            Discovered, unassigned
+            Discovered stations with no building
           </h2>
-          <p className="mt-1 text-sm text-[var(--muted)]">
-            Collecting, but attached to no building. Almost certainly JACEs
-            linked in Workbench that nobody has labelled here yet.
-          </p>
           <ul className="mt-3 space-y-2">
             {tree.unassignedStations.map((station) => (
               <li key={station.stationId}>
@@ -888,9 +885,8 @@ function OccupancyForm({
       }}
     >
       <h4 className="text-sm font-medium text-[var(--foreground)]">Occupied hours</h4>
-      <p className="text-xs text-[var(--muted)]">
-        Used by a health report only when no station on this building trends an occupancy point. In the building&apos;s zone; 24:00 is the end of the day.
-      </p>
+      {/* How to type a time. What the hours are FOR was a sentence here until 2026-12-07; the report says which occupancy source it used. */}
+      <p className="text-xs text-[var(--muted)]">In the building&apos;s zone; 24:00 is the end of the day.</p>
       {rows.map((r) => (
         <div key={r.weekday} className="flex items-center gap-3 text-sm">
           <label className="flex w-16 items-center gap-1.5">

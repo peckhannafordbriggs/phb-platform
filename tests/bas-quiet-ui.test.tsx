@@ -541,12 +541,18 @@ describe("the meta-commentary is gone from every BAS screen", () => {
 });
 
 describe("the sentences that stop a number being misread stayed", () => {
-  it("keeps the gap-means-not-watching line on both gap tables", async () => {
+  it("says what a gap is in each gap table's heading, and no longer in a line under it (2026-12-07)", async () => {
+    // The line was kept on 2026-09-30 as one that stops a number being
+    // misread. It was removed by decision on 2026-12-07 with every other
+    // sentence that sits under a heading and is the same for every record;
+    // the heading itself still says a gap is a period WE did not collect.
     const health = await source("app/(modules)/bas/collection-health.tsx");
     const explorer = await source("app/(modules)/bas/point-explorer.tsx");
     const line = "A gap means we were not watching, not that equipment was off.";
-    expect(health).toContain(line);
-    expect(explorer).toContain(line);
+    expect(health).not.toContain(line);
+    expect(explorer).not.toContain(line);
+    expect(health).toContain("Recorded data gaps — periods we did not collect");
+    expect(explorer).toContain("Known data gaps — periods we did not collect");
   });
 
   it("keeps the findings about the building", async () => {

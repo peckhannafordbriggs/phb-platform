@@ -1,8 +1,7 @@
 import { notFound } from "next/navigation";
 import { hasModuleAdmin, requireModuleAccess } from "@/lib/authz";
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
-import { BasShell } from "../bas-shell";
-import { GeneratedView } from "../reports-generated";
+import { ReportsRunsScreen } from "../reports-screens";
 import { basTab } from "../tabs";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +14,10 @@ export const dynamic = "force-dynamic";
  * The BAS grant is enough to reach the tab; which runs are listed is the
  * service's decision per row (owner, or module admin). Guarded here and not
  * by the tab bar, like every other BAS page, and no layout wraps it.
+ *
+ * The shell is drawn by the screen (2026-12-07), a client component,
+ * because the header's Run now and the list beneath it share a notice; the
+ * guard and the shell's two props are still decided here.
  */
 export default async function BasReportsPage() {
   const access = await requireModuleAccess(BAS_MODULE_KEY);
@@ -22,9 +25,5 @@ export default async function BasReportsPage() {
 
   const canAdminister = await hasModuleAdmin(access.viewer.id, BAS_MODULE_KEY);
 
-  return (
-    <BasShell blurb={basTab("/bas/reports").blurb} canAdminister={canAdminister}>
-      <GeneratedView />
-    </BasShell>
-  );
+  return <ReportsRunsScreen blurb={basTab("/bas/reports").blurb} canAdminister={canAdminister} />;
 }

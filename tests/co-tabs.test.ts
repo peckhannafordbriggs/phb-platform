@@ -14,6 +14,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/change-orders/review",
 }));
 
+import { readFile } from "node:fs/promises";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CoShell } from "@/app/(modules)/change-orders/co-shell";
@@ -36,23 +37,25 @@ describe("the tabs are real routes", () => {
     expect(coTab("/change-orders").label).toBe("Mailbox");
   });
 
-  it("says in the Needs Review blurb that replies are real email and that Trash and Done leave SharePoint alone", () => {
-    const blurb = coTab(REVIEW_TAB_HREF).blurb;
-    expect(blurb).toMatch(/Replies sent here are real email/);
-    expect(blurb).toMatch(/Trash and Done change only this list, not SharePoint/);
-    // The sentence the 2026-12-01 change made false must not come back: a
-    // reply sent from this tab is a real email.
-    expect(blurb).not.toMatch(/nothing here moves or changes anything/i);
+  it("keeps one short line on the landing page and none on a sub-page (2026-12-07)", () => {
+    // The module's landing page - Mailbox - says which mailbox and that it
+    // is live, and nothing else. Needs Review is a sub-page and carries no
+    // description line at all.
+    expect(coTab(MAILBOX_TAB_HREF).blurb).toBe("Reading changeorder@phb1899.com live.");
+    expect(coTab(REVIEW_TAB_HREF).blurb).toBe("");
   });
 
-  it("puts the warning before the reassurance, so a narrow window cuts the reassurance", () => {
-    // The compact header cuts the line where the window ends (about 83
-    // characters at 1024 wide, measured 2026-12-01); what is cut is what
-    // comes last.
-    const blurb = coTab(REVIEW_TAB_HREF).blurb;
-    expect(blurb.indexOf("real email")).toBeGreaterThan(-1);
-    expect(blurb.indexOf("real email")).toBeLessThan(blurb.indexOf("Trash and Done"));
-    expect(blurb.indexOf("real email") + "real email".length).toBeLessThanOrEqual(83);
+  it("still says a reply from Needs Review is real email, where the reply is written and sent", async () => {
+    // The header line that said so is gone with every sub-page's line. What
+    // it warned of is said at the two places a person acts on it: the strip
+    // above a reply, and the confirmation before a send.
+    const review = await readFile("app/(modules)/change-orders/review-workspace.tsx", "utf8");
+    expect(review).toContain("Nothing is sent until you confirm the recipients.");
+    expect(review).toContain("Sending this moves the note to Trash, labelled Replied.");
+    const editor = await readFile("app/(modules)/change-orders/draft-editor.tsx", "utf8");
+    expect(editor).toContain("The message is sent from changeorder@phb1899.com");
+    // The sentence the 2026-12-01 change made false must not come back.
+    expect(review).not.toMatch(/nothing here moves or changes anything/i);
   });
 
   it("keeps every blurb to the compact header's one line at a 1366-wide laptop", () => {
@@ -97,8 +100,15 @@ describe("the rendered tab bar", () => {
 describe("the header is compact (2026-12-01)", () => {
   // Measured in Chromium at 1366x657: the tabs' bottom edge moved from 188 px
   // to 106 px on Needs Review, and the reading pane grew by 82 px.
-  const blurb = coTab(REVIEW_TAB_HREF).blurb;
+  // The landing page's line (2026-12-07): the one tab that still has one.
+  const blurb = coTab(MAILBOX_TAB_HREF).blurb;
   const html = renderToStaticMarkup(createElement(CoShell, { blurb }));
+
+  it("draws no description line at all for a tab that has none", () => {
+    const bare = renderToStaticMarkup(createElement(CoShell, { blurb: coTab(REVIEW_TAB_HREF).blurb }));
+    expect(bare).not.toContain('data-testid="module-blurb"');
+    expect(bare).toContain(">Change Orders</h1>");
+  });
 
   it("puts the tab's blurb on the title's row, whole in its title attribute", () => {
     const line = /<p data-testid="module-blurb" class="([^"]*)" title="([^"]*)">([^<]*)<\/p>/.exec(html);

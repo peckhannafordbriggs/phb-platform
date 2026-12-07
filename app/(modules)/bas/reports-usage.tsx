@@ -39,7 +39,7 @@ export function ReportsUsageView({ usage, canAdminister }: { usage: ReportsUsage
 
   return (
     <div className={"flex flex-col gap-5 " + (pending ? "opacity-60" : "")} data-testid="reports-usage">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
         <Segmented
           label="Date range"
           tone="accent"
@@ -47,9 +47,6 @@ export function ReportsUsageView({ usage, canAdminister }: { usage: ReportsUsage
           value={usage.range}
           onChange={(range) => startTransition(() => router.push(`?range=${range}`))}
         />
-        <span className="text-[0.8125rem] text-[var(--muted)]">
-          Claude spend metered onto finished runs. The hard limit is the Anthropic Console spend limit.
-        </span>
       </div>
 
       {totals.runs !== usage.runsInDatabase && (
@@ -158,11 +155,9 @@ export function SafetyCeilingCard({
         <span className="font-medium">{describeSafetyCeiling(ceiling)}</span>, for every report in the module.
       </p>
       <p className="mt-1 text-sm text-[var(--muted)]">
-        A run that reaches it finishes partial and says so: past the dollars, the remaining sections show their evidence without
-        narrative; past the minutes, the questions still waiting are skipped and named. Nothing is aborted and nothing is lost.
         {ceiling.updatedBy !== null && ceiling.updatedAt !== null
-          ? ` Last set by ${ceiling.updatedBy} on ${ceiling.updatedAt.slice(0, 10)}.`
-          : " The defaults, which nobody has changed."}
+          ? `Last set by ${ceiling.updatedBy} on ${ceiling.updatedAt.slice(0, 10)}.`
+          : "The defaults, which nobody has changed."}
       </p>
       {canAdminister ? (
         <div className="mt-3 flex flex-wrap items-end gap-3">
@@ -179,9 +174,7 @@ export function SafetyCeilingCard({
           </Button>
           <span className="text-xs text-[var(--muted)]">At most ${MAX_CEILING_USD.toLocaleString("en-US")} and {MAX_CEILING_MINUTES} minutes. Module admins only.</span>
         </div>
-      ) : (
-        <p className="mt-2 text-xs text-[var(--muted)]">Changed by BAS module admins, here.</p>
-      )}
+      ) : null}
       {error !== null && (
         <p className="mt-3 rounded-[var(--radius-row)] border p-3 text-sm" style={TONE_STYLE.bad} role="alert">
           {error}

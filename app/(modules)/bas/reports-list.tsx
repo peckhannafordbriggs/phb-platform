@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { pageWindow, parsePage } from "@/lib/modules/bas/reports/paging";
 import {
   REPORT_DELETE_IN_FLIGHT_TITLE,
@@ -21,7 +21,6 @@ import {
   describeStations,
   fetchReports,
   reportStateTone,
-  requestRun,
 } from "./reports-client";
 import { Button } from "@/components/ui";
 import { ConfirmDialog } from "./reports-confirm";
@@ -32,10 +31,15 @@ import { TONE_INK, TONE_STYLE } from "./tone";
 /**
  * Scheduled, on the Reports bar (the Reports sub-tab until 2026-11-11): the
  * reports the viewer may see, one row each, with the columns the plan
- * names. "Run now" (Phase 3) queues a run for the worker and the Last run
- * cell shows it Queued, then Running, then its outcome; the list is reloaded
- * every ten seconds while a run of any report is in flight, so the change is
- * seen without a refresh.
+ * names. A run queued from the header's *Run now* (one button for every
+ * report since 2026-12-07; a button per row before) shows in the Last run
+ * cell as Queued, then Running, then its outcome; the list is reloaded every
+ * ten seconds while a run of any report is in flight, so the change is seen
+ * without a refresh, and at once when `reloadSignal` changes - the screen
+ * bumps it after a Run now.
+ *
+ * *New report* is in the header too, beside Run now, and the line that
+ * said whose reports these are is gone: an admin's rows name their owners.
  *
  * Paged (2026-11-23): 25 a page, newest first, "1–25 of N" with Previous
  * and Next under the table, the page in the URL (`?page=`).
@@ -45,7 +49,7 @@ import { TONE_INK, TONE_STYLE } from "./tone";
  * everyone, and its runs stay on the Reports list, "(schedule deleted)". It
  * is greyed while a run of the report is queued or running.
  */
-export function ReportsListView() {
+export function ReportsListView({ reloadSignal = 0 }: { reloadSignal?: number }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const askedPage = parsePage(searchParams.get("page"));
@@ -72,6 +76,14 @@ export function ReportsListView() {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  // The header's Run now finished: show what it queued without waiting for the poll.
+  const seenSignal = useRef(reloadSignal);
+  useEffect(() => {
+    if (seenSignal.current === reloadSignal) return;
+    seenSignal.current = reloadSignal;
+    void load();
+  }, [reloadSignal, load]);
 
   // While any report has a run queued or running, reload every ten seconds
   // (only while the tab is visible), so Run now is seen to start and finish.
@@ -111,20 +123,11 @@ export function ReportsListView() {
           {error.message}
         </p>
       )}
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-[var(--muted)]">
-          {data.canAdminister ? "Every report, as a module admin." : "Your reports."}
-        </p>
-        <Button size="sm" href="/bas/reports/new" className="font-medium">
-          New report
-        </Button>
-      </div>
       <ReportsTable
         data={data}
         busy={busy}
         onPause={(id) => run(() => changeReportState(id, "pause"))}
         onResume={(id) => run(() => changeReportState(id, "resume"))}
-        onRunNow={(id) => run(() => requestRun(id))}
         onDelete={(id) => setConfirming(data.reports.find((r) => r.reportId === id) ?? null)}
         onPage={(page) => router.replace(page <= 1 ? "/bas/reports/scheduled" : `/bas/reports/scheduled?page=${page}`, { scroll: false })}
       />
@@ -156,7 +159,6 @@ export function ReportsTable({
   busy = false,
   onPause,
   onResume,
-  onRunNow,
   onDelete,
   onPage,
 }: {
@@ -164,7 +166,6 @@ export function ReportsTable({
   busy?: boolean;
   onPause?: (reportId: string) => void;
   onResume?: (reportId: string) => void;
-  onRunNow?: (reportId: string) => void;
   onDelete?: (reportId: string, name: string) => void;
   onPage?: (page: number) => void;
 }) {
@@ -215,7 +216,6 @@ export function ReportsTable({
                 busy={busy}
                 onPause={onPause}
                 onResume={onResume}
-                onRunNow={onRunNow}
                 onDelete={onDelete}
               />
             ))}
@@ -233,7 +233,6 @@ function ReportRow({
   busy,
   onPause,
   onResume,
-  onRunNow,
   onDelete,
 }: {
   report: ReportSummary;
@@ -241,7 +240,6 @@ function ReportRow({
   busy: boolean;
   onPause?: (reportId: string) => void;
   onResume?: (reportId: string) => void;
-  onRunNow?: (reportId: string) => void;
   onDelete?: (reportId: string, name: string) => void;
 }) {
   const tone = reportStateTone(r.state);
@@ -291,16 +289,6 @@ function ReportRow({
           <Button size="sm" href={`/bas/reports/${encodeURIComponent(r.reportId)}`}>
             Edit
           </Button>
-          {onRunNow !== undefined && (
-            <Button
-              size="sm"
-              disabled={busy || inFlight || r.questionCount === 0}
-              title={inFlight ? "A run is already queued or running." : r.questionCount === 0 ? "Add a question first." : undefined}
-              onClick={() => onRunNow(r.reportId)}
-            >
-              {inFlight ? (r.lastRun?.status === "running" ? "Running…" : "Queued…") : "Run now"}
-            </Button>
-          )}
           {r.state === "active" && onPause !== undefined && (
             <Button size="sm"  disabled={busy} onClick={() => onPause(r.reportId)}>
               Pause

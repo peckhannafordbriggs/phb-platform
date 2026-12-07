@@ -2158,11 +2158,11 @@ Needs Review tab stops with an ellipsis.
 **Cause.** By design (2026-12-01). The Change Orders header is `compact`: the
 tab's description sits on the title's row as one line, cut where the window
 ends, so the tabs and the panes start ~80 px higher (the tab bar's bottom
-moved from 188 px to 106 px on Needs Review at 1366x657). Each description
-is written to fit a 1366-wide laptop whole; narrower than that it is cut, and
-the Needs Review line is ordered so the cut takes *Trash and Done change only
-this list, not SharePoint* before it takes *Replies sent here are real
-email*.
+moved from 188 px to 106 px on Needs Review at 1366x657). **Since 2026-12-07
+only Mailbox has a line** - *Reading changeorder@phb1899.com live.*, short
+enough that it is cut only in a very narrow window - and Needs Review has
+none: that a reply sent from it is real email is said at the strip above the
+reply and at the send confirmation.
 
 **Fix.** Hover the line: the whole sentence is its tooltip, and a screen
 reader reads all of it. To change a description, edit `blurb` in
@@ -13906,8 +13906,9 @@ references an image that is not there fails at the job - the same shape as
    # when no report is due yet; a due report prints "queued run <id> of report <id>".
    ```
 
-   To see a run happen without waiting for a schedule: *Run now* on the
-   Scheduled list. The run shows *Queued* in its Last run cell; within fifteen
+   To see a run happen without waiting for a schedule: *Run now* at the
+   top right of Scheduled, tick the report, *Run selected*. The run shows
+   *Queued* in its Last run cell; within fifteen
    seconds the worker job starts an execution
    (`az containerapp job execution list -n <baseName>-bas-reports-worker ...`),
    the cell reads *Running*, and then *Succeeded* or *Partial* with the run
@@ -14132,7 +14133,8 @@ it too. Fix the cause, then *Run now*.
 report, by design: a second would produce two reports for the same period
 and mark the first's findings *still open* an hour after they were new.
 Wait for the one in flight, which the Reports list shows; if it is stuck,
-this entry.
+this entry. On the Run now list such a report is greyed with *A run is
+queued* or *A run is running* (next section).
 
 **The report reads "Paused - owner disabled".** The scheduler paused it
 because its owner's account is disabled; the reason under the state chip
@@ -14141,6 +14143,134 @@ it to another owner: the report's editor, *Recipients* → *Transfer to
 another owner* (admins only). The transfer resumes it with the next run
 computed from now; `bas.report_owner_transferred` records who did it and
 that it resumed.
+
+## Reports: Run now is one button at the top right, and the two buttons after a save
+
+Since 2026-12-07 there is ONE *Run now*: the red button at the right of the
+bar on Reports → Reports and on Reports → Scheduled. A Scheduled row no
+longer has its own. It opens a list of every report you may run - your own,
+or every report if you are a BAS module admin - each with its building and
+its state and a tick box, *Select all* above, *Run selected (N)* below. One
+notice afterwards says how many started and, for any that did not, which
+and why. `app/(modules)/bas/reports-run-now.tsx`;
+`GET` / `POST /api/modules/bas/reports/run-now`; `listRunnableReports` and
+`requestRuns` in `lib/modules/bas/reports/service.ts`;
+`tests/bas-reports-run-now.test.ts`, `tests/bas-reports-run-now-ui.test.tsx`.
+
+**Nothing about a run changed.** `requestRuns` is `requestRun` - the single
+Run now's function - called once per report, each in its own transaction.
+Every run is the same `manual` run, audited as `bas.report_run_requested`,
+executed by the worker under the module's safety ceiling, and emailed (or
+not) exactly as a single Run now's was.
+
+### A report is greyed on the Run now list
+
+**Symptom.** A row cannot be ticked and has words at its right.
+
+**Cause and fix.** The list is told, when it opens, why a report cannot
+start this moment:
+
+| Words | Cause | Fix |
+|---|---|---|
+| *No questions yet* | The report has no question. | Open it on Scheduled and tick at least one. |
+| *A run is queued* | A run of it is waiting for the worker. | Wait; it is on the Reports list. Queued for more than fifteen minutes: *Reports: a run is stuck or failed*. |
+| *A run is running* | A run of it is being made. | Wait for it. One run in flight per report, by design. |
+
+The list is read when the button is pressed, not while it is open: close and
+reopen it to see a report that has since become free.
+
+### A report is not on the Run now list at all
+
+**Cause.** One of three, all intended. (1) It is somebody else's and you are
+not a BAS module admin: you run your own reports. (2) Its schedule was
+deleted - a deleted report never runs again, and its generated reports stay
+on the Reports list. (3) It was created after the list was opened. A paused
+report and a draft ARE listed, and can be run; running one does not activate
+it.
+
+**Fix.** For (1), the owner or a module admin runs it. For (3), reopen the
+list. A red line *This list shows N of the M reports you may run* means more
+than 500 (`RUN_NOW_LIST_CAP`) or a row lost to a join: report it.
+
+### The notice says "N did not start"
+
+**Symptom.** After *Run selected*: *2 reports started. 1 did not start:* and
+a line per report with a sentence.
+
+**Cause.** The server decides per report when the request arrives, and a
+report that could start when the list opened may not be able to a minute
+later (another tab, the scheduler). **The ones that started stay started** -
+a refusal never undoes another report's run.
+
+| Sentence | Meaning | Fix |
+|---|---|---|
+| *A run of this report is already queued / running…* | `run_in_flight` | Wait for that run. |
+| *Add at least one question before running the report.* | `report_not_ready` | Add a question. |
+| *That report does not exist, or you do not have access to it.* | `report_not_found`: deleted since the list opened, or not yours | Nothing to fix. |
+| *Something went wrong starting this report. Nothing was queued for it.* | An unexpected error, logged as `bas.report_run_request_failed` with the employee and report id | Read the log line; run it again. |
+
+*No report was started.* in maroon is every one refused. If instead the list
+stays open with a message at its top, the request as a whole failed (the
+network, or a session that ended): nothing was started; try again.
+
+### After saving a report, "Activate" and "Activate and run now" appear at the top - or do not
+
+**What it is.** Saving a report that is a **draft** or **paused** puts two
+buttons at the right of the bar and scrolls the page up to them: *Activate*
+makes the schedule active and the notice says when it next runs; the red
+*Activate and run now* does that, starts one run through the Run now request
+above, and opens Reports → Reports where the run is. Leaving without
+pressing either changes nothing: the report is saved and not active.
+
+**They do not appear** - by design - before a save in this visit; after
+saving a report that is already **active**; and for a report *Paused - owner
+disabled*, which only a module admin's owner transfer brings back
+(`offersActivation`). A new report's page opens with them because its
+address carried `?saved=1`, which the page removes at once: **a reload does
+not offer them again.** Use the controls in the editor's last section,
+which activate, resume, pause and delete a report at any time.
+
+**"Activated. Next run: …" beside "The run did not start."** Both are true:
+the report is active, and the run was refused for the reason given (the
+table above). Activation is not undone.
+
+**A save was refused and the page jumped.** Also since 2026-12-07: a refused
+save takes you to what was wrong - the Name field, or the Details, Questions
+or Schedule section - with the message there. A refusal that names no field
+is shown at the top as before (`fieldForSaveError` in
+`app/(modules)/bas/reports-client.ts`).
+
+## A Building Automation or Change Orders screen no longer explains itself under a heading
+
+**Symptom.** A sentence that used to sit under a title, tab or card heading
+is gone - *A gap means we were not watching, not that equipment was off*,
+the line under BUILDING AUTOMATION on Reports, Collection Health and
+Settings, the paragraph above the Questions table, the Needs Review line
+about replies being real email.
+
+**Cause.** Removed by decision on 2026-12-07: a sentence that is the same
+for every person and every record, sits under a heading and describes the
+section or how the feature works. Facts about THIS point, station, report or
+mailbox, empty states, warnings, errors, field hints and the wording of
+confirmations stayed. Each module keeps one short line on its landing page
+only (Change Orders: *Reading changeorder@phb1899.com live.*). Analyze was
+not part of that change.
+
+**Where each one's information is now.**
+
+| Was on the screen | Is |
+|---|---|
+| A gap means we were not watching | The headings still say *periods we did not collect*; *An Analyze answer shows gap hours you did not expect* |
+| What *computed* and *planner* mean | The column is *Answered by*: *code* or *Analyze planner* |
+| The coverage column on Questions | Not shown. The rule is unchanged: `minCoverage` per question, 80% by the spec; *How trend coverage is decided* |
+| The safety ceiling's explanation | *Reports: the safety ceiling* |
+| How long a deleted run or a trashed note stays | Each row says its days left; *Reports: a run is missing from the list, or Recently deleted*; *A note disappeared from the Needs Review list* |
+| What a building's occupied hours are for | *Occupancy reads `none`, or comes from the wrong source*; the report names the source it used |
+| A reply from Needs Review is real email | Said where it is written and sent: the strip above the reply, and the send confirmation |
+
+**Fix.** None needed. To put a line back under a tab, `blurb` in
+`app/(modules)/bas/tabs.ts` or `app/(modules)/change-orders/tabs.ts` -
+an empty one draws nothing.
 
 ## Reports: a run is missing from the list, or Recently deleted
 
@@ -14178,8 +14308,8 @@ again** (`restored_at` is set); delete it by hand if it should go. 3: the run
 is gone from the database; the only copies are the server's point-in-time
 restore (7 days on live, `postgresBackupRetentionDays`) and the nightly dump
 once it is turned on (*Nightly database backup*), both whole-database
-restores, and not worth it for one report. *Run now* on Scheduled makes a
-new run, for the period ending now.
+restores, and not worth it for one report. *Run now* (top right of Reports
+or Scheduled) makes a new run, for the period ending now.
 
 **Reading it with SQL** (the delete is not audited - the run is the owner's
 own data - so the row is the record):

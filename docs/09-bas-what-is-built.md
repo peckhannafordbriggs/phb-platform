@@ -298,7 +298,10 @@ check and the card names them.
 a number is; it no longer explains the feature, justifies the design or
 describes the screen's own drawing. The test for every sentence: does it stop
 a person misreading a *number* (kept: *a gap means we were not watching, not
-that equipment was off*; *reads as a stuck sensor, not a stable room*) or does
+that equipment was off* - until 2026-12-07, when it went with every other
+sentence under a heading that is the same for every record, the headings
+still saying *periods we did not collect*; *reads as a stuck sensor, not a
+stable room*) or does
 it explain the *UI* (gone: *refreshes every minute while this tab is open*;
 *dashed outlines are the gaps the collector recorded*; *a backlog, not a
 fault*). Units are symbols everywhere — °F, %, inWC — from one formatter in
@@ -860,15 +863,23 @@ Reports list and at the top of the page. Data Health is computed before the
 loop and is never the cap's victim. The worker job's replica timeout (30
 minutes) is held above the cap plus the drain window by a deploy guard.
 
-**Run now.** On the Scheduled list, per report, owner or module admin
-(decided in the service): `POST /api/modules/bas/reports/<id>/runs` queues a
-`manual` run with the period ending now, audited as
-`bas.report_run_requested`; refused with `run_in_flight` (409) while a run of
-that report is queued or running, and with `report_not_ready` for a report
-with no questions. The Last run cell shows the newest run - *Queued just
-now*, *Running*, then its outcome, linked to the run page - and both the
-Scheduled list (while a run is in flight) and the Reports list reload every
-ten seconds while visible.
+**Run now.** Owner or module admin (decided in the service):
+`POST /api/modules/bas/reports/<id>/runs` queues a `manual` run with the
+period ending now, audited as `bas.report_run_requested`; refused with
+`run_in_flight` (409) while a run of that report is queued or running, and
+with `report_not_ready` for a report with no questions. The Last run cell
+shows the newest run - *Queued just now*, *Running*, then its outcome,
+linked to the run page - and both the Scheduled list (while a run is in
+flight) and the Reports list reload every ten seconds while visible.
+**Since 2026-12-07 the screen has one button for it**, red, at the right of
+the bar on Reports and on Scheduled (a button per Scheduled row before): a
+list of the reports the person may run, a tick box each, *Run selected (N)*.
+`GET /api/modules/bas/reports/run-now` is the list (`listRunnableReports`)
+and `POST` the request (`requestRuns`), which is the function above called
+once per report, each in its own transaction, answering 200 with what
+happened to each - a refusal never undoes another report's start. The same
+request is the second half of the editor's *Activate and run now*, one of
+two buttons the bar shows after a save of a draft or paused report.
 
 **Infrastructure**, on the `cipWorkerJob` and `dbBackupJob` patterns: in
 `infra/main.bicep`, `enableBasReports` (default false), `basReportsImage`

@@ -15,11 +15,11 @@ export interface CoTab {
   href: string;
   label: string;
   /**
-   * One line beside the heading, so a tab says what it is for before it
-   * loads. The header is compact (2026-12-01): the line is cut with an
-   * ellipsis where the window ends and is whole on hover, so it is written
-   * to fit a 1366-wide laptop - BLURB_MAX_CHARS - with what matters most
-   * first.
+   * One short line beside the heading, on the module's landing page only
+   * (2026-12-07); empty on a sub-page, and the header then draws no line.
+   * The header is compact (2026-12-01): the line is cut with an ellipsis
+   * where the window ends and is whole on hover, so it is written to fit a
+   * 1366-wide laptop - BLURB_MAX_CHARS.
    */
   blurb: string;
 }
@@ -31,23 +31,20 @@ export const CO_TABS: readonly CoTab[] = [
   {
     href: MAILBOX_TAB_HREF,
     label: "Mailbox",
-    blurb:
-      "Reading changeorder@phb1899.com live. Outlook remains a fully working path and is unaffected by anything here.",
+    // The module's landing page keeps one short line (2026-12-07).
+    blurb: "Reading changeorder@phb1899.com live.",
   },
   {
     href: REVIEW_TAB_HREF,
     label: "Needs Review",
-    // What the screen cannot say about itself, and what changed on
-    // 2026-12-01: the notes are still only READ from SharePoint, and trashing
-    // or finishing one changes only the platform's list - but a reply sent
-    // from here is real email, from changeorder@, the same send as the
-    // Mailbox tab's. Both halves are said, because the first alone would now
-    // be false comfort. Real email comes before the reassurance, so a narrow
-    // window cuts the reassurance and not the warning. (The three-line form
-    // of the same day named the folder and the mailbox; the folder is one
-    // click away on every note, and the compose strip names the mailbox.)
-    blurb:
-      "Emails the automation left for a person. Replies sent here are real email; Trash and Done change only this list, not SharePoint.",
+    // No description line (2026-12-07): a sub-page carries none. Until then
+    // it said that a reply sent from here is real email and that Trash and
+    // Done change only this list. Both are still said where they are acted
+    // on: the compose strip above a reply says what sending does to the note
+    // and that nothing is sent before the recipients are confirmed, the send
+    // confirmation names the mailbox, and every Trash row says why it is
+    // there and how long it stays.
+    blurb: "",
   },
 ];
 

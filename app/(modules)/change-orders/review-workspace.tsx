@@ -887,9 +887,6 @@ function TrashList({
         <p className="text-sm font-medium">
           {trash.length === 0 ? "Trash is empty" : plural(trash.length, "note in Trash", "notes in Trash")}
         </p>
-        <p className="mt-0.5 text-xs text-[var(--muted)]">
-          Each stays {TRASH_DAYS} days, then is purged for good. Nothing here changes the note in SharePoint.
-        </p>
         {trashOutsideFolder > 0 && (
           <p className="mt-1 text-xs text-[var(--muted)]">
             {trashOutsideFolder === 1

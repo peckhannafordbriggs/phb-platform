@@ -222,7 +222,9 @@ describe("the two views", () => {
     expect(container.textContent).toContain("Replied");
     expect(container.textContent).toContain("12 days left");
     expect(container.textContent).toContain("Dana Reviewer");
-    expect(container.textContent).toContain("Each stays 15 days, then is purged for good");
+    // The sentence under the Trash heading is gone (2026-12-07): every row
+    // says how long it has left, which is the fact the sentence generalised.
+    expect(container.textContent).not.toContain("Each stays 15 days");
   });
 });
 
