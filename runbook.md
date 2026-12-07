@@ -15453,6 +15453,37 @@ on the cutover diff. `only on the laptop` of a PDF or a flow-written file is
 set aside and said in the notes; anything else only on one side is a
 finding. `ENGINE FAILED` carries the stderr tail.
 
+**One `DIFFERS` that is not the engines': `state.json - state (prefix
+rule): verdict: laptop 'pending scrub' / container 'incomplete'`**, with
+every other file of the attempt agreeing, on a CO the laptop has scrubbed
+more than once. The image predates `phb-co-engine` #27: the comparison read
+the laptop's history entry from before the replayed run instead of the one
+that records it. Seen on `ZZ FLOW2 PR-03` 01, 2026-12-04
+(`docs/phase-12-part-e-verification.md` → *The first live replays*). Build
+the image from a checkout with #27 and deploy; nothing in the copy needs
+deleting, because a `DIFFERS` recorded by the older comparison is compared
+again on the next collector run. The same line on an image that has #27 is
+a real difference at Gate A.
+
+To tell it from the two other things the same line could be, read three
+things in the copy; nothing needs running.
+
+1. **Was the laptop caught in the middle of a run?** Open the captured
+   `intake/<CO>/state.json`. If its top-level verdict is not `pending
+   scrub` and its `updated_at` is well before the replay, it was not.
+2. **Has the laptop moved on?** Its `history` is longer than the history
+   in the container's state under `batches/<the replay's batch>/`. That is
+   the case the defect needs, and it is not itself a difference.
+3. **Did the engines agree?** Count the container's history entries, N,
+   and read the laptop's entry number N + 1. If it carries the container's
+   top-level verdict, attempt and Gate A status, they agreed and the line
+   is the comparison's. If it does not, or the attempt's Gate A payload is
+   among the files that differ, it is a real difference.
+
+Worked through for `ZZ FLOW2 PR-03` 01 on 2026-12-07:
+`docs/phase-12-part-e-verification.md` → *The same line at 23:00 UTC, and
+the three explanations checked one by one*.
+
 ### Symptom: every intake replay reads `ENGINE FAILED`, and the stderr is `unrecognized arguments: --managed-identity-client-id`
 
 The report's *Intake replays* section shows `run_workflow.py exited 2` for
