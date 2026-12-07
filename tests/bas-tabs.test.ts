@@ -65,15 +65,18 @@ describe("the tabs are real routes", () => {
   });
 
   /**
-   * Settings is the only admin-gated tab, and the default matters: a tab added
-   * without `adminOnly` is offered to every BAS user. That is the right default
-   * for a dashboard and the wrong one for an administrative surface, so the
-   * list of exceptions is pinned rather than left to whoever adds the next tab.
+   * The admin-gated tabs, and the default matters: a tab added without
+   * `adminOnly` is offered to every BAS user. That is the right default for a
+   * dashboard and the wrong one for an administrative surface, so the list of
+   * exceptions is pinned rather than left to whoever adds the next tab.
+   *
+   * Settings was the only one until 2026-12-07, when Collection Health - an
+   * operator's screen - joined it under the same flag.
    */
-  it("gates only Settings behind the module-admin flag", () => {
+  it("gates only Collection Health and Settings behind the module-admin flag", () => {
     expect(
       BAS_TABS.filter((tab) => tab.adminOnly === true).map((tab) => tab.href),
-    ).toEqual(["/bas/settings"]);
+    ).toEqual(["/bas/health", "/bas/settings"]);
   });
 
   /**

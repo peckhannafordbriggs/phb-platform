@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
-import type { Viewer } from "@/lib/authz";
+import { hasModuleAdmin, type Viewer } from "@/lib/authz";
 import { buildMe, type MeModule } from "@/lib/me";
 import { describeLastHere } from "@/lib/activity/rollover";
 import { CHANGE_ORDERS_MODULE_KEY } from "@/lib/modules/change-orders/constants";
@@ -11,7 +11,7 @@ import {
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
 import { basDataAvailability } from "@/lib/modules/bas/route-helpers";
 import { getCollectionHealth } from "@/lib/modules/bas/service";
-import { basFigure } from "./bas-figure";
+import { basFigure, basFreshnessFigure } from "./bas-figure";
 
 /**
  * Everything Home shows, gathered in one place.
@@ -149,6 +149,24 @@ export async function getHomeData(
   const granted = new Set(me.grantedModuleKeys);
 
   /**
+   * WHAT HOME SAYS ABOUT BUILDING AUTOMATION DEPENDS ON THIS, AND IT IS DECIDED
+   * HERE, ON THE SERVER (2026-12-07). Collection Health is the module admins'
+   * screen, and Home showed its two findings to every BAS user: the at-risk
+   * headline on the card, and the "new data gaps" line, which linked to a
+   * screen most of them can no longer open. For anyone who is not a BAS module
+   * admin the card now carries the newest reading's age and nothing about
+   * risk, and the gaps line is not built at all - `HomeData` for that person
+   * holds neither figure, so there is nothing for a page to hide.
+   *
+   * The check is the one Settings, Collection Health and the Projects route
+   * use: the flag on the grant, read from the database on this request. Not
+   * the platform-admin flag, which is a different thing and opens neither.
+   */
+  const basModuleAdmin = granted.has(BAS_MODULE_KEY)
+    ? await hasModuleAdmin(viewer.id, BAS_MODULE_KEY)
+    : false;
+
+  /**
    * The live reads run together and settle independently.
    *
    * Each resolver converts its own failure into an "unavailable" figure rather
@@ -160,9 +178,11 @@ export async function getHomeData(
       ? changeOrdersCard(me.modules)
       : Promise.resolve(null),
     granted.has(BAS_MODULE_KEY)
-      ? basCardFor(viewer, me.modules)
+      ? basCardFor(viewer, me.modules, basModuleAdmin)
       : Promise.resolve(null),
-    anchor === null ? Promise.resolve(null) : collectSince(viewer, granted, anchor),
+    anchor === null
+      ? Promise.resolve(null)
+      : collectSince(viewer, granted, anchor, basModuleAdmin),
   ]);
 
   const byKey = new Map<string, HomeModuleCard>();
@@ -274,6 +294,13 @@ async function changeOrdersCard(modules: MeModule[]): Promise<HomeModuleCard> {
  * Both come from the same service call Collection Health makes, so Home and
  * the BAS screen cannot disagree about either.
  *
+ * FOR A BAS MODULE ADMIN ONLY (2026-12-07). Anyone else with the grant gets
+ * `basFreshnessFigure`: the newest reading's age as the headline and no word
+ * about risk, neither "3 points at risk" nor "No points at risk". The age is
+ * read from the same totals, here on the server, and it is the only number
+ * taken from them - the at-risk count never enters that person's `HomeData`.
+ * The card's link and label are the same for both.
+ *
  * NO TONE COLOUR ON THE FILL. The card is filled in the module's identity cyan
  * and the fill never changes with state - teal, orange and maroon mean ok,
  * warn and bad on the BAS screen, and a fill in one of them would let the
@@ -285,6 +312,7 @@ async function changeOrdersCard(modules: MeModule[]): Promise<HomeModuleCard> {
 async function basCardFor(
   viewer: Viewer,
   modules: MeModule[],
+  isModuleAdmin: boolean,
 ): Promise<HomeModuleCard> {
   const registered = modules.find((m) => m.key === BAS_MODULE_KEY);
   const card = {
@@ -292,8 +320,9 @@ async function basCardFor(
     displayName: registered?.displayName ?? "Building Automation",
     // Point Explorer, not the module root and no longer Collection Health
     // (2026-10-13, by decision): the card's figure stays Collection Health's
-    // - the at-risk headline and the newest reading's age - but the link goes
-    // to the screen people open to look at the data, and the label says so.
+    // - the at-risk headline and the newest reading's age for a module admin,
+    // the age alone for anyone else - but the link goes to the screen people
+    // open to look at the data, and the label says so.
     href: `/${BAS_MODULE_KEY}/points`,
     action: "Open point explorer",
   };
@@ -309,7 +338,12 @@ async function basCardFor(
 
     const health = await getCollectionHealth(viewer);
 
-    return { ...card, figure: basFigure(health.totals) };
+    return {
+      ...card,
+      figure: isModuleAdmin
+        ? basFigure(health.totals)
+        : basFreshnessFigure(health.totals.minutesSinceNewestReading),
+    };
   } catch (error) {
     logger.warn("home.bas_figure_failed", {
       moduleKey: BAS_MODULE_KEY,
@@ -346,12 +380,16 @@ async function collectSince(
   viewer: Viewer,
   granted: Set<string>,
   since: Date,
+  basModuleAdmin: boolean,
 ): Promise<SinceItem[]> {
   const [messages, gaps, access] = await Promise.all([
     granted.has(CHANGE_ORDERS_MODULE_KEY)
       ? newMessagesSince(since)
       : Promise.resolve(null),
-    granted.has(BAS_MODULE_KEY)
+    // BAS module admins only (2026-12-07). The line counts rows of a Collection
+    // Health table and links to that screen, which nobody else can open. For
+    // everyone else it is not asked for at all, so it is neither shown nor sent.
+    granted.has(BAS_MODULE_KEY) && basModuleAdmin
       ? newGapsSince(viewer, since)
       : Promise.resolve(null),
     accessChangesSince(viewer, since),

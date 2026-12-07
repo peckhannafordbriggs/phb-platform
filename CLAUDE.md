@@ -2304,6 +2304,37 @@ button at the top right, and the two buttons after a save*, *A Building
 Automation or Change Orders screen no longer explains itself under a
 heading*.
 
+**Collection Health is for BAS module admins only (2026-12-07).** It is an
+operator's screen, and the check is Settings's as it is - the grant's
+`is_module_admin` flag - with no new permission, role, table or migration.
+Three places enforce it: the tab is `adminOnly`; `/bas/health` is
+`requireModuleAdmin` and the bare 404 `/bas/settings` gives; the one route
+behind the screen, `/api/modules/bas/collection-health`, is `withBasSettings`
+and refuses before the query string is read. **Projects answers in two
+shapes, decided on the server**: a module admin gets the cards as before;
+every other BAS user gets `narrowDashboard`'s - the name, the building and
+JACE counts, the newest reading's age - with no `health` key and no figure
+that counts a risk state. An allowlist, field by field; the page draws what
+arrived and hides nothing, and the *history size unknown* line goes with the
+figure. **A non-admin's card never says *No points at risk***: both halves of
+the claim went and the age stayed, which is how the rule that a screen must
+not look healthier than the system is kept. Point Explorer is the same for
+everyone but one sentence: an empty chart ends *…or check Collection Health*
+for an admin and *…or ask a Building Automation module admin* for anyone else
+(`NO_READINGS_NEXT_STEP`). `getDashboard`, the at-risk predicate and its
+tests are untouched; tests in six existing files sign in as a module admin
+where they assert an admin's view. **Home follows the same two rules, in
+`getHomeData`** (the owner's decision, same day): a non-admin's BAS card is
+`basFreshnessFigure` - the newest reading's age as the headline, *5 min* over
+*since the newest reading*, built from the age alone so it cannot word a
+risk - and the *new data gaps* line is not built for them at all; an admin's
+Home is unchanged; the page never asks who is reading. **The switch that
+grants the flag reads *Module admin: Settings and Collection Health* for
+Building Automation** (`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`) and
+*Can change settings* for every other module, as before.
+`WHY-ITS-BUILT-THIS-WAY.md` § 105; `runbook.md` → *A user says Collection
+Health is missing*; `tests/bas-collection-health-admin-only.test.tsx`.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---

@@ -5157,3 +5157,204 @@ report. Make the request all-or-nothing and one busy report blocks the
 rest. Put a description back on a sub-page and `tests/co-tabs.test.ts`
 fails; put the coverage cell back and `tests/bas-reports-ui.test.tsx`
 counts seven columns.
+
+## 105 · Collection Health is the module admins' screen; everyone else keeps the newest reading's age and Point Explorer, and is never told "no points at risk"
+
+**What.** On 2026-12-07 Collection Health became a screen for Building
+Automation module admins only. Six things, all in this repository, no
+migration:
+
+- the tab is `adminOnly` in `app/(modules)/bas/tabs.ts`, offered by the flag
+  that offers Settings;
+- `/bas/health` calls `requireModuleAdmin` and answers anybody else the bare
+  404 that `/bas/settings` gives them;
+- the one route the screen fetches, `/api/modules/bas/collection-health`, is
+  wrapped by `withBasSettings`;
+- the Projects route answers in two shapes: the cards as they were for a
+  module admin, and `narrowDashboard`'s for every other BAS user - the
+  project's name, its building and JACE counts and the age of its newest
+  reading, and no figure that counts a risk state;
+- Home, which showed two of the screen's findings to every BAS user, follows
+  the same two rules (`lib/home/service.ts`): a module admin's *Building
+  Automation* card and *new data gaps* line are what they were, and anyone
+  else's card is the newest reading's age and nothing about risk, with no
+  gaps line built for them at all;
+- the switch that grants the flag says what it opens: for Building Automation
+  it reads *Module admin: Settings and Collection Health*
+  (`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`), and for every other
+  module *Can change settings*, as before.
+
+One sentence was reworded by reader: Point Explorer's empty chart ends *…or
+check Collection Health* for a module admin and *…or ask a Building
+Automation module admin* for anyone else.
+
+**Why.** It is an operator's screen. Every figure on it is about the
+collector and the stations' buffers - runs, roll horizons, completeness,
+vanished points - and what each one asks for is something only a module
+admin can do. To everybody else it was an alarm with no handle: *4 points at
+risk of data loss*, read by somebody who came to look at a room temperature,
+is a worry they cannot act on and a question to the operator about something
+the operator already has on screen. The owner's decision.
+
+**Why the Settings check as it is, and not a permission of its own.** The
+people who can act on Collection Health are the people who can open Settings:
+that is where a station's login, a point's collection and a history's size
+are changed. A separate "may see collection health" right would have been a
+second flag whose only honest value is the first one's. So nothing was made:
+no permission, no role, no table, no migration. The grant's
+`is_module_admin` flag is the whole check, through the three things that
+already existed for Settings - `adminOnly`, `requireModuleAdmin`,
+`withBasSettings`. The cost, accepted: nobody can be given Collection Health
+without Settings.
+
+**What everyone else still sees.**
+
+| Where | What a BAS user who is not a module admin has |
+|---|---|
+| Projects | Each project's name, *newest reading N ago*, *N buildings · N JACEs* |
+| Home | The *Building Automation* card: the newest reading's age as its figure (*5 min* over *since the newest reading*) and the way in to Point Explorer. No at-risk headline and no *new data gaps* line |
+| Point Explorer | All of it, unchanged: the four tiles including *Data health*, the breaks in the line and their list, the gaps marked on the chart, the *Known data gaps* card |
+| Reports, Analyze | Unchanged |
+
+**Why that keeps the rule that a screen must not look healthier than the
+system.** The rule (§§ 45, 49, 58, 59) is about what a screen CLAIMS: a
+screen that says something about health has to say it from everything the
+system knows - hidden points counted, vanished points counted, one predicate.
+It was never a rule that every reader is shown every figure. So the test for
+each thing a non-admin still sees is whether it now says more than is known.
+
+*The card claims nothing about risk.* The at-risk line went in both its
+forms. Dropping only the alarm and keeping *No points at risk* on a calm
+project would have been the violation: on the day that project starts losing
+history the line would simply disappear, and an absence where a reassurance
+used to be reads as nothing at all. So the calm line is not sent either, and
+a test fails if the card ever words a figure for a payload that has none.
+What is left is a fact rather than a verdict - the age of the newest reading,
+the same number from the same query and the same `now()` as the admin's card,
+in `basFigure`'s own words. A fact of that kind cannot look healthier than
+the system: a collector that has been down for thirteen days is *newest
+reading 13.0 days ago* on every card, to everybody.
+
+*Point Explorer was not narrowed, on purpose.* It is where a person looks at
+data, and everything it says is about the data in front of them: where this
+trend has holes, what was not collected for this point, how often it reports
+and how much of the period is missing. A trend drawn without its holes is
+exactly a screen looking healthier than the system, so none of it depends on
+who is reading.
+
+*And a reader who was sent to Collection Health is sent to a person.* Not to
+a 404, and not to silence.
+
+What a non-admin is no longer told is that some other point - one they are
+not looking at - is close to losing history, or that the collector has not
+finished a pass. That is information withheld, by decision, and it is the
+honest name for it; it is not a statement that things are fine. The alarm has
+one audience now, the one that can act on it, and for that audience nothing
+moved: the same figures, the one at-risk predicate, hidden points counted,
+and `tests/bas-at-risk-predicate.test.ts` unchanged.
+
+**Why the server narrows the response and the page hides nothing.** A figure
+sent to a browser and not drawn is still in the browser - in the network tab
+today, and on the screen the day somebody adds a component that renders what
+is there. So a non-admin's response has no `health` key and none of the
+counts, and the cards draw whichever shape arrived: a full payload gets its
+figure even when the component is told the reader is not an admin, and a test
+says so, because the component must never be mistaken for the boundary.
+`narrowDashboard` is an allowlist written out field by field, not a spread
+with deletions, so a field the full card gains later stays out of the narrow
+one until somebody adds it deliberately. The *history size unknown* line went
+with the figure: it is one of the same per-state counts.
+
+**Why `getDashboard` stayed whole and the route chooses.** `getDashboard` is
+what the at-risk tests hold to Collection Health, project by project, and
+narrowing is a decision about a response, not about the data. The route makes
+it with `hasModuleAdmin` after `withBas` has run `requireModuleAccess` - the
+two together are `requireModuleAdmin` - used to choose an answer rather than
+to refuse one, because Projects is everybody's tab.
+
+**Why the refusal comes before the query string.** `withBasSettings` denies
+before the route parses anything. A non-admin asking for `?days=400` is
+answered 404, not the 422 an admin gets, and the body is byte for byte the
+one a person with no grant receives and the one Settings gives: nothing about
+the answer says the route exists.
+
+**Why the sentence is text and not a link.** The admin has the tab, so a link
+would be a second way to a place one click away. For everybody else there is
+nowhere on the platform to link to; a name for who to ask is the whole of the
+help available.
+
+**The tests that changed.** Tests in six existing files had asserted, as a
+plain BAS user, something that is now a module admin's: the rendered tab bar
+and the pinned list of admin-gated tabs; the page opening on the grant alone
+(twice); the Projects route's at-risk figure; and every call of the
+Collection Health route in its own file and in the cascade file. Each now
+signs in as a module admin, or expects the four tabs. No case was removed and
+no assertion loosened, and each has a counterpart in
+`tests/bas-collection-health-admin-only.test.tsx` asserting what the plain
+user gets instead.
+
+**Home, by the same two rules.** Home is not part of the Building Automation
+interface, and it was the one screen outside the module that showed
+Collection Health's findings: the at-risk headline on the *Building
+Automation* card, and the line *N new data gaps recorded in Building
+Automation*, which linked to `/bas/health`. Both call the service on the
+server, so gating the route did not touch them. It was found while building
+the rest, reported instead of guessed at, and decided by the owner the same
+day: the same two rules.
+
+- *The card.* `getHomeData` asks `hasModuleAdmin` once - the check Settings,
+  Collection Health and the Projects route use - and a non-admin's card is
+  built by `basFreshnessFigure`, which takes the newest reading's age and
+  nothing else. It has no count in its arguments, so it cannot word a risk:
+  neither *3 points at risk* nor *No points at risk*. The age is the card's
+  headline, in its largest type, over *since the newest reading* - the name
+  Collection Health's own tile gives the same number. On Projects the age is
+  the small line because the project's name is the headline; on Home the
+  figure IS the headline, so a building that stopped reporting reads *13.0
+  days* as the biggest thing on the card. No reading at all is *No readings
+  yet*, never a zero.
+- *The gaps line.* It counts rows of a Collection Health table and links to
+  that screen. For a non-admin `newGapsSince` is not called: the line is not
+  hidden, it does not exist in their `HomeData`, and there is no dead link.
+  The gaps for a point are still on Point Explorer's *Known data gaps* card.
+- *An admin's Home is what it was*, held by a test that compares the card
+  with `basFigure` over Collection Health's own totals.
+
+The narrowing is in the service, not the page. The page draws the `HomeData`
+it is given and never asks who is reading; a test fails if it starts to.
+
+**Why the switch's label changed for one module.** The flag is one column on
+the grant, and the admin screens called it *Can change settings* for every
+module, which was the whole truth while a settings screen was all it opened.
+For Building Automation it now opens an operator's screen as well, and a
+switch that says "settings" while granting that under-describes a permission
+to the person granting it. The control is drawn by shared code but once per
+module, with the module's key in hand, so the wording could change for
+Building Automation alone: the module declares what the flag opens beside
+the declaration of its settings route, and both admin screens word the
+control from that - *Module admin: Settings and Collection Health* in the
+access panel, *Module admin for Building Automation: Settings and Collection
+Health* on the employee's page. A module with no entry keeps *Can change
+settings* exactly, so Cost Intelligence and Knowledge Base did not move.
+Wording only: nothing reads the table to grant or refuse.
+
+**What breaks if you undo it.** Twenty-six mutations were run - fourteen for
+the module, twelve for Home and the label - and every one failed a named
+test; the record is at the top of
+`tests/bas-collection-health-admin-only.test.tsx`. Give Home's full figure to
+everyone, invert its check, decide it from the platform-admin flag, or ask
+for the gaps line without the flag, and a non-admin's `HomeData` carries a
+risk word or a link to `/bas/health` and the test that searches it fails.
+Let the non-admin's figure say *No points at risk*, or turn no readings into
+*0 min*, and the figure's own tests fail. Take `adminOnly` off the
+tab and the rendered bar test finds the label in a non-admin's markup. Put
+the page or the route back on the grant alone and a plain BAS user reads the
+whole screen, or its whole payload - the page and route tests fail, and so
+does the one that compares the refusal with Settings's. Serve `getDashboard`
+to everyone, or spread the full card into the narrow one, and the test that
+searches a non-admin's raw response for any risk word fails. Let the card
+word a figure from the narrow payload and a project that is losing history
+reads *No points at risk* to everyone who is not an admin - the 28 August
+failure with a new audience. Add a sentence that names Collection Health to a
+screen everybody opens and the sweep fails until somebody decides who it is
+for.

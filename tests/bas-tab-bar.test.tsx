@@ -60,6 +60,12 @@ describe("the rendered tab bar", () => {
 
   /**
    * THE ONE THAT MATTERS. A non-admin must not see the tab.
+   *
+   * Changed 2026-12-07: Collection Health left this list. It is the module
+   * admins' screen from that day, offered by the same flag as Settings, so a
+   * plain BAS user's bar is the four tabs below. The assertion is otherwise
+   * the one it was; tests/bas-collection-health-admin-only.test.tsx holds the
+   * page, the route and the screens that used to point there.
    */
   it("omits Settings entirely for a BAS user without the admin flag", () => {
     const html = render(false);
@@ -69,13 +75,14 @@ describe("the rendered tab bar", () => {
       "Point Explorer",
       "Analyze",
       "Reports",
-      "Collection Health",
     ]);
 
     // Not just the label - the href must not be in the markup either, or the
     // route is discoverable by reading the page source.
     expect(html).not.toContain("/bas/settings");
     expect(html).not.toContain(">Settings<");
+    expect(html).not.toContain("/bas/health");
+    expect(html).not.toContain("Collection Health");
   });
 
   it("shows Settings for a module admin", () => {

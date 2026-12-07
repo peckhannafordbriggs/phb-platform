@@ -144,6 +144,12 @@ export async function withBas<T = undefined>(
  * something a route can forget. `tests/bas-settings.test.ts` walks
  * app/api/modules/bas/settings/** and fails any handler that does not use this.
  *
+ * Also the wrapper of the one route behind Collection Health
+ * (/api/modules/bas/collection-health, 2026-12-07): that screen is the module
+ * admins' alone and takes the Settings check as it is, rather than a second
+ * wrapper that would be this one under another name.
+ * `tests/bas-collection-health-admin-only.test.tsx` holds it there.
+ *
  * The denial is 404, not 403 - see requireModuleAdmin. Everything after the
  * guard is shared with withBas, including the schema-availability check, so the
  * two cannot drift on how they report an unmigrated database.

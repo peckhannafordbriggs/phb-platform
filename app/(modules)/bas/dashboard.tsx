@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BasDashboard, DashboardProject } from "@/lib/modules/bas/types";
-import { basFigure } from "@/lib/home/bas-figure";
+import type { DashboardCard, DashboardPayload } from "@/lib/modules/bas/types";
+import { basFigure, newestReadingStatus } from "@/lib/home/bas-figure";
 import {
   ApiError,
   HISTORY_UNKNOWN_SETTINGS_HREF,
@@ -38,6 +38,16 @@ import { projectFills } from "./project-colours";
  * line and two counts. The only things that raise their voice are a project
  * losing data and a card count that disagrees with the database.
  *
+ * TWO PAYLOADS, ONE COMPONENT (2026-12-07). Collection Health is the module
+ * admins' screen, and a card's health line is Collection Health's. A module
+ * admin is sent the cards as above. Every other BAS user is sent the narrow
+ * ones (`NarrowDashboardProject`): the name, the two counts and the newest
+ * reading's age, in `basFigure`'s own words, and no figure about risk at all.
+ * THE SERVER DECIDES WHICH, and this file draws what arrived: a card with a
+ * `health` key gets the health line, a card without one cannot. Nothing here
+ * hides a figure from anybody, so there is no figure in a non-admin's browser
+ * to find. `canAdminister` still only chooses between a link and its words.
+ *
  * `DashboardCards` is the whole rendering, exported without the fetch so a
  * node-environment test can drive it with a payload and read the HTML.
  */
@@ -45,7 +55,7 @@ import { projectFills } from "./project-colours";
 const POLL_INTERVAL_MS = 60_000;
 
 export function Dashboard({ canAdminister = false }: { canAdminister?: boolean }) {
-  const [data, setData] = useState<BasDashboard | null>(null);
+  const [data, setData] = useState<DashboardPayload | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
 
   // No loading flag: the skeleton shows exactly while there is no payload, and
@@ -140,7 +150,7 @@ export function DashboardCards({
   data,
   canAdminister = false,
 }: {
-  data: BasDashboard;
+  data: DashboardPayload;
   canAdminister?: boolean;
 }) {
   if (data.projects.length === 0 && data.projectsInDatabase === 0) {
@@ -204,14 +214,19 @@ function ProjectCard({
   fill,
   canAdminister,
 }: {
-  project: DashboardProject;
+  project: DashboardCard;
   fill: string;
   canAdminister: boolean;
 }) {
+  // The full card carries `health`; the narrow one, sent to a BAS user who is
+  // not a module admin, has no such key and carries `newestReading` instead.
+  // Which one arrived is the server's decision - see the note at the top.
+  const health = "health" in project ? project.health : null;
+  const newestReading = "newestReading" in project ? project.newestReading : null;
   // Only when there is something to have health. A project with no active
   // point shows its counts and stops: "No points at risk" over zero points
   // would be a verdict about nothing.
-  const figure = project.health === null ? null : basFigure(project.health);
+  const figure = health === null ? null : basFigure(health);
   const alarm = figure !== null && figure.state === "ok" && figure.alarm === true;
   // The fill is a token reference, never a hex value: the palette is the
   // stylesheet's and a palette change happens in one file.
@@ -262,7 +277,19 @@ function ProjectCard({
         admin gets a link to Settings -> Points filtered to them; everyone
         else gets the words, because Settings would answer them 404.
       */}
-      {project.health !== null && describeHistoryUnknown(project.health.pointsHistoryUnknown) !== null && (
+      {/*
+        The narrow card's one line about collection (2026-12-07): how old the
+        newest reading is, in the words the full card prints under its figure.
+        No headline above it and no mark - there is no verdict here to mark,
+        only an age, and "13 d ago" says what it says without one.
+      */}
+      {newestReading !== null && (
+        <p className="mt-4 text-xs text-white" data-testid="bas-dashboard-newest-reading">
+          {newestReadingStatus(newestReading.minutesAgo)}
+        </p>
+      )}
+
+      {health !== null && describeHistoryUnknown(health.pointsHistoryUnknown) !== null && (
         <p
           className="mt-3 text-xs font-normal text-white"
           data-testid="bas-dashboard-history-unknown"
@@ -273,10 +300,10 @@ function ProjectCard({
               href={HISTORY_UNKNOWN_SETTINGS_HREF}
               className="relative z-30 underline decoration-dotted underline-offset-2"
             >
-              {describeHistoryUnknown(project.health.pointsHistoryUnknown)}
+              {describeHistoryUnknown(health.pointsHistoryUnknown)}
             </Link>
           ) : (
-            describeHistoryUnknown(project.health.pointsHistoryUnknown)
+            describeHistoryUnknown(health.pointsHistoryUnknown)
           )}
         </p>
       )}

@@ -23,6 +23,7 @@ import {
   createEmployee,
   disconnectDb,
   grantModule,
+  grantModuleAdmin,
   resetDb,
   revokeModule,
   seedBasModule,
@@ -226,13 +227,35 @@ describe("every tab is guarded on its own route", () => {
    * Automation" heading and the tab bar wrapped around a 404 body - confirming
    * the module exists to exactly the person who may not know that.
    */
-  const TABS: Array<[string, () => Promise<() => Promise<unknown>>]> = [
-    ["/bas", importBasPage],
-    ["/bas/points", importBasPointsPage],
-    ["/bas/health", importBasHealthPage],
+  /**
+   * The third column (2026-12-07): what opens the tab. Collection Health is
+   * the module admins' screen from that day, so the grant alone no longer
+   * opens /bas/health - the grant's module-admin flag does, exactly as for
+   * Settings. Its four cases below are the four it always had, with the flag
+   * added to the two that are about a person who SHOULD get in, and a fifth
+   * after the loop for the person the change is about. The whole of that
+   * change is tests/bas-collection-health-admin-only.test.tsx.
+   */
+  type Opens = "the grant" | "the module-admin flag";
+  const TABS: Array<[string, () => Promise<() => Promise<unknown>>, Opens]> = [
+    ["/bas", importBasPage, "the grant"],
+    ["/bas/points", importBasPointsPage, "the grant"],
+    ["/bas/health", importBasHealthPage, "the module-admin flag"],
   ];
 
-  for (const [route, importPage] of TABS) {
+  it("/bas/health 404s for an employee holding the grant but not the module-admin flag", async () => {
+    const employee = await createEmployee({ entraOid: "oid-tab-health-plain" });
+    await grantModule(employee.id, BAS_MODULE_KEY);
+    signedInAs("oid-tab-health-plain");
+
+    const Page = await importBasHealthPage();
+
+    await expectPageNotFound(() => Page());
+  });
+
+  for (const [route, importPage, opens] of TABS) {
+    const needsAdmin = opens === "the module-admin flag";
+
     it(`${route} 404s for an employee without the grant`, async () => {
       await createEmployee({ entraOid: `oid-tab-nogrant-${route}` });
       signedInAs(`oid-tab-nogrant-${route}`);
@@ -250,9 +273,10 @@ describe("every tab is guarded on its own route", () => {
       await expectPageNotFound(() => Page());
     });
 
-    it(`${route} renders for an employee holding the grant`, async () => {
+    it(`${route} renders for an employee holding ${opens}`, async () => {
       const employee = await createEmployee({ entraOid: `oid-tab-ok-${route}` });
       await grantModule(employee.id, BAS_MODULE_KEY);
+      if (needsAdmin) await grantModuleAdmin(employee.id, BAS_MODULE_KEY);
       signedInAs(`oid-tab-ok-${route}`);
 
       const Page = await importPage();
@@ -263,6 +287,9 @@ describe("every tab is guarded on its own route", () => {
     it(`${route} 404s when the module row is hidden, even with a grant`, async () => {
       const employee = await createEmployee({ entraOid: `oid-tab-hidden-${route}` });
       await grantModule(employee.id, BAS_MODULE_KEY);
+      // With the flag where the tab needs it, so the 404 is the hidden row's
+      // and not the missing flag's.
+      if (needsAdmin) await grantModuleAdmin(employee.id, BAS_MODULE_KEY);
       await testDb.module.update({
         where: { key: BAS_MODULE_KEY },
         data: { status: "hidden" },

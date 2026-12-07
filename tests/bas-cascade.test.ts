@@ -27,6 +27,7 @@ import {
   createEmployee,
   disconnectDb,
   grantModule,
+  grantModuleAdmin,
   resetDb,
   seedBasModule,
   seedChangeOrdersModule,
@@ -179,6 +180,19 @@ async function basViewer() {
   const access = await requireModuleAccess(BAS_MODULE_KEY);
   if (!access.ok) throw new Error(`expected access, got ${access.denial}`);
   return access.viewer;
+}
+
+/**
+ * The same, with the grant's module-admin flag. For the four tests that go
+ * through the Collection Health ROUTE, which is the module admins' alone
+ * since 2026-12-07 - a plain BAS user is answered 404 there before the
+ * cascade is consulted, so a 404 asserted as that user would pass for the
+ * wrong reason.
+ */
+async function basAdminViewer() {
+  const viewer = await basViewer();
+  await grantModuleAdmin(viewer.id, BAS_MODULE_KEY);
+  return viewer;
 }
 
 beforeEach(async () => {
@@ -420,7 +434,7 @@ describe("Project -> Building -> JACE narrows in SQL", () => {
   });
 
   it("renders that refusal as 404 through the route", async () => {
-    await basViewer();
+    await basAdminViewer();
 
     const response = await healthRoute(
       healthRequest(`?project=${fx.libertyId}&site=${fx.mallId}`),
@@ -429,7 +443,7 @@ describe("Project -> Building -> JACE narrows in SQL", () => {
   });
 
   it("refuses an id that is not a number rather than 500ing", async () => {
-    await basViewer();
+    await basAdminViewer();
     expect(
       (await healthRoute(healthRequest("?project=not-a-number"))).status,
     ).toBe(404);
@@ -443,7 +457,7 @@ describe("Project -> Building -> JACE narrows in SQL", () => {
    * Asserted on the payload: the excluded points must not be in it at all.
    */
   it("does not ship the excluded points to the client", async () => {
-    await basViewer();
+    await basAdminViewer();
 
     const response = await healthRoute(
       healthRequest(`?project=${fx.libertyId}`),
@@ -582,7 +596,7 @@ describe("all four live in the URL and higher levels clear lower ones", () => {
   });
 
   it("survives a round trip through the route", async () => {
-    await basViewer();
+    await basAdminViewer();
 
     const response = await healthRoute(
       healthRequest(`?project=${fx.libertyId}&site=${fx.northId}`),

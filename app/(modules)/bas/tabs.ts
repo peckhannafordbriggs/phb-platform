@@ -10,7 +10,8 @@
  * navigation within a module, not modules; `components/sidebar.tsx` renders from
  * the `modules` table and knows nothing about this file.
  *
- * Settings is last and is `adminOnly`. See `visibleBasTabs`.
+ * Settings is last and is `adminOnly`; so is Collection Health, since
+ * 2026-12-07. See `visibleBasTabs`.
  */
 export interface BasTab {
   /** A real route. Bookmarkable, refreshable, middle-clickable. */
@@ -90,6 +91,14 @@ export const BAS_TABS: readonly BasTab[] = [
     // No description line (2026-12-07), as on every sub-page. Each point's
     // own history horizon is on its row and on Point Explorer's tile.
     blurb: "",
+    // An operator's screen (2026-12-07): the people who can act on a
+    // collector run, a roll horizon or a vanished point are the module
+    // admins, so the tab is theirs - the Settings check, nothing new. The
+    // page and its one route refuse everyone else on the server
+    // (health/page.tsx, /api/modules/bas/collection-health). What every BAS
+    // user still has is on Projects (the newest reading's age) and on Point
+    // Explorer (the tiles, the breaks, the recorded gaps).
+    adminOnly: true,
   },
   {
     href: "/bas/settings",

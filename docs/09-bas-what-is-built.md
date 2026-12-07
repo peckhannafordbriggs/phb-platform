@@ -251,6 +251,13 @@ bookmarkable and each guards itself independently. Listed in
 module opens on Projects (2026-09-30); Collection Health, which opened it
 before, is at `/bas/health`.
 
+**Two of the six are for BAS module admins only: Collection Health
+(2026-12-07) and Settings.** Both carry `adminOnly` in the tab list and are
+offered by one flag, the grant's `is_module_admin`; both pages call
+`requireModuleAdmin` and answer anybody else a bare 404; every route behind
+either is wrapped by `withBasSettings`. A BAS user without the flag has four
+tabs - Projects, Point Explorer, Analyze, Reports.
+
 ### Projects — `/bas`
 
 *Projects* on screen; `dashboard` in code (`dashboard.tsx`, `/api/modules/bas/dashboard`,
@@ -271,7 +278,47 @@ colours by creation order — decorative only, no red, no maroon — and the
 at-risk mark carries a white edge so it reads on every fill. `runbook.md` →
 *The BAS module opens on Projects*.
 
+**That is a module admin's card. Everyone else is sent a narrower one
+(2026-12-07).** A card's at-risk figure is Collection Health's, and
+Collection Health is the module admins' screen, so `/api/modules/bas/dashboard`
+answers in two shapes and decides which on the server, with the Settings
+check (`hasModuleAdmin` after `withBas`, which together are
+`requireModuleAdmin`):
+
+| | A module admin | Any other BAS user |
+|---|---|---|
+| Type | `BasDashboard` | `NarrowBasDashboard` |
+| Per project | name, counts, `health` (active points, points at risk, history-size-unknown, the per-state counts, newest reading's age) | name, counts, `newestReading: { minutesAgo }` |
+| Card | as above | the name, *newest reading N ago*, *N buildings · N JACEs* |
+
+The narrow response has **no `health` key and no figure that counts a risk
+state** - `narrowDashboard` (`lib/modules/bas/service.ts`) builds it field by
+field, an allowlist, so a field added to the full card later stays out of it.
+The page draws what it was sent and hides nothing; the *history size unknown*
+line goes with the figure, since it is one of the same per-state counts. A
+non-admin's card never says *No points at risk* either: the claim went, calm
+and alarmed alike, and the age stayed, in `basFigure`'s own words through
+`newestReadingStatus`. `getDashboard` is unchanged and is still what the
+at-risk tests hold to Collection Health. `runbook.md` → *A user says
+Collection Health is missing*; `WHY-ITS-BUILT-THIS-WAY.md` § 105;
+`tests/bas-collection-health-admin-only.test.tsx`.
+
 ### Collection Health — `/bas/health`
+
+**Module admins only since 2026-12-07.** It is an operator's screen and the
+module admins are who can act on it. The tab is `adminOnly`, the page is
+`requireModuleAdmin` and a 404 exactly as `/bas/settings`, and the one route
+the screen fetches, `/api/modules/bas/collection-health`, is wrapped by
+`withBasSettings` and refuses anybody else before it reads the query string.
+No permission, role, table or migration was added. Nothing below changed for
+a module admin. The service function `getCollectionHealth` is still called on
+the server by Home, which follows the same flag (`getHomeData` in
+`lib/home/service.ts`): a module admin's *Building Automation* card and *new
+data gaps* line are as before; anyone else's card carries the newest
+reading's age and nothing about risk (`basFreshnessFigure`), and the gaps
+line is not built for them. The switch that grants the flag reads *Module
+admin: Settings and Collection Health* on Building Automation's card in
+*Admin → Employees*.
 
 In render order:
 
@@ -307,8 +354,9 @@ it explain the *UI* (gone: *refreshes every minute while this tab is open*;
 fault*). Units are symbols everywhere — °F, %, inWC — from one formatter in
 `lib/modules/bas/units.ts`, and the stored `unit` column is untouched. The
 Home tile leads with the state, *No points at risk* or *3 points at risk* in
-a maroon mark, over the newest reading's age; headroom is Collection Health's
-alone. `tests/bas-quiet-ui.test.tsx` drives every quieted element into its
+a maroon mark, over the newest reading's age (a module admin's tile only
+since 2026-12-07; anyone else's is the age alone); headroom is Collection
+Health's alone. `tests/bas-quiet-ui.test.tsx` drives every quieted element into its
 failure state and asserts the loud wording survived.
 
 **Two things here have semantics that must not drift.** Headroom over a partly
@@ -325,6 +373,14 @@ Semantic tone lives in one place, `app/(modules)/bas/tone.ts`.
 
 Point picker, trend chart, and tiles for latest, average, range, readings versus
 null records, and distinct values.
+
+**The same for every BAS user, with one sentence that depends on the reader
+(2026-12-07).** An empty chart on a preset range used to end *…or check
+Collection Health*. A module admin still reads that; anybody else reads *…or
+ask a Building Automation module admin*, because Collection Health is not
+theirs to open (`NO_READINGS_NEXT_STEP` in `point-explorer.tsx`; the page
+passes `canAdminister` from `hasModuleAdmin`). The tiles, the breaks, the
+gaps marked on the chart and the *Known data gaps* card do not depend on it.
 
 **Distinct values, not standard deviation**, for judging whether a sensor is
 alive. A standard-deviation threshold is unit-dependent and untunable across
@@ -1468,6 +1524,9 @@ hand out the credentials table*.
 404 rather than 403 for a missing grant. A test walks `app/api/modules/bas/**`
 and fails any handler that skips the wrapper. **No Next.js layout wraps the
 tabs**, so an ungranted employee does not get the module heading around a 404.
+Settings and, since 2026-12-07, Collection Health ask for more:
+`requireModuleAdmin('bas')` on the page and `withBasSettings` on every route
+behind it, 404 again, so the grant alone opens neither.
 
 **Certificate pinning.** Each station's TLS fingerprint is recorded on its row
 and the collector *(phb-bas)* verifies by fingerprint rather than by chain — a

@@ -332,10 +332,11 @@ describe("a row's expanded panel", () => {
 
     // Change Orders: granted, and no settings screen, so no settings switch.
     expect(switches(co).map((s) => [s.textContent, s.getAttribute("aria-checked")])).toEqual([["Access", "true"]]);
-    // Building Automation: granted and a module admin, so both, both on.
+    // Building Automation: granted and a module admin, so both, both on. The
+    // second switch names both screens the flag opens there (2026-12-07).
     expect(switches(bas).map((s) => [s.textContent, s.getAttribute("aria-checked")])).toEqual([
       ["Access", "true"],
-      ["Can change settings", "true"],
+      ["Module admin: Settings and Collection Health", "true"],
     ]);
     // Knowledge Base: not granted, so only Access, off.
     expect(switches(kb).map((s) => [s.textContent, s.getAttribute("aria-checked")])).toEqual([["Access", "false"]]);
@@ -367,7 +368,7 @@ describe("a row's expanded panel", () => {
     expect(fetchMock).toHaveBeenLastCalledWith(`/api/admin/employees/${two.id}/grants/change-orders`, { method: "DELETE" });
 
     // Settings rights: PUT the flag.
-    await click(sw(card("Building Automation"), "Can change settings"));
+    await click(sw(card("Building Automation"), "Module admin: Settings and Collection Health"));
     expect(fetchMock).toHaveBeenLastCalledWith(`/api/admin/employees/${two.id}/grants/bas/admin`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
