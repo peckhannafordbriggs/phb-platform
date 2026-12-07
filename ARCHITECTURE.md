@@ -202,7 +202,7 @@ sequenceDiagram
   A->>E: exchange the code (production: managed-identity assertion, no secret)
   E-->>A: id token
   A->>L: applyLoginGate(profile)
-  Note over L: right tenant? allowed email domain?<br/>not a guest (#EXT#)?
+  Note over L: right tenant? allowed email domain?<br/>not a guest account?
   L->>D: find the employee by Entra object id, then by email
   Note over L,D: none: create one with ZERO grants<br/>and write a login.first audit row
   L-->>A: allow, or deny (audited as login.denied)
@@ -519,11 +519,11 @@ flowchart LR
   pr --> review["Someone other than<br/>the author merges"]
   review --> main["main"]
   main --> deploy["deploy.yml"]
-  deploy --> b["1. build images in the registry"]
-  b --> m["2. prisma migrate deploy<br/>on the production database"]
-  m --> r["3. point the web app at the new image"]
-  r --> h["4. poll /api/health for 200"]
-  h --> j["5. point the worker jobs at their new images"]
+  deploy --> b["Step 1: build images in the registry"]
+  b --> m["Step 2: prisma migrate deploy<br/>on the production database"]
+  m --> r["Step 3: point the web app at the new image"]
+  r --> h["Step 4: poll /api/health for 200"]
+  h --> j["Step 5: point the worker jobs at their new images"]
 ```
 
 Two workflows, in `.github/workflows/`:
