@@ -6,6 +6,7 @@ import {
   PLATFORM_TABLES,
   analyzeRoleProofs,
 } from "@/lib/modules/bas/analyze/role";
+import { buildSchemaContext } from "@/lib/modules/bas/analyze/schema-context";
 import {
   QueryFailure,
   runGuardedSelect,
@@ -76,6 +77,116 @@ describe("the allowlist and nothing else", () => {
     for (const { name } of ANALYZE_WITHHELD) {
       expect(await refusedBy(rw, `SELECT count(*) FROM public."${name}"`)).toBe("42501");
     }
+  });
+
+  it("cannot read the saved chats: not a table, not a column, not a sequence, not through the dictionary", async () => {
+    // Saved Analyze chats (2026-12-07) are what each person asked and what
+    // they were told. The role every generated query runs under must not be
+    // able to read them - a question that could, could read everyone's. Real
+    // rows are put there first, so "refused" is not "empty".
+    await testDb.employee.deleteMany({ where: { email: "zz-role-chat-owner@phb1899.com" } });
+    const employee = await testDb.employee.create({
+      data: {
+        email: "zz-role-chat-owner@phb1899.com",
+        entraOid: "oid-zz-role-chat-owner",
+        firstName: "ZZ",
+        lastName: "ChatOwner",
+        profileCompleted: true,
+      },
+    });
+    try {
+      const chat = await testDb.basAnalyzeChat.create({
+        data: {
+          employeeId: employee.id,
+          title: "ZZ private chat",
+          messages: {
+            create: {
+              position: 1,
+              question: "ZZ a private question",
+              kind: "answered",
+              answer: "ZZ a private answer",
+              querySql: "SELECT 1",
+              shown: { kind: "answered", table: { columns: ["c"], rows: [["ZZ a private row"]] } },
+            },
+          },
+        },
+      });
+      expect(await testDb.basAnalyzeMessage.count({ where: { chatId: chat.chatId } })).toBe(1);
+
+      // The two tables are named as withheld, and are on no list of what may be read.
+      const withheld = ANALYZE_WITHHELD.map((entry) => entry.name);
+      for (const table of ["bas_analyze_chats", "bas_analyze_messages"]) {
+        expect(withheld).toContain(table);
+        expect(ANALYZE_ALLOWLIST as readonly string[]).not.toContain(table);
+      }
+
+      // 42501 with read-only OFF: the grant is what refuses, not the transaction.
+      for (const sql of [
+        "SELECT count(*) FROM bas_analyze_chats",
+        "SELECT count(*) FROM bas_analyze_messages",
+        "SELECT 1 FROM bas_analyze_chats LIMIT 1",
+        "SELECT title, employee_id FROM bas_analyze_chats",
+        "SELECT question FROM bas_analyze_messages",
+        "SELECT answer FROM bas_analyze_messages",
+        "SELECT query_sql FROM bas_analyze_messages",
+        "SELECT shown FROM bas_analyze_messages",
+        "SELECT m.question FROM bas_points p JOIN bas_analyze_messages m ON true",
+        "SELECT (SELECT count(*) FROM bas_analyze_messages) FROM bas_sites",
+        "TABLE bas_analyze_chats",
+        "INSERT INTO bas_analyze_messages (chat_id, position, question, kind, shown) VALUES (1, 99, 'x', 'clarify', '{}')",
+        "UPDATE bas_analyze_chats SET title = 'taken'",
+        "DELETE FROM bas_analyze_messages",
+        "SELECT nextval('bas_analyze_chats_chat_id_seq')",
+        "SELECT last_value FROM bas_analyze_messages_message_id_seq",
+      ]) {
+        expect(await refusedBy(rw, sql), sql).toBe("42501");
+      }
+
+      // The way a question's SQL actually runs: the cursor, the READ ONLY transaction.
+      for (const sql of ["SELECT question, answer FROM bas_analyze_messages", "SELECT title FROM bas_analyze_chats"]) {
+        await expect(runGuardedSelect(ro, sql, { statementTimeoutMs: 5_000, rowCap: 10 })).rejects.toMatchObject({
+          code: "42501",
+        });
+      }
+
+      // The catalog's own word for it.
+      const privileges = await testDb.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT has_table_privilege('bas_analyze_test', c.oid, 'SELECT')
+            OR has_any_column_privilege('bas_analyze_test', c.oid, 'SELECT') AS granted
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' AND c.relname IN ('bas_analyze_chats', 'bas_analyze_messages')`;
+      expect(privileges).toEqual([{ granted: false }, { granted: false }]);
+
+      // And the model is never shown them: neither is an object in the
+      // dictionary the role CAN read, and the schema text built from it
+      // carries none of their columns and none of their contents. (The
+      // dictionary's own description names them once, in the list of what it
+      // leaves out and the model is refused - as it does the report tables.)
+      const listed = await runGuardedSelect(
+        ro,
+        "SELECT DISTINCT object_name FROM bas_v_data_dictionary WHERE object_name LIKE 'bas_analyze%'",
+        { statementTimeoutMs: 5_000, rowCap: 10 },
+      );
+      expect(listed.rows).toEqual([]);
+      const context = await buildSchemaContext(ro);
+      for (const column of ["last_asked_at", "query_sql", "rows_stored", "prior_turns_sent", "prior_turns_omitted"]) {
+        expect(context.text, column).not.toContain(column);
+      }
+      expect(context.text).not.toContain("ZZ a private");
+      expect(context.text).not.toContain("ZZ private chat");
+      const mentions = context.text.split("\n").filter((line) => line.includes("bas_analyze_"));
+      expect(mentions).toHaveLength(1);
+      expect(mentions[0]).toContain("the model is refused");
+
+      // Nothing above changed a row.
+      const row = await testDb.basAnalyzeChat.findUniqueOrThrow({ where: { chatId: chat.chatId } });
+      expect(row.title).toBe("ZZ private chat");
+      expect(await testDb.basAnalyzeMessage.count({ where: { chatId: chat.chatId } })).toBe(1);
+    } finally {
+      // The chat and its message go with the employee (ON DELETE CASCADE).
+      await testDb.employee.delete({ where: { id: employee.id } });
+    }
+    expect(await testDb.basAnalyzeChat.count({ where: { title: "ZZ private chat" } })).toBe(0);
   });
 
   it("is refused employees, audit_events and every platform table", async () => {

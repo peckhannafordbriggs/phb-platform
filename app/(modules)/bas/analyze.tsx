@@ -1,25 +1,14 @@
 "use client";
 
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  browserStorage,
-  clearThread,
-  forgetLocalThreads,
-  legacyLocalStorage,
-  loadThread,
-  newTurnId,
-  priorTurnsFor,
-  saveThread,
-  threadDay,
-  type AnalyzeTurn,
-} from "./analyze-thread";
+import { Button } from "@/components/ui";
 import type {
   AnalyzeResult,
   Provenance,
   ResultTable,
 } from "@/lib/modules/bas/analyze/types";
 import {
-  askQuestion,
+  askInChat,
   cellText,
   describeGaps,
   describeRowCount,
@@ -38,6 +27,33 @@ import {
   resultTone,
   type AnalyzeStatus,
 } from "./analyze-client";
+import {
+  CHAT_GONE_NOTICE,
+  UNSAVED_NOTICE,
+  WIDE_QUERY,
+  appendPage,
+  deleteChat,
+  describeOmitted,
+  describeRowsKept,
+  fetchChat,
+  fetchChats,
+  forgetBrowserThreads,
+  initialPanelOpen,
+  isWide,
+  panelStorage,
+  positionOf,
+  readPanelPreference,
+  renameChat,
+  savedTurns,
+  sessionStore,
+  setChatInUrl,
+  withChatFirst,
+  withChatReplaced,
+  writePanelPreference,
+  type ChatSummary,
+  type ScreenTurn,
+} from "./analyze-chats-client";
+import { ChatsPanel, type ChatListState } from "./analyze-chats";
 import { databaseQueried } from "@/lib/modules/bas/analyze/types";
 import { ApiError, formatTimestamp } from "./health-client";
 import { isNearBottom, metricsOf, scrollToBottom } from "./analyze-scroll";
@@ -64,50 +80,57 @@ import { TONE_INK, TONE_STYLE } from "./tone";
  *
  * THE SCREEN IS A THREAD (2026-10-09). Each question and what came back is a
  * turn, in the order asked, newest at the bottom, with the ask box under
- * them; a new question appends and earlier turns stay as they were. The
- * thread lasts a calendar day in the company's zone and survives a reload
- * of the same tab within it - and no longer than the tab (sessionStorage,
- * 2026-10-12) - see analyze-thread.ts for the rules and the reasons. Every turn is rendered by the same `Result` as before; an
- * older turn folds its rows table behind the one line it already carried,
- * and nothing else about a result changes with its position.
+ * them; a new question appends and earlier turns stay as they were. Every
+ * turn is rendered by the same `Result`; an older turn folds its rows table
+ * behind the one line it already carried, and nothing else about a result
+ * changes with its position.
  *
- * A FOLLOW-UP CARRIES THE EARLIER TURNS (2026-10-09, step 2). The request
- * for a question sends `priorTurnsFor(turns)` - the newest turns that fit
- * the caps, cut down to question, interpretation, SQL, answer and a sample
- * of rows (analyze-thread.ts) - and nothing when the thread is empty. The
- * server is stateless about it: the thread is the browser's, and what it
- * sends is checked and capped like any other body. A follow-up the model
- * answers from an earlier turn's rows comes back as `from_prior`, rendered
- * with the no-query label AND a panel naming the question it read from.
+ * THE THREAD IS A SAVED CHAT (2026-12-07). Until this date the thread was
+ * this tab's, kept in sessionStorage for one calendar day, and a follow-up
+ * sent the earlier turns - sample rows included - in its request. Now a chat
+ * is the server's (lib/modules/bas/analyze/chats.ts): a question is saved
+ * with what the screen showed for it, the panel on the left lists the
+ * signed-in person's own chats, and clicking one reopens it from stored rows
+ * - no model call, no query re-run, rendered by the same `Result` as a live
+ * answer. A follow-up sends the question and the chat's id; the earlier
+ * turns it is read against are the server's, from that chat only, as
+ * question, answer text and query (never rows). The open chat's id is in the
+ * address bar (`?chat=`), so a reload reopens it. The browser keeps one
+ * thing, in localStorage: whether the panel was open. A follow-up the model
+ * answers from an earlier answer's words comes back as `from_prior`,
+ * rendered with the no-query label AND a panel naming the question it read
+ * from. See analyze-chats-client.ts for what replaced what.
  *
  * IT READS LIKE A MESSAGING APP (2026-10-12), and that is the whole of that
  * change: a question is a bubble on the right, what came back is plain text
  * on the left, the evidence is an inset block under it, and the ask box is
- * one rounded bar at the bottom. Every word, every figure, the folding, the
- * day's storage and what a request carries are exactly as above. See
- * `Result` for how a wrong answer still looks different from a right one.
+ * one rounded bar at the bottom. See `Result` for how a wrong answer still
+ * looks different from a right one.
  *
- * THE THREAD SCROLLS INSIDE THE PANEL (2026-10-13). The panel takes the
- * viewport below the module header and tabs and no more; the thread is the
- * one scrolling region inside it, and the ask bar sits under that region,
- * always visible and never over it. A new question or answer scrolls the
- * thread to its end only when the person was already near the end - see
- * analyze-scroll.ts for the rule and the slack. A rows table keeps its own
- * inner scroll box, which is the one place a scrollbar sits inside the
- * thread's. The page itself has nothing left to scroll on this tab.
+ * THE THREAD SCROLLS INSIDE THE PANEL (2026-10-13). The frame - the chats
+ * panel and the conversation beside it - takes the viewport below the module
+ * header and tabs and no more; the thread is the one scrolling region inside
+ * the conversation, and the ask bar sits under that region, always visible
+ * and never over it. A new question or answer scrolls the thread to its end
+ * only when the person was already near the end - see analyze-scroll.ts for
+ * the rule and the slack. A rows table keeps its own inner scroll box, which
+ * is the one place a scrollbar sits inside the thread's. The chats list
+ * scrolls inside its card. The page itself has nothing left to scroll on
+ * this tab.
  *
  * IN THE BRAND COLOURS (later the same day; docs/design/analyze-chat-mockup.png
- * is the chosen mock, recoloured once more that day). Everything under the
- * tab bar sits in ONE panel of --phb-teal, the rightmost stripe of the brand
- * bar under the sidebar logo; a question is a gold bubble; the answer and the
- * evidence are cards tinted from the panel's teal; purple carries what is
- * pressable or navigational - the evidence label, the rows expand link, the
- * New conversation chip, the Analyze tab's underline and the Ask button,
- * which is a diamond echoing the mark. Every colour is a token from
- * app/globals.css, and the two ink values that sit at the AA line on the
- * tint are deepened on the cards by the `.analyze-panel` rule there, in
- * place, so tone.ts is untouched. Maroon appears only where it always has:
- * a failed request and the config error.
+ * is the chosen mock, recoloured once more that day). The conversation sits
+ * in ONE panel of --phb-teal, the rightmost stripe of the brand bar under the
+ * sidebar logo; a question is a gold bubble; the answer and the evidence are
+ * cards tinted from the panel's teal; purple carries what is pressable or
+ * navigational inside it - the evidence label, the rows expand link, the
+ * Analyze tab's underline and the Ask button, which is a diamond echoing the
+ * mark. Every colour is a token from app/globals.css, and the two ink values
+ * that sit at the AA line on the tint are deepened on the cards by the
+ * `.analyze-panel` rule there, in place, so tone.ts is untouched. Maroon
+ * appears only where it always has: a failed request and the config error.
+ * The chats panel is the kit's card, and Chats and New chat in the header
+ * are the kit's secondary button: nothing new was drawn for them.
  */
 
 const EXAMPLES = [
@@ -117,26 +140,73 @@ const EXAMPLES = [
   "When did the collector last run, and did it succeed?",
 ];
 
+/** Where the header controls go when nothing is said: above the frame. The page passes the module shell. */
+function plainFrame(actions: React.ReactNode, body: React.ReactNode): React.ReactNode {
+  return (
+    <>
+      <div className="mb-3 flex justify-end gap-2">{actions}</div>
+      {body}
+    </>
+  );
+}
+
 export function Analyze({
-  employeeId,
+  initialChatId = null,
   now = () => new Date(),
+  frame = plainFrame,
 }: {
-  employeeId: string;
-  /** Test seam: the clock the day boundary is read from. */
+  /** The chat named in the address bar (`?chat=`), reopened on load. */
+  initialChatId?: string | null;
+  /** Test seam: the clock a chat's "Today" and "Yesterday" are read from. */
   now?: () => Date;
+  /**
+   * Where the header controls (Chats, New chat) and the body are drawn.
+   * analyze-tab.tsx passes the module shell, whose bar has the kit's
+   * `actions` slot; a test passes nothing and gets both in a plain block.
+   */
+  frame?: (actions: React.ReactNode, body: React.ReactNode) => React.ReactNode;
 }) {
   const [status, setStatus] = useState<AnalyzeStatus | null>(null);
   const [question, setQuestion] = useState("");
-  const [turns, setTurns] = useState<AnalyzeTurn[]>([]);
-  const [pending, setPending] = useState<{ id: string; question: string } | null>(null);
+  /** The chat on screen. Null is a new chat: nothing is saved until its first answer. */
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [turns, setTurns] = useState<ScreenTurn[]>([]);
+  const [pending, setPending] = useState<{ key: string; question: string } | null>(null);
+  /** A saved chat is being read back. */
+  const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** The day the thread on screen belongs to. Null until read from storage. */
-  const [day, setDay] = useState<string | null>(null);
-  const inFlight = useRef<AbortController | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
+  /** One sentence about the chat itself: it is gone, it could not be opened, it could not be deleted. */
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [listState, setListState] = useState<ChatListState>("loading");
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [busyChatId, setBusyChatId] = useState<string | null>(null);
+
+  /** Null until the window has been measured: CSS decides until then (shown when wide). */
+  const [panelOpen, setPanelOpen] = useState<boolean | null>(null);
+
+  /**
+   * Bumped whenever the chat on screen changes. A request that began under
+   * an earlier value belongs to a chat the person has left: its answer is
+   * still saved by the server and still reaches the list, but it is not
+   * appended to the thread now on screen.
+   */
+  const view = useRef(0);
+  const openChatId = useRef<string | null>(null);
+  const turnKeys = useRef(0);
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const questionRef = useRef<HTMLTextAreaElement | null>(null);
   /** Whether the person is at (or near) the end of the thread; read when a turn arrives. */
   const stickToEnd = useRef(true);
+
+  function showChat(id: string | null): void {
+    openChatId.current = id;
+    setChatId(id);
+    setChatInUrl(id);
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -150,45 +220,72 @@ export function Analyze({
     return () => controller.abort();
   }, []);
 
-  /**
-   * Today's thread, read after mount so the server-rendered page and the
-   * first client render agree (reading storage during render is a
-   * hydration mismatch). Any other day's thread for this employee is
-   * discarded by the read itself.
-   */
-  useEffect(() => {
-    const today = threadDay(now());
-    setTurns(loadThread(browserStorage(), employeeId, today));
-    setDay(today);
-    // What the thread's earlier home left behind; nothing reads it now.
-    forgetLocalThreads(legacyLocalStorage());
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `now` is a test seam, not a dependency
-  }, [employeeId]);
+  /** The first page of the person's chats. Also the Try again of a failed load. */
+  function loadChats(signal?: AbortSignal): void {
+    setListState("loading");
+    fetchChats(null, signal)
+      .then((page) => {
+        setChats(page.chats);
+        setNextCursor(page.nextCursor);
+        setListState("ready");
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) return;
+        setListState("error");
+      });
+  }
 
-  // Every change to the thread is written back, once the thread has been
-  // read. An empty thread is no key at all, not an empty record.
   useEffect(() => {
-    if (day === null) return;
-    if (turns.length === 0) clearThread(browserStorage(), employeeId, day);
-    else saveThread(browserStorage(), employeeId, day, turns);
-  }, [turns, day, employeeId]);
+    const controller = new AbortController();
+    loadChats(controller.signal);
+    // What the earlier mechanism left in this browser; nothing reads it now.
+    forgetBrowserThreads(sessionStore());
+    forgetBrowserThreads(panelStorage());
+    return () => controller.abort();
+  }, []);
+
+  // The chat the address bar names is reopened on load - after mount, so the
+  // server-rendered page and the first client render agree.
+  useEffect(() => {
+    if (initialChatId === null || !/^[0-9]{1,18}$/.test(initialChatId)) {
+      if (initialChatId !== null) setChatInUrl(null);
+      return;
+    }
+    const controller = new AbortController();
+    void openChat(initialChatId, controller.signal);
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the id the page was loaded with
+  }, [initialChatId]);
+
+  // Open or closed: what the person last chose on a wide window, closed on a
+  // narrow one, decided before the first paint the browser makes of this
+  // component and again whenever the window crosses the breakpoint.
+  useLayoutEffect(() => {
+    setPanelOpen(initialPanelOpen(isWide(), readPanelPreference(panelStorage())));
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(WIDE_QUERY);
+    const onChange = (event: MediaQueryListEvent) => {
+      setPanelOpen(initialPanelOpen(event.matches, readPanelPreference(panelStorage())));
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
 
   /**
-   * The panel's height is the viewport below its own top edge, less the
+   * The frame's height is the viewport below its own top edge, less the
    * shell's bottom padding, so the page does not scroll on this tab and the
-   * thread scrolls inside the panel instead. The top edge depends on how
-   * the module blurb wraps, so it is measured rather than assumed, once on
-   * mount and again on every resize, and handed to the stylesheet as a
-   * custom property. Before the first measurement the property is unset
-   * and the panel is briefly too tall, which the layout effect fixes before
-   * paint.
+   * thread scrolls inside the conversation instead. The top edge is measured
+   * rather than assumed, once on mount and again on every resize, and handed
+   * to the stylesheet as a custom property. Before the first measurement the
+   * property is unset and the frame is briefly too tall, which the layout
+   * effect fixes before paint.
    */
   useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (panel === null) return;
+    const el = frameRef.current;
+    if (el === null) return;
     const measure = () => {
-      const top = panel.getBoundingClientRect().top + window.scrollY;
-      panel.style.setProperty("--analyze-top", `${Math.max(0, Math.round(top))}px`);
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      el.style.setProperty("--analyze-top", `${Math.max(0, Math.round(top))}px`);
     };
     measure();
     window.addEventListener("resize", measure);
@@ -206,241 +303,441 @@ export function Analyze({
 
   const busy = pending !== null;
 
-  /**
-   * Append a resolved turn. If the day has rolled over since the thread was
-   * read - a question asked at 11:59 PM and answered at 12:01 AM - the new
-   * turn starts the new day's thread rather than being filed under
-   * yesterday's and discarded on the next load.
-   */
-  function append(turn: AnalyzeTurn): void {
-    const today = threadDay(now());
-    if (today !== day) {
-      setDay(today);
-      setTurns([turn]);
-    } else {
-      setTurns((prev) => [...prev, turn]);
-    }
-  }
-
   async function submit(text: string) {
     const trimmed = text.trim();
-    if (trimmed.length < 3 || busy) return;
+    if (trimmed.length < 3 || busy || opening) return;
 
-    inFlight.current?.abort();
-    const controller = new AbortController();
-    inFlight.current = controller;
-
-    const id = newTurnId();
-    const askedAt = now().toISOString();
-    setPending({ id, question: trimmed });
+    const mine = view.current;
+    const askedIn = openChatId.current;
+    turnKeys.current += 1;
+    const key = `asked-${turnKeys.current}`;
+    setPending({ key, question: trimmed });
     setQuestion("");
+    setNotice(null);
 
     try {
-      const result = await askQuestion(trimmed, controller.signal, priorTurnsFor(turns));
-      append({ id, askedAt, question: trimmed, outcome: { kind: "result", result } });
+      // The chat id is everything the request says about what came before.
+      const outcome = await askInChat(trimmed, askedIn);
+      const { chat, turn } = outcome;
+      // The list is all of the person's chats: it learns of the saved turn
+      // whichever chat is on screen by now.
+      if (outcome.saved && chat !== null) setChats((prev) => withChatFirst(prev, chat));
+      if (view.current !== mine) return;
+      if (outcome.saved && chat !== null && turn !== null) {
+        setTurns((prev) => [...prev, { key, kind: "saved", turn }]);
+        if (askedIn === null) showChat(chat.id);
+      } else {
+        setTurns((prev) => [...prev, { key, kind: "unsaved", question: trimmed, result: outcome.result }]);
+      }
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || view.current !== mine) return;
+      if (err instanceof ApiError && err.code === "chat_not_found") {
+        // Deleted from another tab while this one had it open. The turns on
+        // screen belong to nothing now, so the screen starts a new chat and
+        // hands the question back rather than asking it without its context.
+        if (askedIn !== null) setChats((prev) => prev.filter((other) => other.id !== askedIn));
+        startNewChat();
+        setNotice(CHAT_GONE_NOTICE);
+        setQuestion(trimmed);
+        return;
+      }
       const message =
         err instanceof ApiError
           ? err.code === "rate_limited"
             ? rateLimitMessage()
             : err.message
           : "Something went wrong. Try again.";
-      append({ id, askedAt, question: trimmed, outcome: { kind: "error", message } });
+      setTurns((prev) => [...prev, { key, kind: "error", question: trimmed, message }]);
     } finally {
-      if (inFlight.current === controller) {
-        inFlight.current = null;
-        setPending(null);
-      }
+      if (view.current === mine) setPending(null);
     }
   }
 
-  function startFresh(): void {
-    inFlight.current?.abort();
-    inFlight.current = null;
+  /**
+   * Reopen a saved chat: one GET, rows from the platform's own tables. No
+   * model is called and no query is run until the person asks something new.
+   */
+  async function openChat(id: string, signal?: AbortSignal): Promise<void> {
+    view.current += 1;
+    const mine = view.current;
     setPending(null);
+    setNotice(null);
     setTurns([]);
-    if (day !== null) clearThread(browserStorage(), employeeId, day);
+    setOpening(true);
+    showChat(id);
+    stickToEnd.current = true;
+    // Where the panel covers the conversation, choosing a chat puts it away.
+    if (!isWide()) setPanelOpen(false);
+    try {
+      const detail = await fetchChat(id, signal);
+      if (view.current !== mine) return;
+      setTurns(savedTurns(detail));
+      setChats((prev) => withChatReplaced(prev, detail.chat));
+    } catch (err) {
+      if (isAbortError(err) || view.current !== mine) return;
+      showChat(null);
+      if (err instanceof ApiError && err.code === "chat_not_found") {
+        setChats((prev) => prev.filter((other) => other.id !== id));
+        setNotice(CHAT_GONE_NOTICE);
+      } else {
+        setNotice(err instanceof ApiError ? err.message : "That chat could not be opened. Try again.");
+      }
+    } finally {
+      if (view.current === mine) setOpening(false);
+    }
+  }
+
+  /** A new chat: an empty thread. Nothing is saved, and nothing earlier is sent, until it is asked in. */
+  function startNewChat(): void {
+    view.current += 1;
+    setPending(null);
+    setNotice(null);
+    setTurns([]);
+    setOpening(false);
+    showChat(null);
+    questionRef.current?.focus();
+  }
+
+  async function rename(id: string, title: string): Promise<void> {
+    setBusyChatId(id);
+    try {
+      const chat = await renameChat(id, title);
+      setChats((prev) => withChatReplaced(prev, chat));
+    } catch (err) {
+      throw new Error(err instanceof ApiError ? err.message : "The name could not be saved.");
+    } finally {
+      setBusyChatId(null);
+    }
+  }
+
+  async function remove(chat: ChatSummary): Promise<void> {
+    setBusyChatId(chat.id);
+    try {
+      await deleteChat(chat.id);
+    } catch (err) {
+      // Already gone is the end state that was asked for.
+      if (!(err instanceof ApiError && err.code === "chat_not_found")) {
+        setNotice(err instanceof ApiError ? err.message : "The chat could not be deleted. Try again.");
+        return;
+      }
+    } finally {
+      setBusyChatId(null);
+    }
+    setChats((prev) => prev.filter((other) => other.id !== chat.id));
+    if (openChatId.current === chat.id) startNewChat();
+  }
+
+  function loadMore(): void {
+    if (nextCursor === null || loadingMore) return;
+    setLoadingMore(true);
+    fetchChats(nextCursor)
+      .then((page) => {
+        setChats((prev) => appendPage(prev, page.chats));
+        setNextCursor(page.nextCursor);
+      })
+      .catch(() => setListState("error"))
+      .finally(() => setLoadingMore(false));
+  }
+
+  function togglePanel(): void {
+    const next = !(panelOpen ?? isWide());
+    setPanelOpen(next);
+    // Remembered for wide windows only: on a narrow one the panel always
+    // starts closed, so there is nothing to remember.
+    if (isWide()) writePanelPreference(panelStorage(), next);
   }
 
   const notConfigured = status !== null && !status.configured;
-  const empty = turns.length === 0 && pending === null;
+  const empty = turns.length === 0 && pending === null && !opening;
 
-  return (
+  const actions = (
+    <>
+      <Button
+        onClick={togglePanel}
+        ariaExpanded={panelOpen ?? undefined}
+        testId="bas-analyze-chats-toggle"
+      >
+        Chats
+      </Button>
+      <Button onClick={startNewChat} testId="bas-analyze-new-chat">
+        New chat
+      </Button>
+    </>
+  );
+
+  const body = (
     /*
-      The one coloured area on the page: a purple panel holding the thread
-      and the ask bar, content-width, with the bar kept at its foot. Nothing
-      outside it - header, intro, tabs, ground - changes.
+      The frame: the chats panel and the conversation, side by side on a
+      wide window. On a narrow one the conversation takes the frame and the
+      panel is laid over it when open.
     */
     <div
-      ref={panelRef}
-      className="analyze-panel mx-auto flex h-[calc(100dvh-var(--analyze-top,0px)-2rem)] min-h-[24rem] w-full max-w-[75rem] flex-col gap-4 overflow-hidden rounded-[36px] bg-[var(--phb-teal)] p-4 shadow-[var(--shadow-soft)] sm:w-[94%] sm:p-7"
+      ref={frameRef}
+      data-testid="bas-analyze-frame"
+      className="relative mx-auto flex h-[calc(100dvh-var(--analyze-top,0px)-2rem)] min-h-[24rem] w-full max-w-[94rem] gap-4"
     >
-      {error !== null && (
-        <section className="shrink-0 rounded-[24px] bg-[var(--phb-teal-tint)] px-5 py-4" role="alert">
-          <p className="text-sm" style={{ color: TONE_INK.bad }}>
-            {error}
-          </p>
-        </section>
-      )}
-
-      {/* ------------------------------------------ the scrolling region
-          The thread, or the empty state, and nothing else: the ask bar is
-          the next flex child, below it, so the region ends above the bar
-          and nothing is ever hidden under it. The negative right margin
-          and matching padding put the scrollbar in the panel's own padding
-          rather than against the cards. */}
-      <div
-        ref={scrollRef}
-        data-testid="bas-analyze-scroll"
-        onScroll={(event) => {
-          stickToEnd.current = isNearBottom(metricsOf(event.currentTarget));
-        }}
-        className="analyze-scroll -mr-3 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-3"
+      <aside
+        aria-label="Your chats"
+        data-testid="bas-analyze-chats"
+        data-open={panelOpen === null ? "auto" : panelOpen ? "true" : "false"}
+        className={
+          "absolute inset-y-0 left-0 z-20 w-[min(20rem,88%)] shrink-0 lg:static lg:z-auto lg:w-72 " +
+          (panelOpen === null ? "hidden lg:block" : panelOpen ? "block" : "hidden")
+        }
       >
-      {!empty && (
-        <ol className="space-y-8 pb-2" aria-label="Conversation" data-testid="bas-analyze-thread">
-          {turns.map((turn, index) => (
-            <li key={turn.id} data-testid="bas-analyze-turn">
-              {turn.outcome.kind === "result" ? (
-                <Result
-                  result={turn.outcome.result}
-                  asked={turn.question}
-                  // Only the newest turn shows its rows unfolded.
-                  compact={index < turns.length - 1}
-                  sourceOrdinal={
-                    turn.outcome.result.kind === "from_prior"
-                      ? ordinalOf(turns, turn.outcome.result.source.id)
-                      : null
-                  }
-                />
-              ) : (
-                <ErrorTurn asked={turn.question} message={turn.outcome.message} />
-              )}
-            </li>
-          ))}
-          {pending !== null && (
-            <li data-testid="bas-analyze-pending">
-              <PendingTurn asked={pending.question} />
-            </li>
-          )}
-        </ol>
-      )}
-
-      {/* The examples sit where the thread will be, centred in the empty
-          panel above the bar, so the bar itself is only ever the field and
-          its button. Only the empty panel is laid out this way: once a
-          conversation starts the thread flows from the top as before. */}
-      {!notConfigured && empty && !error && (
-        <div className="flex h-full min-h-full flex-col items-center justify-center text-center">
-          <p className="text-xs text-[var(--neutral-800)]">Things people ask:</p>
-          <ul className="mt-1.5 flex flex-wrap justify-center gap-2">
-            {EXAMPLES.map((example) => (
-              <li key={example}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuestion(example);
-                    void submit(example);
-                  }}
-                  className="rounded-full bg-[var(--phb-teal-tint)] px-3 py-1 text-xs hover:bg-[var(--neutral-0)]"
-                >
-                  {example}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      </div>
-
-      {/* ----------------------------------------------------- the ask bar */}
-      <section className="shrink-0">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit(question);
+        <ChatsPanel
+          chats={chats}
+          state={listState}
+          activeId={chatId}
+          hasMore={nextCursor !== null}
+          loadingMore={loadingMore}
+          busyId={busyChatId}
+          now={now()}
+          onOpen={(id) => {
+            if (id !== openChatId.current) void openChat(id);
+            else if (!isWide()) setPanelOpen(false);
           }}
-          className="flex items-center gap-3"
-        >
-          {/* The label is for assistive technology; on screen the field's
-              own placeholder and the thread above it say what it is for. */}
-          <label htmlFor="bas-analyze-question" className="sr-only">
-            Ask a question
-          </label>
-          {/* One capsule holds the field, the hint and New conversation;
-              the Ask diamond sits beside it, on the panel. The bar is a
-              flex child under the scrolling region, so the thread can never
-              run under it. */}
-          <div className="min-w-0 flex-1 rounded-[28px] bg-white px-5 pb-3 pt-2.5 shadow-[var(--shadow-soft)] transition-shadow focus-within:ring-2 focus-within:ring-[var(--phb-purple)]">
-            <div className="flex items-end gap-2">
-              <textarea
-                id="bas-analyze-question"
-                name="question"
-                rows={2}
-                value={question}
-                onChange={(event) => setQuestion(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    void submit(question);
-                  }
-                }}
-                disabled={notConfigured || busy}
-                placeholder="What was the average room temperature last week?"
-                maxLength={1000}
-                className="min-w-0 flex-1 resize-none bg-transparent py-2 text-sm leading-relaxed placeholder:text-[var(--neutral-500)] focus:outline-none disabled:cursor-not-allowed disabled:text-[var(--muted)]"
-              />
-            </div>
-            <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-[var(--muted)]">
-                Enter asks · Shift+Enter for a new line
-              </p>
-              {!empty && (
-                <button
-                  type="button"
-                  onClick={startFresh}
-                  data-testid="bas-analyze-new-conversation"
-                  className="rounded-full bg-[var(--phb-purple-tint)] px-3 py-1 text-[0.75rem] font-medium text-[var(--phb-purple)] hover:bg-[var(--neutral-0)]"
-                >
-                  New conversation
-                </button>
-              )}
-            </div>
-          </div>
-          {/* The Ask diamond: the mark's shape, in brand purple. The
-              button is the 72px square (the hit area); the rotated square
-              inside it is the picture, and the word stays upright because
-              only the picture is rotated. Same disabled and working rules as
-              before - the word changes, the shape does not. */}
-          <button
-            type="submit"
-            disabled={notConfigured || busy || question.trim().length < 3}
-            className="relative flex h-[4.5rem] w-[4.5rem] shrink-0 items-center justify-center rounded-[16px] disabled:cursor-not-allowed disabled:opacity-50"
+          onRename={rename}
+          onDelete={remove}
+          onLoadMore={loadMore}
+          onRetry={() => loadChats()}
+          onClose={() => setPanelOpen(false)}
+        />
+      </aside>
+      {/* Narrow only: the dimmed conversation behind the open panel closes it. */}
+      {panelOpen === true && (
+        <button
+          type="button"
+          aria-label="Close the chats panel"
+          onClick={() => setPanelOpen(false)}
+          className="absolute inset-0 z-10 rounded-[36px] bg-black/30 lg:hidden"
+        />
+      )}
+
+      {/*
+        The one coloured area on the page: a teal panel holding the thread
+        and the ask bar, with the bar kept at its foot. Beside the chats
+        panel it takes the rest of the frame; alone it keeps the width it
+        always had, centred.
+      */}
+      <div
+        className={
+          "analyze-panel flex min-w-0 flex-1 flex-col gap-4 overflow-hidden rounded-[36px] bg-[var(--phb-teal)] p-4 shadow-[var(--shadow-soft)] sm:p-7 " +
+          (panelOpen === false ? "mx-auto max-w-[75rem]" : "")
+        }
+      >
+        {error !== null && (
+          <section className="shrink-0 rounded-[24px] bg-[var(--phb-teal-tint)] px-5 py-4" role="alert">
+            <p className="text-sm" style={{ color: TONE_INK.bad }}>
+              {error}
+            </p>
+          </section>
+        )}
+
+        {notice !== null && (
+          <section
+            className="shrink-0 rounded-[24px] bg-[var(--phb-teal-tint)] px-5 py-4"
+            role="status"
+            data-testid="bas-analyze-notice"
           >
-            <span
-              aria-hidden="true"
-              className="absolute h-[52px] w-[52px] rotate-45 rounded-[16px] bg-[var(--phb-purple)] shadow-[var(--shadow-soft)]"
-            />
-            <span
-              className={
-                "relative font-display font-semibold text-white " +
-                (busy ? "text-[0.625rem]" : "text-sm")
-              }
+            <p className="text-sm" style={{ color: TONE_INK.warn }}>
+              {notice}
+            </p>
+          </section>
+        )}
+
+        {/* ------------------------------------------ the scrolling region
+            The thread, or the empty state, and nothing else: the ask bar is
+            the next flex child, below it, so the region ends above the bar
+            and nothing is ever hidden under it. The negative right margin
+            and matching padding put the scrollbar in the panel's own padding
+            rather than against the cards. */}
+        <div
+          ref={scrollRef}
+          data-testid="bas-analyze-scroll"
+          onScroll={(event) => {
+            stickToEnd.current = isNearBottom(metricsOf(event.currentTarget));
+          }}
+          className="analyze-scroll -mr-3 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-3"
+        >
+          {opening && (
+            <p className="animate-pulse text-sm text-[var(--neutral-800)]" aria-live="polite" data-testid="bas-analyze-opening">
+              Opening…
+            </p>
+          )}
+
+          {!empty && !opening && (
+            <ol className="space-y-8 pb-2" aria-label="Conversation" data-testid="bas-analyze-thread">
+              {turns.map((entry, index) => (
+                <li key={entry.key} data-testid="bas-analyze-turn">
+                  {entry.kind === "error" ? (
+                    <ErrorTurn asked={entry.question} message={entry.message} />
+                  ) : (
+                    <>
+                      <Result
+                        result={entry.kind === "saved" ? entry.turn.result : entry.result}
+                        asked={entry.kind === "saved" ? entry.turn.question : entry.question}
+                        // Only the newest turn shows its rows unfolded.
+                        compact={index < turns.length - 1}
+                        sourceOrdinal={sourceOrdinalOf(turns, entry)}
+                      />
+                      <TurnNotes entry={entry} />
+                    </>
+                  )}
+                </li>
+              ))}
+              {pending !== null && (
+                <li data-testid="bas-analyze-pending">
+                  <PendingTurn asked={pending.question} />
+                </li>
+              )}
+            </ol>
+          )}
+
+          {/* The examples sit where the thread will be, centred in the empty
+              panel above the bar, so the bar itself is only ever the field and
+              its button. Only the empty panel is laid out this way: once a
+              conversation starts the thread flows from the top as before. */}
+          {!notConfigured && empty && !error && (
+            <div className="flex h-full min-h-full flex-col items-center justify-center text-center">
+              <p className="text-xs text-[var(--neutral-800)]">Things people ask:</p>
+              <ul className="mt-1.5 flex flex-wrap justify-center gap-2">
+                {EXAMPLES.map((example) => (
+                  <li key={example}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuestion(example);
+                        void submit(example);
+                      }}
+                      className="rounded-full bg-[var(--phb-teal-tint)] px-3 py-1 text-xs hover:bg-[var(--neutral-0)]"
+                    >
+                      {example}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        {/* ----------------------------------------------------- the ask bar */}
+        <section className="shrink-0">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit(question);
+            }}
+            className="flex items-center gap-3"
+          >
+            {/* The label is for assistive technology; on screen the field's
+                own placeholder and the thread above it say what it is for. */}
+            <label htmlFor="bas-analyze-question" className="sr-only">
+              Ask a question
+            </label>
+            {/* One capsule holds the field and its hint; the Ask diamond
+                sits beside it, on the panel. The bar is a flex child under
+                the scrolling region, so the thread can never run under it. */}
+            <div className="min-w-0 flex-1 rounded-[28px] bg-white px-5 pb-3 pt-2.5 shadow-[var(--shadow-soft)] transition-shadow focus-within:ring-2 focus-within:ring-[var(--phb-purple)]">
+              <div className="flex items-end gap-2">
+                <textarea
+                  ref={questionRef}
+                  id="bas-analyze-question"
+                  name="question"
+                  rows={2}
+                  value={question}
+                  onChange={(event) => setQuestion(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      void submit(question);
+                    }
+                  }}
+                  disabled={notConfigured || busy || opening}
+                  placeholder="What was the average room temperature last week?"
+                  maxLength={1000}
+                  className="min-w-0 flex-1 resize-none bg-transparent py-2 text-sm leading-relaxed placeholder:text-[var(--neutral-500)] focus:outline-none disabled:cursor-not-allowed disabled:text-[var(--muted)]"
+                />
+              </div>
+              <p className="mt-1 text-xs text-[var(--muted)]">Enter asks · Shift+Enter for a new line</p>
+            </div>
+            {/* The Ask diamond: the mark's shape, in brand purple. The
+                button is the 72px square (the hit area); the rotated square
+                inside it is the picture, and the word stays upright because
+                only the picture is rotated. Same disabled and working rules as
+                before - the word changes, the shape does not. */}
+            <button
+              type="submit"
+              disabled={notConfigured || busy || opening || question.trim().length < 3}
+              className="relative flex h-[4.5rem] w-[4.5rem] shrink-0 items-center justify-center rounded-[16px] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busy ? "Working…" : "Ask"}
-            </span>
-          </button>
-        </form>
+              <span
+                aria-hidden="true"
+                className="absolute h-[52px] w-[52px] rotate-45 rounded-[16px] bg-[var(--phb-purple)] shadow-[var(--shadow-soft)]"
+              />
+              <span
+                className={
+                  "relative font-display font-semibold text-white " +
+                  (busy ? "text-[0.625rem]" : "text-sm")
+                }
+              >
+                {busy ? "Working…" : "Ask"}
+              </span>
+            </button>
+          </form>
 
-        {status === null && !error && (
-          <p className="mt-3 px-1 text-xs text-[var(--neutral-800)]">Checking configuration…</p>
-        )}
+          {status === null && !error && (
+            <p className="mt-3 px-1 text-xs text-[var(--neutral-800)]">Checking configuration…</p>
+          )}
 
-        {notConfigured && (
-          <NotConfigured missing={status.missing} />
-        )}
-      </section>
+          {notConfigured && (
+            <NotConfigured missing={status.missing} />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+
+  return <>{frame(actions, body)}</>;
+}
+
+/** For a from-memory answer: where its source turn sits in the chat on screen, if it does. */
+function sourceOrdinalOf(turns: readonly ScreenTurn[], entry: ScreenTurn): number | null {
+  if (entry.kind === "error") return null;
+  const result = entry.kind === "saved" ? entry.turn.result : entry.result;
+  return result.kind === "from_prior" ? positionOf(turns, result.source.id) : null;
+}
+
+/**
+ * What is true of this turn and not of the answer inside it: older turns of
+ * the chat were not available to it, fewer rows were kept than it showed, or
+ * it could not be saved. Each is said only when it is so; a turn with none
+ * of them renders nothing here.
+ */
+function TurnNotes({ entry }: { entry: Exclude<ScreenTurn, { kind: "error" }> }) {
+  if (entry.kind === "unsaved") {
+    return (
+      <p
+        className="ml-4 mt-3 rounded-[24px] bg-[var(--phb-teal-tint)] px-5 py-3 text-xs font-medium"
+        role="status"
+        style={{ color: TONE_INK.warn }}
+        data-testid="bas-analyze-unsaved"
+      >
+        {UNSAVED_NOTICE}
+      </p>
+    );
+  }
+  const lines = [describeOmitted(entry.turn.context.omitted), describeRowsKept(entry.turn.rowsKept)].filter(
+    (line) => line.length > 0,
+  );
+  if (lines.length === 0) return null;
+  return (
+    <div className="ml-4 mt-2 space-y-1 px-5" data-testid="bas-analyze-turn-notes">
+      {lines.map((line) => (
+        <p key={line} className="text-xs text-[var(--neutral-800)]">
+          {line}
+        </p>
+      ))}
     </div>
   );
 }
@@ -462,12 +759,6 @@ function QuestionBubble({ children }: { children: string }) {
       </p>
     </div>
   );
-}
-
-/** Where a turn sits in today's thread, 1-based, or null when it is no longer there. */
-function ordinalOf(turns: AnalyzeTurn[], id: string): number | null {
-  const index = turns.findIndex((turn) => turn.id === id);
-  return index === -1 ? null : index + 1;
 }
 
 /** A question the server has not answered yet. The indicator is the button's own word. */
@@ -535,7 +826,7 @@ export function Result({
    * panel and every warning render exactly as on the newest.
    */
   compact?: boolean;
-  /** For a from-memory answer: where its source turn sits in the thread, if it still does. */
+  /** For a from-memory answer: where its source turn sits in the chat, when the screen holds it. */
   sourceOrdinal?: number | null;
 }) {
   const tone = resultTone(result);
@@ -545,7 +836,7 @@ export function Result({
     came back is plain text on the left, on the page itself, with no card
     around it. The heading a result carries is still rendered from its kind
     - "No data matched", "Could not answer", "One question first", "Answer,
-    read from an earlier result" - in its tone's ink, because that heading is
+    read from an earlier answer" - in its tone's ink, because that heading is
     how a wrong or partial answer looks different from a right one. The one
     heading that says nothing the alignment does not, "Answer", is kept for
     a screen reader and hidden from sight: the answer's own first sentence
@@ -612,7 +903,6 @@ export function Result({
         {result.kind === "clarify" && (
           <>
             <Footnote>
-              <p className="text-xs text-[var(--muted)]">Ask again with the detail filled in.</p>
               <NoQueryLabel result={result} />
             </Footnote>
           </>
@@ -773,7 +1063,9 @@ function NoQueryLabel({ result }: { result: AnalyzeResult }) {
  * The provenance panel of a from-memory answer: the same heading as every
  * other result's, because the question it answers is the same - what was
  * actually queried - and the answer here is "nothing new, and here is what
- * it was read from instead". Always rendered, never collapsible.
+ * it was read from instead". Always rendered, never collapsible. The Rows
+ * line is amber every time (2026-12-07): the model has an earlier answer's
+ * words and never its rows, so no figure here was worked out afresh.
  */
 function SourcePanel({
   source,
@@ -782,7 +1074,7 @@ function SourcePanel({
   source: Extract<AnalyzeResult, { kind: "from_prior" }>["source"];
   ordinal: number | null;
 }) {
-  const rows = describeSourceRows(source);
+  const rows = describeSourceRows();
   return (
     <div data-testid="bas-analyze-source">
       <PanelHeading />

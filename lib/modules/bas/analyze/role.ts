@@ -125,6 +125,19 @@ export const ANALYZE_WITHHELD: ReadonlyArray<{ name: string; reason: string }> =
     name: "bas_trend_summaries",
     reason: "Trend summaries the model wrote on demand, and what each cost. Platform-side.",
   },
+  // 2026-12-07. Saved Analyze chats: what each person asked this tab and what
+  // they were told. Private to one employee, and the last thing a query the
+  // model wrote may read - a planner that could SELECT these would read other
+  // people's chats, and its own earlier prose back as evidence. The platform
+  // reads them as itself (chats.ts), never through this role.
+  {
+    name: "bas_analyze_chats",
+    reason: "A person's saved Analyze chats: owner, title, building. Private to one employee. Platform-side.",
+  },
+  {
+    name: "bas_analyze_messages",
+    reason: "The turns of a saved chat: questions, answers, queries and the rows shown. Private to one employee. Platform-side.",
+  },
 ];
 
 /**
@@ -317,6 +330,16 @@ export function analyzeRoleProofs(): RoleProof[] {
       sql: "SELECT count(*) FROM bas_report_settings",
       mustSucceed: false,
       why: "the Reports safety ceiling is a module setting, withheld (2026-11-12)",
+    },
+    {
+      sql: "SELECT count(*) FROM bas_analyze_chats",
+      mustSucceed: false,
+      why: "saved Analyze chats are private to their owner, withheld (2026-12-07)",
+    },
+    {
+      sql: "SELECT count(*) FROM bas_analyze_messages",
+      mustSucceed: false,
+      why: "the turns of a saved chat are private to their owner, withheld (2026-12-07)",
     },
     {
       sql: "SELECT count(*) FROM employees",

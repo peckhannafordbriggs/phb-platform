@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AnswerText, Result } from "@/app/(modules)/bas/analyze";
 import {
-  askQuestion,
+  askInChat,
   cellText,
   describeGaps,
   fetchAnalyzeStatus,
@@ -260,7 +260,7 @@ describe("a cancelled request is not a failed one", () => {
     aborted.abort();
 
     await expect(fetchAnalyzeStatus(aborted.signal)).rejects.toSatisfy(isAbortError);
-    await expect(askQuestion("anything at all", aborted.signal)).rejects.toSatisfy(isAbortError);
+    await expect(askInChat("anything at all", null, aborted.signal)).rejects.toSatisfy(isAbortError);
     // And the predicate itself, since the component's silence depends on it.
     expect(isAbortError(new DOMException("x", "AbortError"))).toBe(true);
     expect(isAbortError(Object.assign(new Error("x"), { name: "AbortError" }))).toBe(true);
@@ -276,7 +276,7 @@ describe("a cancelled request is not a failed one", () => {
         code: "network",
         message: "Could not reach the server.",
       });
-      await expect(askQuestion("anything at all")).rejects.toMatchObject({ code: "network" });
+      await expect(askInChat("anything at all", "12")).rejects.toMatchObject({ code: "network" });
     } finally {
       globalThis.fetch = original;
     }
@@ -454,49 +454,47 @@ describe("the answer text shows paragraph breaks and short lists, and nothing el
   });
 });
 
-describe("an answer read from an earlier result says so, twice", () => {
+describe("an answer read from an earlier answer says so, twice", () => {
+  // Since 2026-12-07 a follow-up is given an earlier turn's question, answer
+  // text and query and never its rows, so "read from an earlier result" is
+  // "read from an earlier answer", and the Rows line has one state: amber.
   const fromPrior: AnalyzeResult = {
     kind: "from_prior",
     answer: "The lab's zone sensor is the worst: no reading since 24 August.",
-    interpretation: "Read the stale-points rows from the question before.",
+    interpretation: "Read the answer to the stale-points question before.",
     source: {
-      id: "turn-1",
+      id: "41",
       question: "Which points are stale?",
       kind: "answered",
-      rowsWerePartial: false,
-      rowCount: 3,
     },
     durationMs: 900,
     retried: false,
   };
 
-  it("carries the no-query label AND names the question it read from, with its place in the thread", () => {
+  it("carries the no-query label AND names the question it read from, with its place in the chat", () => {
     const html = renderToStaticMarkup(
       createElement(Result, { result: fromPrior, asked: "which was worst?", sourceOrdinal: 2 }),
     );
     expect(html).toContain("No database query was run for this answer.");
-    expect(html).toContain("Answer, read from an earlier result");
+    expect(html).toContain("Answer, read from an earlier answer");
     expect(html).toContain('data-testid="bas-analyze-source"');
     expect(html).toContain("What was actually queried");
-    expect(html).toContain(
-      "Read from the results of question 2 of today&#x27;s thread: “Which points are stale?”.",
-    );
-    expect(html).toContain("All 3 rows of that question&#x27;s result were available to the model.");
+    expect(html).toContain("Read from the answer to question 2 of this chat: “Which points are stale?”.");
+    // The rows behind that answer were never available: said, in amber.
+    expect(html).toContain("Not read again.");
+    expect(html).toContain("the rows behind it were not available, so no new figure was worked out");
+    expect(html).not.toContain("were available to the model");
     // No rows table and no fresh provenance: there is none to show.
     expect(html).not.toContain("Rows the database returned");
     expect(html).not.toContain("Gaps in the period");
   });
 
-  it("names the question even when its turn is no longer in the thread, and says when the rows were a sample", () => {
-    const sampled: AnalyzeResult = {
-      ...fromPrior,
-      source: { ...fromPrior.source, rowsWerePartial: true, rowCount: 137 },
-    };
+  it("names the question even when its turn cannot be placed, in the same amber words", () => {
     const html = renderToStaticMarkup(
-      createElement(Result, { result: sampled, asked: "which was worst?", sourceOrdinal: null }),
+      createElement(Result, { result: fromPrior, asked: "which was worst?", sourceOrdinal: null }),
     );
-    expect(html).toContain("Read from the results of an earlier question: “Which points are stale?”.");
-    expect(html).toContain("Only a sample of that question&#x27;s 137 rows was available to the model.");
+    expect(html).toContain("Read from the answer to an earlier question: “Which points are stale?”.");
+    expect(html).toContain("Not read again.");
   });
 
   it("an answer that ran a query never carries the source panel", () => {

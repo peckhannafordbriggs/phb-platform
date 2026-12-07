@@ -233,7 +233,10 @@ INSERT INTO collector_none (relname, reason) VALUES
     -- 2026-11-17: report email addresses and send state.
     ('bas_report_deliveries',   'report email deliveries'),
     -- 2026-11-20: trend summaries the model wrote, with their cost.
-    ('bas_trend_summaries',     'Point Explorer trend summaries');
+    ('bas_trend_summaries',     'Point Explorer trend summaries'),
+    -- 2026-12-07: saved Analyze chats, private to one employee.
+    ('bas_analyze_chats',       'a person''s saved Analyze chats'),
+    ('bas_analyze_messages',    'the turns of a saved Analyze chat');
 
 -- Every sequence owned by a collector_rw table. The gate below derives that set
 -- from the catalog and refuses if this list differs from it, so a new serial
@@ -517,6 +520,9 @@ BEGIN
     IF has_table_privilege('bas_collector', 'public.bas_report_definitions', 'SELECT')       THEN fail := fail || 'CAN SELECT bas_report_definitions'; END IF;
     IF has_table_privilege('bas_collector', 'public.bas_report_settings', 'SELECT')          THEN fail := fail || 'CAN SELECT bas_report_settings'; END IF;
     IF has_table_privilege('bas_collector', 'public.bas_trend_summaries', 'SELECT')          THEN fail := fail || 'CAN SELECT bas_trend_summaries'; END IF;
+    IF has_table_privilege('bas_collector', 'public.bas_analyze_chats', 'SELECT')            THEN fail := fail || 'CAN SELECT bas_analyze_chats'; END IF;
+    IF has_table_privilege('bas_collector', 'public.bas_analyze_messages', 'SELECT')         THEN fail := fail || 'CAN SELECT bas_analyze_messages'; END IF;
+    IF has_table_privilege('bas_collector', 'public.bas_analyze_messages', 'INSERT')         THEN fail := fail || 'CAN INSERT bas_analyze_messages'; END IF;
     IF has_table_privilege('bas_collector', 'public.bas_site_occupancy', 'SELECT')           THEN fail := fail || 'CAN SELECT bas_site_occupancy'; END IF;
     IF has_table_privilege('bas_collector', 'public.audit_events', 'SELECT')                 THEN fail := fail || 'CAN SELECT audit_events'; END IF;
     IF has_table_privilege('bas_collector', 'public._prisma_migrations', 'SELECT')           THEN fail := fail || 'CAN SELECT _prisma_migrations'; END IF;
@@ -524,6 +530,8 @@ BEGIN
     IF has_table_privilege('bas_collector', 'public.bas_readings', 'TRUNCATE')               THEN fail := fail || 'CAN TRUNCATE bas_readings'; END IF;
     IF has_sequence_privilege('bas_collector', 'public.bas_points_point_id_seq', 'UPDATE')   THEN fail := fail || 'CAN setval bas_points_point_id_seq'; END IF;
     IF has_sequence_privilege('bas_collector', 'public.bas_report_runs_run_id_seq', 'USAGE') THEN fail := fail || 'has USAGE on bas_report_runs_run_id_seq, a sequence it never uses'; END IF;
+    IF has_sequence_privilege('bas_collector', 'public.bas_analyze_chats_chat_id_seq', 'USAGE') THEN fail := fail || 'has USAGE on bas_analyze_chats_chat_id_seq, a sequence it never uses'; END IF;
+    IF has_sequence_privilege('bas_collector', 'public.bas_analyze_messages_message_id_seq', 'USAGE') THEN fail := fail || 'has USAGE on bas_analyze_messages_message_id_seq, a sequence it never uses'; END IF;
     IF has_schema_privilege('bas_collector', 'public', 'CREATE')                             THEN fail := fail || 'CAN CREATE in public'; END IF;
     IF (SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname = 'bas_collector') THEN fail := fail || 'has a role attribute it must not'; END IF;
 

@@ -66,11 +66,9 @@ export const BAS_TABS: readonly BasTab[] = [
     href: "/bas/analyze",
     label: "Analyze",
     accent: "var(--phb-purple)",
-    // The one thing the screen cannot show until a question has been asked:
-    // that an answer comes with what was queried, and that a gap in the data
-    // is reported beside it rather than averaged away.
-    blurb:
-      "Ask a question of the sensor data. Every answer shows the rows, the points and period it covered, and the hours of the period nobody was watching.",
+    // Was a sentence about what an answer comes with. Every answer shows it
+    // (2026-12-07).
+    blurb: "",
   },
   {
     // Reports (Phase 1, 2026-11-10). Between Analyze and Collection Health:
