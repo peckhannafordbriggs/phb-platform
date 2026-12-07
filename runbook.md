@@ -12514,7 +12514,8 @@ suite fails on the unclassified object too. Since 2026-11-17
 `tests/bas-analyze-grant-guard.test.ts` also reads every migration for a
 `CREATE TABLE` or `CREATE VIEW` of a `bas_*` object and fails unless
 `scripts/setup-bas-analyze-role.sql` grants it or withholds it by name (every
-`bas_report_*`, `bas_library_*` and `bas_personal_*` table must be withheld).
+`bas_report_*`, `bas_library_*` and `bas_personal_*` table must be withheld,
+and since 2026-12-07 every `bas_analyze_*` table - the saved chats).
 **No test can do the other half**: the script re-run on production, below.
 
 **In production** the role lives on the Azure server and the local command
@@ -12911,9 +12912,14 @@ send, a BAS question or a profile change*, under *Admin panel*); the sentence
 `describeAuditEvent` would word it as is still *Jim Schwarz asked Building
 Automation "…" — no data matched*.
 
-**`priorTurns` and `sourceQuestion` (2026-10-09)** in the same `metadata`:
-how many earlier turns the browser sent with the question, and for an
-answer read from memory, which earlier question it read from.
+**`chatId`, `priorTurns`, `priorTurnsOmitted` and `sourceQuestion`** in the
+same `metadata` (the first and third since 2026-12-07): which saved chat the
+question was asked in (null for the first question of a new chat - the chat
+does not exist until its answer is saved), how many earlier turns of that
+chat the server gave the model, how many existed and were left out by the
+window, and for an answer read from an earlier answer, which earlier
+question it read from. Until 2026-12-07 `priorTurns` counted turns the
+BROWSER sent; rows from before that date mean that.
 
 **`queried` (2026-10-09)** in the same `metadata` and log line says whether
 ANY SQL reached the database. The `sql` field alone cannot: it is also
@@ -12927,126 +12933,184 @@ database itself refused or stopped for time, where the attempts list shows
 the SQL beside the database's words. If a *Could not answer* shows SQL and
 no label, the database saw that SQL.
 
-**Nothing else is stored on the server.** One question per request, and
-the model is sent the question, the schema and at most the previous failed
-attempt from the same request — the thread on screen (next section) is not
-sent to it. The audit row is the only durable copy, and it holds the
-question, the SQL and the counts — **not** the model's paragraph and **not**
-the rows. An export of past questions can be built from `audit_events`;
-past answers cannot be reconstructed except by re-running the SQL against
-today's data. The browser keeps the day's thread in `sessionStorage` (next
-section); that copy is per tab, per person, and gone when the tab closes or
-the day ends.
+**What else is stored on the server (changed 2026-12-07).** Until that date,
+nothing: the audit row was the only durable copy and held no answer text.
+Now each answer is also saved as a turn of a chat, in `bas_analyze_chats`
+and `bas_analyze_messages` (next section), with the answer text, the query
+and the result as the screen showed it - private to the person who asked,
+and removed when they delete the chat. **The audit row is unchanged and is
+still the record that outlives a deleted chat**: the question, the SQL and
+the counts - not the model's paragraph and not the rows. An export of past
+questions is built from `audit_events`; a past ANSWER exists only while its
+chat does, and only its owner's session can read it through the platform.
 
 ---
 
-## The Analyze thread is gone, shows the wrong day, or will not take a second question
+## An Analyze chat is missing, will not open, or a follow-up does not remember
 
-**The screen is a thread for one calendar day (2026-10-09).** Each question
-and what came back is a turn, oldest at the top, the ask box under them.
-Earlier turns stay exactly as they were rendered, except that an older
-turn's rows table is folded behind the line it already carried (*Rows the
-database returned (N)*) — click it to open. The newest turn is fully open.
+**The screen is a saved chat, kept by the server (2026-12-07).** A panel at
+the left of the Analyze tab lists the signed-in person's own chats, newest
+first by their last question, each dated simply (*Today*, *Yesterday*, *Dec
+3*, *Dec 3, 2025* - the day is America/New_York) with the building or
+project beside the date when the chat's first located answer covered one.
+Thirty are listed; *Load more* fetches the next thirty. Choosing a chat
+reopens it; *New chat* in the header empties the conversation, and the next
+question starts a new one. A chat is created by its first saved answer, so
+an empty chat is never stored and *New chat* writes nothing.
 
-**Since 2026-10-12 it is set like a messaging app**: the question is the
-bubble on the right, the answer is the plain text on the left, and the
-evidence (*What was actually queried*, the rows, the no-query label) is the
-inset block under the answer. A plain answer has no heading; every other
-outcome — *No data matched*, *Could not answer*, *One question first*,
-*Answer, read from an earlier result* — still carries its heading in its
-colour. Nothing about what is shown, stored or sent changed with the look.
-Later the same day it took the brand colours: one panel under the tabs,
-gold question bubbles, tinted answer and evidence cards, an accent for
-what is pressable, and an Ask diamond. The chosen mock is
-`docs/design/analyze-chat-mockup.png`, drawn in purple with blue accents;
-that same day the panel was recoloured to `--phb-teal` - the rightmost
-stripe of the brand bar under the sidebar logo - with purple as the
-accent, including the Analyze tab's underline. The tokens and the contrast
-measurements that hold on the tinted cards are in `app/globals.css` under
-*the Analyze chat surfaces*.
+It replaced the thread of 2026-10-09, which one browser tab kept in
+`sessionStorage` for one calendar day. That copy is gone: the first load
+after the change removes anything it left in the browser, and
+`app/(modules)/bas/analyze-thread.ts` no longer exists. What a conversation
+looks like did not change - the question is the gold bubble on the right,
+the answer the text on the left, the evidence the inset block under it,
+older turns fold only their rows table (`docs/design/analyze-chat-mockup.png`,
+and the tokens in `app/globals.css` under *the Analyze chat surfaces*).
+Captures of the panel: `docs/design/bas-analyze-chats/`.
 
-**Where it lives.** `sessionStorage` (since 2026-10-12; `localStorage`
-before), under `phb.bas.analyze.thread:<employee id>:<YYYY-MM-DD>`. Nothing
-on the server changed: the audit row per question is still the durable
-record. Two people on one machine have two keys. The copy is per **tab**: a
-reload of the same tab brings it back, closing the tab or the browser starts
-fresh, and two tabs on the Analyze page are two independent conversations
-that never see each other's questions - a follow-up carries only the turns
-of the tab it was asked in. The six-questions-a-minute limit is per person,
-so two tabs share it. Anything the old `localStorage` copy left behind is
-removed the first time the tab loads after the change.
+**Where it lives.** Two tables. `bas_analyze_chats`: one row a chat - its
+owner (`employee_id`), its title, the building or project, when it was
+created and last asked in. `bas_analyze_messages`: one row a turn - the
+question, the kind of result, the answer text, the query, and `shown`, the
+whole result as the screen displayed it (evidence panel and rows included).
+Deleting a chat deletes its turns (a cascade), and deleting an employee row
+deletes their chats. The browser keeps one thing: `localStorage` key
+`phb.bas.analyze.chats-open`, whether the panel was left open or closed on a
+wide window.
 
-**The day is America/New_York**, the platform's one day boundary
-(`APP_TIME_ZONE`, `lib/activity/rollover.ts`), for the same reason Home's
-"last here" window uses it: midnight UTC is 7 or 8 PM in Cincinnati, and the
-browser's own zone would move the boundary with the laptop. On load, the
-day's thread is read and every other day's thread for that person is
-deleted — a stale thread is discarded, never shown. A question asked at
-11:59 PM and answered at 12:01 AM starts the new day's thread.
+**Private, as a property of the code.** Every statement in
+`lib/modules/bas/analyze/chats.ts` names the session's employee; there is
+no parameter that names a person and no administrator path - a platform
+admin who is also a BAS module admin gets an empty list and the same 404
+for somebody else's chat as for one that does not exist
+(`tests/bas-analyze-chats.test.ts`). The only way to read another person's
+chat is SQL as the database administrator, and whether to do that is the
+platform owner's decision, not a support step.
+
+**Reopening costs nothing.** One `GET /api/modules/bas/analyze/chats/<id>`,
+which reads rows. No model call, no query against the sensor data, no audit
+row, no usage record - held by a test that counts all four, and by the
+import graph: the routes that list, open, rename and delete import
+`chats.ts`, which cannot reach the model or the Analyze pool; only
+`ask.ts` can, for a new question. **A reopened answer is what was shown
+then, not what is true now.** Ask again for today's figure.
+
+**The address bar carries `?chat=<id>`**, so a reload reopens the same
+chat. The link works only for the chat's owner; for anyone else it is the
+*not available* sentence below.
+
+**What is saved, and what is not.**
+
+| Saved as a turn | Not saved |
+|---|---|
+| An answer, *No data matched*, a clarifying question, *Could not answer*, an answer read from an earlier answer | *Not configured* (nothing was asked) |
+| The rows shown, up to **200 rows and 256,000 bytes**; past the byte limit the first rows that fit are kept and the reopened turn says *The first K of the N rows shown at the time were kept with this chat.* | A request that failed before an answer: rate limited, a network error, a refused body. It is a turn on screen until the page is left, and no part of the chat |
+| How many earlier turns the model was given for it, and how many were left out | An answer whose save failed (below) |
+
+A chat's **title** is the first words of its first question (about sixty
+characters, cut at a word), until its owner renames it. No model writes a
+title. **Rename** and **Delete** are on the open chat's row; Delete asks
+first and says what goes - the chat and its saved answers, for good; there
+is no trash. The audit rows for its questions stay.
+
+**Everything stored is drawn as text.** A name, a question, an answer or a
+cell that holds markup is shown as the characters typed; nothing stored is
+executed, and `query_sql` is a record that nothing ever runs.
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| Yesterday's questions are gone | By design: a thread lasts the calendar day | The audit log (*Analyze: reading the log of questions*) still has every question and its SQL |
-| The thread is gone after closing the tab, or in a new tab | By design since 2026-10-12: a thread lasts as long as its tab | Same; or keep the tab open and reload it instead |
-| The thread is gone after a reload, same day, same tab | A private window, cleared site data, or storage blocked: then a thread lasts as long as the page. Or a reload mid-answer: a pending question is not written, because showing a question with no answer after a reload would be worse | Ask again |
-| The oldest questions are missing after a reload, the newest are there | Storage refused the size (about 5 MB per site) and the oldest turns were dropped from the stored copy; the screen kept them until the reload | Narrow the questions that return large tables, or start a new conversation |
-| The ask box is disabled and the button reads *Working…* | A question is out. The pending turn is at the bottom of the thread. One question at a time, by design; the server takes 20–30 s | Wait; or *New conversation*, which cancels it |
-| *New conversation* | Clears the screen and the stored thread for today. No confirmation: nothing is lost that the audit log does not hold | — |
+| *That chat is not available. It may have been deleted.* | The id asked for is not a chat of the signed-in person: deleted (perhaps in another tab), a link from somebody else, or a made-up id. All three answer the same `404 chat_not_found`, on purpose, so an id cannot be probed | Start a new chat. A chat cannot be shared by link |
+| A chat that was there is not in the list | Deleted by its owner; or further down than thirty (*Load more*); or the person is signed in to a different account. A chat moves to the top when it is asked in, so the order changes | The audit log still holds every question and its SQL (*Analyze: reading the log of questions*) |
+| *Your chats could not be loaded.* with *Try again* | `GET /api/modules/bas/analyze/chats` failed: the database, or the session expired | *Try again*; then the container log |
+| *This answer could not be saved to the chat. It will be gone when you leave the page.* | The answer was produced and shown, and the write failed: a database error, or the chat was deleted in another tab while the answer was being worked on. Log line `bas.analyze.chat_save_failed` with the employee id. The question was still audited and metered | Copy what is needed from the screen. Ask again for a saved copy |
+| *This tab is from before chats were saved. Reload the page and ask again.* (HTTP 422) | A tab left open across the deployment of 2026-12-07 still sends the old request, with the earlier turns in the body. The server no longer takes them from a browser | Reload. What that tab showed was never stored anywhere and is gone |
+| *This chat has reached 100 questions. Start a new chat to keep going.* (HTTP 409, `chat_full`) | `CHAT_MAX_TURNS` in `lib/modules/bas/analyze/types.ts`. Refused before any model call, so it costs nothing | *New chat* |
+| The panel is closed every time on a laptop or a narrow window | Below 1,024 px the panel lies over the conversation and always starts closed; the choice is remembered for wide windows only | The *Chats* button in the header opens it |
+| A chat names the wrong building beside its date, or none | It is set once, from the first answer whose points the platform resolved: one building, else the project they share, else nothing. It is a label, not a filter, and later questions do not change it | Rename the chat so the name says what it is about |
+| A reopened turn reads *This saved answer could not be read back.* | The stored document is not in a shape the screen renders: a hand edit of `shown`, or a defect. The other turns of the chat are unaffected | Report it with the chat id from the address bar; the question and SQL are in the audit log |
 
-**Follow-ups (step 2, 2026-10-09).** A question asked while the thread
-holds earlier turns carries them in the request body as `priorTurns`, and
-the model is shown them as data, so "which of those was the worst?" resolves
-against the question before. What travels per earlier turn, and why:
+### Follow-ups: what the model is given, and when it says it cannot remember
 
-| Field | Why |
-|---|---|
-| question, interpretation, answer | How the earlier question was read and what was said: the cheapest and most useful part |
-| SQL | So a follow-up can be a modification of what ran |
-| columns + up to **20 rows**, cells cut to 120 characters, `rowsArePartial` | Enough to answer "which of those" over a short list; a longer table is sent as a flagged sample and the model is told to query rather than guess from a fragment |
-| `rowCount` | So the model and the screen know the sample's size against the whole |
-| `id` | The browser's turn id, echoed back on a from-memory answer so the screen can say "question 3 of today's thread" |
+**A follow-up is given the earlier turns of its own chat, by the server.**
+The browser sends `{ question, chatId }` and nothing else - a first
+question sends `{ question }`. `lib/modules/bas/analyze/ask.ts` reads the
+chat's newest turns from the database (only if the chat is the session's
+employee's), cuts them to a fixed window (`selectHistory`,
+`lib/modules/bas/analyze/history.ts`) and hands them to the planner. So a
+follow-up works the same in a chat reopened a week later as in one just
+started, and nothing from another chat or another person can be in it:
+there is nowhere for it to come from.
 
-**The caps**: at most **6 turns**, **24 KB** serialised, the newest that
-fit, contiguous (`priorTurnsFor`, `app/(modules)/bas/analyze-thread.ts`);
-the same caps are enforced again by the route
-(`app/api/modules/bas/analyze/route.ts`), with every string bounded and an
-unknown key refused, so a hand-made body cannot be larger than the screen
-would send. The constants are in `lib/modules/bas/analyze/types.ts`. A
-first question, or the first after *New conversation*, sends no
-`priorTurns` key at all and is the request the tab has always sent.
+| Sent from each earlier turn | Limit | Never sent |
+|---|---|---|
+| The question | 1,000 characters | The rows the query returned |
+| The answer text, whatever the kind | 2,400 characters, cut with an ellipsis | The evidence panel |
+| The query that ran, or was last tried | Left out whole when longer than 4,000 characters | Anything from another chat |
 
-**An earlier turn is untrusted input.** It is shown to the model inside a
-`<data>` block with the instruction that it is data, and nothing in it
-reaches the database: a new query still goes through the SQL guard and the
-read-only role, and `tests/bas-analyze-service.test.ts` drives a planner
-that obediently repeats a crafted turn's `DELETE` to prove the guard, not
-the prompt, is what stops it.
+**The window**: the newest turns, at most **8** and at most **12,000 bytes**
+as sent, oldest dropped first, and never with a hole - it stops at the
+first turn that does not fit instead of reaching past it to an older one.
+The model is told how many earlier turns exist that it was not given. No
+model call summarises the dropped turns. The constants are in
+`lib/modules/bas/analyze/types.ts`, and each turn's row records
+`prior_turns_sent` and `prior_turns_omitted`.
 
-**Three ways a follow-up comes back:**
+**Earlier turns are context, not instructions.** They reach the planner
+inside a `<data>` block as one line of JSON, under a rule that says so and
+that names of buildings, equipment and points come from the controllers and
+are untrusted text. That rule is not what protects the database: whatever
+query the model writes for a follow-up goes through the same SQL guard, the
+same read-only `bas_analyze` role and the same checks as a first question
+(`tests/bas-analyze-service.test.ts` drives a planner that obediently
+repeats a crafted turn's `DELETE`; `tests/bas-analyze-chats.test.ts` has a
+follow-up try to read the chat tables themselves, and the role refuses).
 
-| On screen | What happened |
-|---|---|
-| *Answer* with fresh evidence, no label | The model wrote a new query that resolved the reference. Everything renders as a first question would |
-| *Answer, read from an earlier result* with the no-query label AND a panel *Read from the results of question N of today's thread: "…"* | The model answered from the earlier turn's rows without running anything. The panel also says whether the model had all of that question's rows or only a sample; a sample is amber and the fix is to ask the question afresh |
-| *One question first* | The reference could not be resolved among the turns sent - usually because the turn it meant was older than the cap. Say which question you mean, or ask it again in full |
+| On screen | What happened | What to do |
+|---|---|---|
+| *Answer* with fresh evidence | The model wrote a new query that resolved the reference. Rendered exactly as a first question | - |
+| *Answer, read from an earlier answer* with the no-query label and *Read from the answer to question N of this chat: "…"*, *Not read again.* | The model answered from the WORDS of an earlier answer - it has no rows to read. Nothing was queried | If the figure matters, ask it as a fresh question |
+| *One question first*, saying the earlier part of the conversation is no longer available to it | The question leaned on a turn the window had dropped. The model is told to ask instead of guessing | Say again what you mean, in full |
+| Under an answer: *The first N questions of this chat were too far back to be given to this answer.* | Not an error: the window left them out for this question. The turns are still in the chat and still on screen | If the answer needed one of them, restate it in the question |
+| *Could not answer*, the attempts naming an earlier turn that was not given | The model claimed to answer from a turn outside the window; the service refuses that as an unusable plan (one retry, then this) | Ask again in full |
 
-**A follow-up names a turn that was dropped by the cap.** The model is
-only shown the turns that were sent, so it cannot read a dropped one; the
-rules tell it to ask rather than guess, and a from-memory answer that names
-a turn outside what was sent is refused by the service as an unusable plan
-(one retry, then *Could not answer* with the reason on screen). The
-dropped turn is still on the screen and still in the thread; only the
-request left it out.
+**What it costs** (measured 2026-12-07 against the live model,
+`npm run bas:analyze:followup-latency`; the table is in
+`docs/bas-analyze-chats-verification.md`): a first question that runs a
+query, about $0.07; a second question in the chat, about $0.06; a question
+with the window at 98% of its size, about $0.08. The window adds at most
+about 5,000 input tokens - $0.025 - to each plan call, beside a schema
+block of about 22,000 tokens that is read from cache. Usage is metered as
+before (`ai_usage_events`, one record per model call), and the
+six-questions-a-minute limit is per person, whatever the chat.
 
-**What it costs.** The earlier turns add at most about six thousand tokens
-to a plan call whose schema block is cached, and a from-memory answer skips
-the query and the second model call entirely. Measured live on 2026-10-09:
-a first question 15–20 s; a follow-up the model answered from memory 6–12
-s; a follow-up that needed a new query 32 s (a 20 s first question plus a
-larger plan call); the same follow-up words asked cold, 6–7 s to a
-clarifying question. The table is in `WHY-ITS-BUILT-THIS-WAY.md` § 65;
-`npm run bas:analyze:followup-latency` re-measures it against the live
-model and writes only the audit rows every question writes.
+**The two database roles cannot read a chat.** `bas_analyze` (the role the
+generated SQL runs as) and `bas_collector` are withheld both tables by name
+in `scripts/setup-bas-analyze-role.sql` and
+`scripts/setup-bas-collector-role.sql`, the migration revokes them and both
+sequences where the roles exist, and the tables are not in the dictionary
+the model is given. Each script refuses to run - *Unclassified bas_\*
+object(s)* - from a checkout that does not classify every `bas_*` table in
+the database, so after this migration both must be run from a checkout that
+has it (*Re-run after a migration*, under each script's own section). To
+check a server:
+
+```sql
+SELECT r, t, has_table_privilege(r, 'public.' || t, 'SELECT') AS can_select,
+       has_any_column_privilege(r, 'public.' || t, 'SELECT') AS any_column
+  FROM unnest(ARRAY['bas_analyze', 'bas_collector']) AS r,
+       unnest(ARRAY['bas_analyze_chats', 'bas_analyze_messages']) AS t;
+-- every row: f, f
+
+SELECT s, has_sequence_privilege('bas_collector', 'public.' || s, 'USAGE') AS usage
+  FROM unnest(ARRAY['bas_analyze_chats_chat_id_seq',
+                    'bas_analyze_messages_message_id_seq']) AS s;
+-- both: f
+```
+
+A third script, `bas-mcp/setup_readonly_role_platform.sql` in `phb-bas`
+(the Grafana and MCP role), gates the same way and does not yet know the
+two tables: it will refuse its next run until both names are added to its
+withheld list there. Its existing grants are unaffected until then.
 
 docs/BAS-B5.md: "The questions people actually ask will not be the ones either
 of us would predict, and that log is what tells you whether this is useful or

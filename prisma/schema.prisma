@@ -97,6 +97,7 @@ model Employee {
   basReportSettingsUpdated BasReportSettings[]   @relation("BasReportSettingsUpdatedBy")
   basReportDeliveriesAsked BasReportDelivery[]   @relation("BasReportDeliveryRequestedBy")
   basTrendSummariesAsked   BasTrendSummary[]     @relation("BasTrendSummaryRequestedBy")
+  basAnalyzeChats          BasAnalyzeChat[]      @relation("BasAnalyzeChatOwner")
   aiUsageEvents            AiUsageEvent[]        @relation("AiUsageEventEmployee")
 
   @@index([status])
@@ -319,6 +320,7 @@ model BasProject {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   sites BasSite[]
+  analyzeChats BasAnalyzeChat[]
 
   @@unique([orgId, name])
   @@index([orgId])
@@ -352,6 +354,7 @@ model BasSite {
 
   reportDefinitions BasReportDefinition[]
   occupancy         BasSiteOccupancy[]
+  analyzeChats      BasAnalyzeChat[]
 
   @@unique([projectId, name])
   @@index([projectId])
@@ -1014,6 +1017,74 @@ model BasTrendSummary {
   @@index([pointId, rangeKey, newestReadingAt])
   @@index([createdAt])
   @@map("bas_trend_summaries")
+}
+
+/// One saved Analyze chat (2026-12-07). PRIVATE to its owner: every read in
+/// lib/modules/bas/analyze/chats.ts names the employee, and there is no
+/// admin path. Platform data, not building data - excluded from
+/// bas_v_data_dictionary and withheld from bas_analyze and bas_collector.
+model BasAnalyzeChat {
+  chatId BigInt @id @default(autoincrement()) @map("chat_id")
+
+  employeeId String   @map("employee_id") @db.Uuid
+  employee   Employee @relation("BasAnalyzeChatOwner", fields: [employeeId], references: [id], onDelete: Cascade)
+
+  /// The first words of the first question until the owner renames it.
+  title String
+
+  /// The building or project the chat's first located answer covered, read
+  /// from the points the platform resolved for it. Both null until then.
+  siteId    BigInt?     @map("site_id")
+  site      BasSite?    @relation(fields: [siteId], references: [siteId], onDelete: SetNull)
+  projectId BigInt?     @map("project_id")
+  project   BasProject? @relation(fields: [projectId], references: [projectId], onDelete: SetNull)
+
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  /// When the newest question was asked. Always written by the application
+  /// in whole milliseconds: the list pages on it.
+  lastAskedAt DateTime @default(now()) @map("last_asked_at") @db.Timestamptz()
+
+  messages BasAnalyzeMessage[]
+
+  @@index([employeeId, lastAskedAt(sort: Desc), chatId(sort: Desc)])
+  @@map("bas_analyze_chats")
+}
+
+/// One turn of a saved Analyze chat: the question, and what the screen
+/// showed for it. `answer` and `querySql` are what a later follow-up in the
+/// same chat is given; `shown` is the whole result as displayed, rows
+/// included, and is never sent to the model again.
+model BasAnalyzeMessage {
+  messageId BigInt @id @default(autoincrement()) @map("message_id")
+
+  chatId BigInt         @map("chat_id")
+  chat   BasAnalyzeChat @relation(fields: [chatId], references: [chatId], onDelete: Cascade)
+
+  /// 1-based order within the chat.
+  position Int
+  question String
+  /// answered | no_data | clarify | cannot_answer | from_prior
+  kind     String
+  /// The answer text as shown, whatever the kind.
+  answer   String?
+  /// The query that ran, or the last one tried.
+  querySql String? @map("query_sql")
+  /// The result as the screen showed it, with its rows capped for storage.
+  shown    Json
+
+  /// Rows the screen showed, and rows kept in `shown`. Null for a result with no table.
+  rowsShown  Int? @map("rows_shown")
+  rowsStored Int? @map("rows_stored")
+
+  /// Earlier turns of the chat the planner was given for this question, and
+  /// earlier turns it was not (the window dropped them).
+  priorTurnsSent    Int @default(0) @map("prior_turns_sent")
+  priorTurnsOmitted Int @default(0) @map("prior_turns_omitted")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@unique([chatId, position])
+  @@map("bas_analyze_messages")
 }
 
 /// The Reports module's one safety ceiling (2026-11-12): the most a single run may spend and the longest it may take. One row, edited by BAS module admins from the Usage page; the engine reads it for every run.

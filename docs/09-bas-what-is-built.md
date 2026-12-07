@@ -414,6 +414,24 @@ Five kinds of result, rendered from the kind and never from an answer string:
 is never invoked), `clarify`, `cannot_answer` (with every SQL that was tried),
 and `not_configured`. One retry at most, said on screen.
 
+**Saved chats and follow-up memory (2026-12-07).** Every answer is saved as
+a turn of a chat, private to the person who asked: `bas_analyze_chats` (the
+owner, a title that is the first words of the first question, the building
+or project) and `bas_analyze_messages` (the question, the answer text, the
+query, and the result as displayed, rows capped at 200 and 256,000 bytes).
+A panel at the left of the tab lists the person's chats, newest first;
+reopening one reads rows and nothing else - no model call, no query.
+A follow-up sends its chat's id, and the server gives the planner the
+newest earlier turns of that chat alone, as question, answer text and
+query - never rows - within 8 turns and 12,000 bytes. This replaced the
+`sessionStorage` thread and the browser-sent `priorTurns` of 2026-10-09.
+`chats.ts` is the store (and cannot reach the model), `history.ts` the
+window, `ask.ts` the one place the two meet the question service. Both
+tables are withheld from `bas_analyze` and `bas_collector` and left out of
+`bas_v_data_dictionary`. A sixth kind of result, `from_prior` (an answer
+from an earlier answer's words), has existed since 2026-10-09.
+`docs/bas-analyze-chats-verification.md` is the record.
+
 `lib/modules/bas/analyze/`: `sql-guard.ts` (tokenizer, one SELECT only),
 `role.ts` (the allowlist, shared by the setup script and the refusal tests),
 `pool.ts` (READ ONLY transaction, cursor, extended protocol, timeout, row

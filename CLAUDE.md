@@ -826,28 +826,39 @@ false for carries *No database query was run for this answer.* — a guard
 refusal shows SQL and is still no query; the audit row carries the same
 `queried`. There is no conversation: one question per request, the last
 result in React state only, the audit row the only durable copy and it
-holds no answer text. **Same day, later: the screen is a THREAD.** Turns
-in the order asked, the ask box at the bottom, older turns fold only their
-rows table (a native `<details>`); the day's thread lives in
-`sessionStorage` (since 2026-10-12; `localStorage` before) keyed by employee
-id and **America/New_York** calendar day
-(`app/(modules)/bas/analyze-thread.ts`), so it survives a reload of its tab
-and not the tab's closing, two tabs are two conversations, stale days are
-discarded on load, and *New conversation* clears it. Nothing on the server.
-`runbook.md` → *The Analyze thread is gone, shows the wrong day, or will not
-take a second question*; `tests/bas-analyze-thread.test.tsx`. **Step 2,
-same day: follow-ups.** A question sends the newest earlier turns that fit
-(**6 turns, 24 KB**; question, interpretation, SQL, answer, up to 20 rows
-flagged partial when they are a sample) as `priorTurns`, capped and
-validated again by the route and shown to the model only as data - the SQL
-guard is the enforcement, proved by a planner that obediently repeats a
-crafted turn's DELETE. A follow-up either runs a new query (renders as
-today) or comes back `from_prior`: the no-query label AND a panel naming
-the earlier question it read from, amber when the model had only a sample.
-A from-memory plan naming a turn that was not sent is refused as unusable.
-The first question of a day, or after clearing, sends no `priorTurns` key.
-`WHY-ITS-BUILT-THIS-WAY.md` § 65; `runbook.md` → *Follow-ups* under the
-thread section; `npm run bas:analyze:followup-latency`. **Every sentence
+holds no answer text. **Same day, later: the screen became a THREAD** -
+turns in the order asked, the ask box at the bottom, older turns folding
+only their rows table - kept by one tab in `sessionStorage` for one
+calendar day, with follow-ups carrying the earlier turns from the browser.
+**Both were replaced on 2026-12-07 by saved chats: one mechanism, and it is
+the server's.** Each answer is a turn of a chat in `bas_analyze_chats` /
+`bas_analyze_messages` - question, answer text, query, and `shown`, the
+result as displayed, rows capped at 200 and 256,000 bytes. A panel at the
+left lists the person's own chats, newest first, 30 a page, with rename and
+delete (delete asks; no trash; the audit rows stay); `?chat=<id>` reopens
+one with ONE GET - **no model call, no query, no audit row** - because the
+routes that list, open, rename and delete import `chats.ts`, which cannot
+reach the model or the Analyze pool; only `ask.ts` can. **Private: every
+statement names the session's employee, there is no admin path, and
+somebody else's id answers the same 404 as a missing one.** The browser
+sends `{ question, chatId }` and never an earlier turn (a `priorTurns` key
+is a 422 telling an old tab to reload); the server builds the window from
+that chat alone - **8 turns, 12,000 bytes, question + answer text + query,
+never rows**, oldest dropped first, never with a hole, the planner told how
+many were left out and that the turns are context, not instructions. The
+SQL guard and the read-only role are the enforcement, as before, held to a
+first question's by test. `from_prior` now means an answer from an earlier
+answer's WORDS, always labelled *Not read again*; a from-memory plan naming
+a turn that was not given is still refused as unusable. Both tables are
+platform-side: withheld from `bas_analyze` and `bas_collector` by name in
+both role scripts, revoked (tables and sequences) by the migration, absent
+from the dictionary - **both role scripts must be re-run on production
+after the migration**, and `phb-bas`'s read-only role script needs the two
+names before its next run. Measured live: first question $0.068, second
+$0.061, the window 98% full $0.080. `docs/bas-analyze-chats-verification.md`;
+`WHY-ITS-BUILT-THIS-WAY.md` § 65 and its amendment; `runbook.md` → *An
+Analyze chat is missing, will not open, or a follow-up does not remember*;
+`npm run bas:analyze:followup-latency`. **Every sentence
 Analyze shows a person follows `docs/11-analyze-voice.md` (2026-10-13)**:
 answer first, then caveats; problems named when the rows support them;
 possible causes worded as possible and never as a diagnosis; old data
@@ -2376,6 +2387,7 @@ either anywhere else — point at them.
 | `docs/phase-9-verification.md` | Grouping, conflicts, and the latency that decides Part B |
 | `docs/phase-11-verification.md` | Evidence the platform has not disturbed the automation |
 | `docs/phase-12-part-b-verification.md` | The file-access extraction: what was measured, and what is still unproven |
+| `docs/bas-analyze-chats-verification.md` | **Analyze's saved chats and follow-up memory, 2026-12-07:** how Analyze worked before and what a question cost, the two tables, what a follow-up is given and the limits, the measured cost of a first question, a second and one at the limit, what the tests and the twenty-four mutations prove, and the by-hand steps after the merge |
 | `docs/bas-plausibility-verification.md` | **The value-plausibility check against live data:** both dead sensors flagged, nothing else, the thresholds defended by the longest healthy runs, the cost measured, four mutations |
 | `docs/phase-12-part-c-plan.md` | **Part C: what `Sites.Selected` actually blocks**, what it does not, and what has already been settled by measurement |
 | `docs/phase-12-part-c-verification.md` | **Part C's record, 2026-10-28:** the bar, the five comparison runs including the four that failed and why, what eight-of-eight proves and does not, what was kept and deleted, and how to re-run |

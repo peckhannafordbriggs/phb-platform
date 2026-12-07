@@ -2300,6 +2300,97 @@ obedient-model test fails on `bas_orgs`. `tests/bas-analyze-prompt.test.ts`,
 `tests/bas-analyze-service.test.ts`, `tests/bas-analyze-route.test.ts`,
 `tests/bas-analyze-thread.test.tsx`, `tests/bas-analyze-ui.test.tsx`.
 
+### Amended 2026-12-07 - the server keeps the chat, and the browser sends only its id
+
+**Decision.** Everything above about WHERE the context comes from is
+reversed; everything about what an earlier turn may DO stands. Each answer
+is saved as a turn of a chat in two tables, `bas_analyze_chats` and
+`bas_analyze_messages`, private to the person who asked. A follow-up names
+its chat and nothing else; the server reads that chat's newest turns, cuts
+them to a window - at most 8 turns and 12,000 bytes, each turn its
+question, its answer text and its query, **never the rows** - and gives
+them to the planner. The `sessionStorage` thread, the `priorTurns` request
+field and the twenty-row sample are gone. One mechanism.
+
+**Why the reasoning above reversed.** "A server-side copy would be a second
+store of the same thing" was true while a conversation lasted one day in
+one tab. The thing asked for - find last week's chat and carry on - makes
+the server's copy the only store. And once the server holds the turns,
+accepting them from the browser as well would be a second source it had to
+trust: the route's caps existed to bound a hand-made body, and with no body
+there is nothing to bound. The route refuses a `priorTurns` key outright,
+with a sentence that tells a tab from before the change to reload.
+
+**Why no rows, and what it costs.** An earlier answer's rows are the bulk
+of a turn and the part that grows without limit; the question, the answer
+text and the query are what "those" and "the same for last week" refer to.
+Without rows the window's size does not depend on how big a table was, and
+a follow-up that needs a figure writes a query for it - which is also the
+only way the figure can be checked. The price is the cheapest thing the tab
+used to do: a `from_prior` answer can no longer read "which of those rows
+was the worst" off a table. It still exists, as an answer from an earlier
+answer's WORDS, and its panel always says *Not read again* in amber.
+
+**Why 8 turns and 12,000 bytes.** The bar was that a follow-up with a full
+window costs no more than about twice a first question. The window is
+input tokens on the plan call and nothing else, so the bar is set by the
+cheapest first question - one that ends at the plan call, $0.025 to $0.039
+- not by a typical one. Measured live at 16,000 bytes: 1.95x to 2.01x that
+case, at 2.54 bytes a token. At 12,000 a full window is about 5,000 tokens,
+$0.025: at most about 2x the cheapest question and 1.2x to 1.4x one that
+runs a query. Measured on 2026-12-07: first question $0.0678, second
+$0.0610, with the window 98% full $0.0802
+(`docs/bas-analyze-chats-verification.md` has the runs verbatim). Real
+turns are about 2,000 bytes, so bytes bind before turns do; eight is for
+runs of short clarifying exchanges.
+
+**Why the window never has a hole.** It stops at the first turn that does
+not fit instead of skipping it for an older, smaller one. A window with a
+turn missing from its middle reads as a complete conversation and is not;
+one that is short at the old end can be described in one sentence, and is:
+the planner is told how many earlier turns exist that it was not given,
+and told to ask when a question leans on one. No model call summarises the
+dropped turns - a summary is a second answer nobody checked.
+
+**Why private even from module admins.** A chat is somebody's working
+notes: half-formed questions, a wrong guess, a name typed in passing. The
+accountable record - who asked what, and the SQL that ran - is the audit
+row, which no chat setting touches and which survives a deleted chat.
+Privacy is in the statements, not in a check before them: every query in
+`chats.ts` names the session's employee, somebody else's chat answers the
+same 404 as one that does not exist, and no function takes a person as a
+parameter. The two database roles that have no business there
+(`bas_analyze`, whose SQL the model writes, and `bas_collector`) are
+withheld both tables by name, revoked by the migration, and the tables are
+left out of the dictionary: a model that could read its own earlier prose
+back as data would treat it as evidence.
+
+**Why the result is stored as one document.** "Reopens exactly as it was,
+at no cost" means storing what the renderer was given. A normalised copy
+would be a second contract with the renderer, and every later change to a
+result's shape would need a migration of old chats. The rows are capped
+(200 rows, 256,000 bytes) and the reopened turn says when fewer were kept.
+Reopening imports the store and nothing else: `chats.ts` cannot reach the
+model or the Analyze pool, and only `ask.ts` can, for a new question.
+
+**Why saving cannot fail an answer.** The save happens after the answer
+exists, and an answer that was paid for is returned whether or not the
+write succeeds - marked unsaved, with a sentence saying it will be gone
+when the page is left.
+
+**What breaks if you undo it.** Twenty-four mutations were run and each
+fails a named test (`docs/bas-analyze-chats-verification.md` § 5). The
+ones that matter most: drop the owner from any one statement in `chats.ts`
+and the stranger and admin tests fail; let the window exceed its bytes,
+walk oldest-first or skip a large turn and the 400-chat property fails;
+skip the guard for a follow-up and the crafted-turn tests fail; move a chat
+table onto the role's allowlist and the role tests fail; ask anything on
+reopen and nine screen tests fail. `tests/bas-analyze-chats.test.ts`,
+`tests/bas-analyze-history.test.ts`, `tests/bas-analyze-chats-ui.test.tsx`;
+`tests/bas-analyze-thread.test.tsx` is gone with the file it tested.
+`runbook.md` → *An Analyze chat is missing, will not open, or a follow-up
+does not remember*.
+
 ---
 
 ## 66 · The template is told which image to keep, because two writers each own half of the container app

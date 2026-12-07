@@ -96,6 +96,10 @@ describe("bas_v_data_dictionary is scoped to bas_ objects", () => {
     "bas_report_deliveries",
     // 2026-11-20: the model's trend summaries from Point Explorer, with their cost.
     "bas_trend_summaries",
+    // 2026-12-07: saved Analyze chats. Private to one employee; the planner is
+    // never told they exist.
+    "bas_analyze_chats",
+    "bas_analyze_messages",
   ];
 
   const BAS_VIEWS = [

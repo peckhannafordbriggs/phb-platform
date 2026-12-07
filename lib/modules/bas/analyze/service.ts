@@ -64,21 +64,37 @@ export class RateLimited extends Error {
   }
 }
 
+/**
+ * What a question is asked in (2026-12-07): the chat it belongs to and the
+ * earlier turns of that chat the planner is given. Built by chats.ts from
+ * the server's own stored turns - never from the request body.
+ */
+export interface QuestionContext {
+  /** The earlier turns given to the planner, oldest first. Empty for a first question. */
+  priorTurns: PriorTurn[];
+  /** Earlier turns of the chat the window left out. */
+  priorTurnsOmitted: number;
+  /** The chat a follow-up belongs to; null for the question that starts one. Recorded, not read. */
+  chatId: string | null;
+}
+
 export async function analyzeQuestion(
   viewer: Viewer,
   rawQuestion: string,
   deps: AnalyzeDeps,
   /**
-   * Today's earlier turns, for a follow-up. The route has capped and
-   * validated them; the service passes them to the planner as data and
-   * otherwise never reads a field of them except to name the source of a
-   * from-memory answer. Absent for a first question, which then runs
-   * exactly as before this parameter existed.
+   * For a follow-up. The service passes the turns to the planner as data
+   * and otherwise never reads a field of them except to name the source of
+   * a from-memory answer. Absent for a first question, which then runs
+   * exactly as it did before follow-ups existed.
    */
-  priorTurns: PriorTurn[] = [],
+  context: Partial<QuestionContext> = {},
 ): Promise<AnalyzeResult> {
   const question = rawQuestion.trim();
   const started = Date.now();
+  const priorTurns = context.priorTurns ?? [];
+  const priorTurnsOmitted = context.priorTurnsOmitted ?? 0;
+  const chatId = context.chatId ?? null;
 
   // 1. Configuration.
   const env = readAnalyzeEnv(deps.env ?? process.env);
@@ -111,7 +127,7 @@ export async function analyzeQuestion(
   const nowUtc = (deps.now ?? (() => new Date()))().toISOString();
 
   const core = await planAndAnswer(
-    { question, priorTurns, nowUtc, started },
+    { question, priorTurns, priorTurnsOmitted, nowUtc, started },
     {
       planner: deps.planner,
       pool,
@@ -172,8 +188,15 @@ export async function analyzeQuestion(
           outcome: outcome.kind,
           sql,
           queried,
-          /** How many earlier turns the browser sent, and for a from-memory answer, which one it read from. */
+          /**
+           * The chat a follow-up was asked in (null for the question that
+           * started one), how many of its earlier turns the planner was
+           * given and how many the window left out, and for a from-memory
+           * answer, which one it read from.
+           */
+          chatId,
           priorTurns: priorTurns.length,
+          priorTurnsOmitted,
           sourceQuestion: outcome.kind === "from_prior" ? outcome.source.question : null,
           rowCount,
           durationMs,

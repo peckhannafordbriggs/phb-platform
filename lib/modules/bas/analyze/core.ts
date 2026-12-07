@@ -45,11 +45,18 @@ export interface Planner {
     /** On a retry: what the first attempt produced and why it was unusable. */
     previous: Attempt | null;
     /**
-     * Today's earlier turns, as the browser sent them and the route checked
-     * them. Empty for a first question. Shown to the model as data; never
-     * acted on by the platform.
+     * The earlier turns of the chat this question belongs to, as the server
+     * read them from its own stored turns and cut them to the window
+     * (history.ts). Empty for a first question and for a report's question.
+     * Shown to the model as data; never acted on by the platform.
      */
     priorTurns: PriorTurn[];
+    /**
+     * Earlier turns of the chat that exist and are NOT in `priorTurns`: the
+     * window dropped them. The planner is told the number, so that it asks
+     * rather than guesses when a question leans on one of them.
+     */
+    priorTurnsOmitted?: number;
     /**
      * A report's building, stations and period (Reports, Phase 6), or
      * absent on the Analyze tab. Shown to the model as fixed context; the
@@ -84,6 +91,8 @@ export interface CoreOutcome {
 export interface CoreInput {
   question: string;
   priorTurns: PriorTurn[];
+  /** See `Planner.plan`. Absent means none. */
+  priorTurnsOmitted?: number;
   nowUtc: string;
   /** Epoch ms the question was taken: the durationMs on a result counts from here. */
   started: number;
@@ -102,6 +111,7 @@ export interface CoreDeps {
 
 export async function planAndAnswer(input: CoreInput, deps: CoreDeps): Promise<CoreOutcome> {
   const { question, priorTurns, nowUtc, started } = input;
+  const priorTurnsOmitted = input.priorTurnsOmitted ?? 0;
   const reportContext = input.reportContext ?? null;
   const { pool, run } = deps;
   let sqlForRecord: string | null = null;
@@ -128,6 +138,7 @@ export async function planAndAnswer(input: CoreInput, deps: CoreDeps): Promise<C
           nowUtc,
           previous,
           priorTurns,
+          ...(priorTurnsOmitted > 0 ? { priorTurnsOmitted } : {}),
           ...(reportContext === null ? {} : { reportContext }),
         });
       } catch (error) {
@@ -152,10 +163,10 @@ export async function planAndAnswer(input: CoreInput, deps: CoreDeps): Promise<C
           attempts.push({
             sql: "",
             error:
-              `A from_prior answer named earlier question ${plan.sourceTurn + 1}, ` +
-              `but ${priorTurns.length === 0 ? "no earlier questions were given" : `only ${priorTurns.length} were given`}` +
+              `A from_prior answer named earlier turn ${plan.sourceTurn + 1}, ` +
+              `but ${priorTurns.length === 0 ? "no earlier turns were given" : `only ${priorTurns.length} were given`}` +
               `${plan.answer.length === 0 ? ", and the answer was empty" : ""}. ` +
-              "Write a query, or name one of the earlier questions given.",
+              "Write a query, or name one of the earlier turns given.",
             ran: false,
           });
           plan = null;
@@ -231,8 +242,6 @@ export async function planAndAnswer(input: CoreInput, deps: CoreDeps): Promise<C
           id: source.id,
           question: source.question,
           kind: source.kind,
-          rowsWerePartial: source.rowsArePartial,
-          rowCount: source.rowCount,
         },
         durationMs: Date.now() - started,
         retried,

@@ -63,6 +63,12 @@ const COLLECTOR_WRITES = [
   "bas_sync_checkpoints",
 ];
 
+/**
+ * Saved Analyze chats (2026-12-07): what each person asked and what they were
+ * told. The collector has no business in them: not a table, not a sequence.
+ */
+const CHAT_TABLE = /^bas_analyze_/;
+
 // --- serial sequences, replayed --------------------------------------------
 
 const SERIAL = String.raw`(?:SMALLSERIAL|BIGSERIAL|SERIAL[248]?)`;
@@ -160,6 +166,9 @@ interface GuardResult {
   sequencesStale: string[];
   unclassified: Created[];
   listedButNeverCreated: string[];
+  chatTablesReachable: string[];
+  chatTablesNotWithheld: string[];
+  chatSequencesGranted: string[];
 }
 
 function checkCollectorGrants(
@@ -184,6 +193,11 @@ function checkCollectorGrants(
     sequencesStale: lists.seq.filter((s) => !expectedSeq.has(s)).sort(),
     unclassified: [...objects.values()].filter((o) => !classified.has(o.name)),
     listedButNeverCreated: [...classified].filter((n) => !objects.has(n)).sort(),
+    chatTablesReachable: [...lists.rw, ...lists.ro].filter((n) => CHAT_TABLE.test(n)).sort(),
+    chatTablesNotWithheld: [...objects.keys()].filter((n) => CHAT_TABLE.test(n) && !lists.none.includes(n)).sort(),
+    chatSequencesGranted: lists.seq
+      .filter((s) => [...sequences.entries()].some(([table, owned]) => CHAT_TABLE.test(table) && owned.has(s)))
+      .sort(),
   };
 }
 
@@ -215,6 +229,12 @@ function explain(r: GuardResult): string {
     );
   }
   for (const n of r.listedButNeverCreated) lines.push(`${n} is classified in the script but no migration creates it.`);
+  for (const n of r.chatTablesReachable)
+    lines.push(`${n} holds people's saved Analyze chats and must never be in collector_rw or collector_ro.`);
+  for (const n of r.chatTablesNotWithheld)
+    lines.push(`${n} holds people's saved Analyze chats and must be listed in collector_none.`);
+  for (const s of r.chatSequencesGranted)
+    lines.push(`${s} belongs to a saved-chat table and must not be in collector_seq.`);
   return lines.join("\n");
 }
 
@@ -244,6 +264,27 @@ describe("setup-bas-collector-role.sql agrees with the migrations", () => {
     expect(lists.seq).toContain("bas_data_gaps_gap_id_seq");
     // The old proof refused the grant. Nothing may assert its absence again.
     expect(script).not.toMatch(/IF\s+has_sequence_privilege\('bas_collector',\s*'public\.bas_data_gaps_gap_id_seq',\s*'USAGE'\)\s+THEN/);
+  });
+
+  it("withholds the saved-chat tables and their sequences by name, and fails its own run if the collector holds either", () => {
+    const chatTables = [...objects.keys()].filter((n) => CHAT_TABLE.test(n)).sort();
+    expect(chatTables).toEqual(["bas_analyze_chats", "bas_analyze_messages"]);
+    const chatSequences = chatTables.flatMap((t) => [...(sequences.get(t) ?? [])]).sort();
+    expect(chatSequences).toEqual(["bas_analyze_chats_chat_id_seq", "bas_analyze_messages_message_id_seq"]);
+    for (const t of chatTables) {
+      expect(lists.none, t).toContain(t);
+      expect(lists.rw, t).not.toContain(t);
+      expect(lists.ro, t).not.toContain(t);
+      expect(script, t).toContain(`IF has_table_privilege('bas_collector', 'public.${t}', 'SELECT')`);
+    }
+    expect(script).toContain("IF has_table_privilege('bas_collector', 'public.bas_analyze_messages', 'INSERT')");
+    // The script grants USAGE on new sequences by default (the 2026-11-19
+    // fix), so a sequence is where a grant nobody chose would appear. Each is
+    // off collector_seq - which makes the script REVOKE it - and proved absent.
+    for (const s of chatSequences) {
+      expect(lists.seq, s).not.toContain(s);
+      expect(script, s).toContain(`IF has_sequence_privilege('bas_collector', 'public.${s}', 'USAGE')`);
+    }
   });
 
   it("grants sequences by default and tables never by default", () => {
@@ -333,6 +374,26 @@ describe("the guard itself", () => {
     ]);
     expect(r.writesNotMatching.length).toBe(1);
     expect(r.writesNotGranted).toEqual(["bas_readings"]);
+  });
+
+  it("fails when a saved-chat table is reachable, not withheld, or its sequence is granted", () => {
+    const chats: Migration[] = [
+      ...base,
+      {
+        name: "20261207000000_chats",
+        sql: 'CREATE TABLE "bas_analyze_chats" ("chat_id" BIGSERIAL NOT NULL, "title" TEXT);',
+      },
+    ];
+    const good = check(chats, lists({ none: ["bas_analyze_chats"] }));
+    expect(explain(good)).toBe("");
+
+    const readable = check(chats, lists({ ro: ["bas_analyze_chats"] }));
+    expect(readable.chatTablesReachable).toEqual(["bas_analyze_chats"]);
+    expect(readable.chatTablesNotWithheld).toEqual(["bas_analyze_chats"]);
+    expect(explain(readable)).toContain("must never be in collector_rw or collector_ro");
+
+    const sequence = check(chats, lists({ none: ["bas_analyze_chats"], seq: ["bas_data_gaps_gap_id_seq", "bas_analyze_chats_chat_id_seq"] }));
+    expect(sequence.chatSequencesGranted).toEqual(["bas_analyze_chats_chat_id_seq"]);
   });
 
   it("ignores commented-out SQL", () => {

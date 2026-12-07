@@ -33,6 +33,9 @@ const TABLES = [
   // Reports (Phase 1). All of them reference employees, so TRUNCATE employees
   // CASCADE would empty them anyway - including the shared library, whose
   // seeded rows a test therefore re-installs with seedBasReportLibrary.
+  // Saved Analyze chats (2026-12-07). Messages go with their chat.
+  "bas_analyze_messages",
+  "bas_analyze_chats",
   "bas_trend_summaries",
   "bas_report_deliveries",
   "bas_report_findings",
