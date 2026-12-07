@@ -443,6 +443,7 @@ describe("the screen says so when the list falls short", () => {
     needsDecision: true,
     hiddenSource: null,
     hiddenReason: null,
+    stoppedSince: null,
     duplicateOf: null,
   });
 

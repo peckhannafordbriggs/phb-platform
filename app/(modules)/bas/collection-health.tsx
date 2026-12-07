@@ -21,6 +21,7 @@ import type {
   PointHealthRow,
   PointHorizon,
   RollRisk,
+  StoppedPoint,
 } from "@/lib/modules/bas/types";
 import {
   ApiError,
@@ -56,6 +57,8 @@ import {
   atRiskShape,
   describeAtRisk,
   describeHistoryUnknown,
+  describeStoppedAtStation,
+  describeStoppedPoint,
   HISTORY_UNKNOWN_SETTINGS_HREF,
   computeHeadroom,
   describeHeadroom,
@@ -493,6 +496,12 @@ export function CollectionHealth({ canAdminister = false }: { canAdminister?: bo
           for the people who can open Settings; words for everyone else.
         */}
         <HistoryUnknownLine count={totals.pointsHistoryUnknown} canAdminister={canAdminister} />
+        {/*
+          Histories stopped or empty at the station (2026-12-07): beside the
+          figure and never in it, with every point named. The pass that found
+          them hid them, so the per-point table below does not draw them.
+        */}
+        <StoppedAtStationLine stopped={health.stopped} />
       </HeroTile>
 
       {/* ------------------------------------------- runs: the wide chart */}
@@ -741,6 +750,42 @@ export function HistoryUnknownLine({ count, canAdminister }: { count: number; ca
         words
       )}
     </p>
+  );
+}
+
+/**
+ * "13 points stopped at the station", muted, under the at-risk figure, opening
+ * onto the list: each point, its station, and the date its readings ended.
+ * Null when there are none. Exported for tests/bas-stopped-points-ui.test.tsx.
+ */
+export function StoppedAtStationLine({
+  stopped,
+  locale,
+  timeZone,
+}: {
+  stopped: readonly StoppedPoint[];
+  locale?: string;
+  timeZone?: string;
+}) {
+  const words = describeStoppedAtStation(stopped);
+  if (words === null) return null;
+  return (
+    <details className="mt-3 text-sm text-[var(--muted)]" data-testid="bas-stopped-at-station">
+      <summary className="cursor-pointer underline decoration-dotted underline-offset-2" title={RISK_EXPLANATION.stopped_at_station}>
+        {words}
+      </summary>
+      <ul className="mt-2 max-h-72 space-y-1 overflow-auto pr-2">
+        {stopped.map((point) => (
+          <li key={point.pointId} className="flex flex-wrap gap-x-2">
+            <span className="font-medium text-[var(--foreground)]">{point.pointName}</span>
+            <span>{point.stationName}</span>
+            <span title={RISK_EXPLANATION[point.kind === "empty" ? "empty_at_station" : "stopped_at_station"]}>
+              {describeStoppedPoint(point, locale, timeZone)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

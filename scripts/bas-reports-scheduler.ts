@@ -144,6 +144,21 @@ async function main(): Promise<void> {
   console.log(
     `[bas-reports-scheduler] duplicate copies: ${copies.buildings} building(s) with more than one station, ${copies.changes.filter((c) => c.kind === "hidden").length} hidden, ${copies.changes.filter((c) => c.kind === "shown").length} shown, ${copies.failed.length} failed`,
   );
+  const stopped = assignment.stopped;
+  for (const c of stopped.changes) {
+    const what = c.reason === "empty_at_station" ? "empty at the station" : "stopped at the station";
+    console.log(
+      c.kind === "hidden"
+        ? `[bas-reports-scheduler] hid ${c.stationName}/${c.pointName} (point ${c.pointId}): ${what}${c.since === null ? "" : ` since ${c.since}`}`
+        : `[bas-reports-scheduler] showed ${c.stationName}/${c.pointName} (point ${c.pointId}) again: a new reading arrived (it had been hidden as ${what})`,
+    );
+  }
+  if (stopped.error !== null) {
+    console.error(`[bas-reports-scheduler] the stopped-at-the-station step failed: ${stopped.error}`);
+  }
+  console.log(
+    `[bas-reports-scheduler] stopped at the station: ${stopped.changes.filter((c) => c.kind === "hidden").length} hidden, ${stopped.changes.filter((c) => c.kind === "shown").length} shown`,
+  );
   let intervalError: unknown = null;
   try {
     const intervals = await refreshMeasuredIntervals();
@@ -163,6 +178,9 @@ async function main(): Promise<void> {
   }
   if (copies.failed.length > 0) {
     throw new Error(`the duplicate-copy step failed on ${copies.failed.length} building(s); see the lines above`);
+  }
+  if (stopped.error !== null) {
+    throw new Error("the stopped-at-the-station step failed; see the line above");
   }
   if (intervalError !== null) {
     throw new Error("the interval step failed; see the line above");

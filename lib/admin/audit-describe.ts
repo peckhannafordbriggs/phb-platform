@@ -433,9 +433,18 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
           ].join(", ");
     // The duplicate step (2026-11-23), said only when it changed something;
     // rows written before it existed carry neither count.
+    // The stopped-at-the-station step (2026-12-07), by the same rule.
+    const stoppedHidden = count("stoppedHidden");
+    const stoppedShown = count("stoppedShown");
     const copies = [
       ...(hidden > 0 ? [`${hidden} dead duplicate cop${hidden === 1 ? "y" : "ies"} hidden`] : []),
       ...(shown > 0 ? [`${shown} former cop${shown === 1 ? "y" : "ies"} shown again`] : []),
+      ...(stoppedHidden > 0
+        ? [`${stoppedHidden} histor${stoppedHidden === 1 ? "y" : "ies"} stopped at the station hidden`]
+        : []),
+      ...(stoppedShown > 0
+        ? [`${stoppedShown} stopped histor${stoppedShown === 1 ? "y" : "ies"} shown again`]
+        : []),
     ];
     return `${opener}: ${did}${copies.length > 0 ? `; ${copies.join(", ")}` : ""}; ${open} point${open === 1 ? " needs" : "s need"} a decision`;
   },
@@ -453,6 +462,23 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
     const days = typeof meta.windowDays === "number" ? meta.windowDays : 7;
     const who = meta.trigger === "run_now" ? `${actor}, with Run assignment now,` : actor;
     const copy = `${name}${station === null ? "" : ` on ${station}`}`;
+    // 2026-12-07: a history that stopped, or is empty, at the station. The
+    // sentence carries the numbers the definition judged it by.
+    if (meta.reason === "stopped_at_station") {
+      const since = stringField(meta, "newestReadingAt");
+      const silent = typeof meta.silentDays === "number" ? Math.round(meta.silentDays) : null;
+      const multiple = typeof meta.horizonMultiple === "number" ? Math.round(meta.horizonMultiple) : null;
+      const detail = [
+        since === null ? null : `its newest reading is from ${since.slice(0, 10)}`,
+        silent === null ? null : `${silent} days ago`,
+        multiple === null ? null : `${multiple} times its measured roll horizon`,
+      ].filter((part) => part !== null);
+      return `${who} hid the point ${copy}: its history stopped at the station${detail.length > 0 ? ` - ${detail.join(", ")}` : ""}, and the station still answers for it with nothing newer (still collected)`;
+    }
+    if (meta.reason === "empty_at_station") {
+      const listed = typeof meta.listedDays === "number" ? Math.round(meta.listedDays) : null;
+      return `${who} hid the point ${copy}: its history is empty at the station${listed === null ? "" : ` - listed for ${listed} days with no record`} (still collected)`;
+    }
     const of = liveName === null ? "a live point" : `${liveName}${liveStation === null ? "" : ` on ${liveStation}`}`;
     // The on/off rule (2026-11-23) says what it measured: state changes.
     const why =
@@ -474,6 +500,12 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
     const previousName = previous === null ? null : (stringField(previous, "pointName") ?? stringField(previous, "niagaraHistoryName"));
     const previousStation = previous === null ? null : stringField(previous, "stationName");
     const who = meta.trigger === "run_now" ? `${actor}, with Run assignment now,` : actor;
+    // 2026-12-07: a history hidden as stopped or empty that recorded again.
+    if (meta.reason === "new_reading") {
+      const was = meta.previousReason === "empty_at_station" ? "empty at the station" : "stopped at the station";
+      const newest = stringField(meta, "newestReadingAt");
+      return `${who} showed the point ${name}${station === null ? "" : ` on ${station}`} again, no longer hidden as ${was}: a new reading arrived${newest === null ? "" : ` (${newest.slice(0, 10)})`}`;
+    }
     const other = previousName === null ? "the point it copied" : `${previousName}${previousStation === null ? "" : ` on ${previousStation}`}`;
     const why =
       meta.reason === "swap"
@@ -1215,8 +1247,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "bas.suggestions_applied": "BAS name suggestions applied",
   "bas.point_auto_assigned": "BAS point assigned automatically",
   "bas.auto_assignment_ran": "BAS automatic assignment ran",
-  "bas.point_auto_hidden": "BAS point hidden automatically as a duplicate copy",
-  "bas.point_auto_shown": "BAS duplicate copy shown again automatically",
+  "bas.point_auto_hidden": "BAS point hidden automatically",
+  "bas.point_auto_shown": "BAS point shown again automatically",
   "bas.point_rename_merged": "BAS renamed point merged",
   "bas.point_rename_dismissed": "BAS renamed-point pair dismissed",
   "bas.equipment_updated": "BAS equipment updated",

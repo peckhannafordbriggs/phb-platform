@@ -25,6 +25,7 @@ import {
   describeAssignmentCounts,
   describeAssignmentResult,
   describeHiddenDuplicates,
+  describeHiddenStopped,
   describeLogin,
   describeReach,
   describeThroughParent,
@@ -931,6 +932,9 @@ function StationRow({
   const [showPoints, setShowPoints] = useState(historyLink);
   // "N hidden as duplicate copies" opens the list on them (2026-11-23).
   const [copiesLink, setCopiesLink] = useState(0);
+  // Which of the two automatic-hide lists the last such click asked for:
+  // duplicate copies, or histories stopped at the station (2026-12-07).
+  const [hiddenList, setHiddenList] = useState<"duplicate_copy" | "stopped">("duplicate_copy");
   // "N points look renamed" opens the renamed pairs under this row
   // (2026-12-02). The panel lives HERE, not in the Points list: a merge
   // reloads the tree and can remount the list, and the panel and its notice
@@ -1139,11 +1143,31 @@ function StationRow({
               data-testid="bas-station-hidden-duplicates"
               title="Points that read one value while the same measurement varies on another station of this building. Hidden automatically: still collected, left out of reports, Analyze and the stuck-value check. Click to list them, each with Unhide."
               onClick={() => {
+                setHiddenList("duplicate_copy");
                 setCopiesLink((n) => n + 1);
                 setShowPoints(true);
               }}
             >
               {describeHiddenDuplicates(station.hiddenDuplicates)}
+            </button>
+          </>
+        )}
+        {/* Histories stopped or empty at the station (2026-12-07); the Points list filters to them. */}
+        {station.hiddenStopped > 0 && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              className="underline decoration-dotted"
+              data-testid="bas-station-hidden-stopped"
+              title="Points whose history stopped recording, or is empty, on the station, while the station still answers for them. Nothing is being lost, so they are not counted at risk. Hidden automatically: still collected, left out of reports, Analyze and the stuck-value check, and shown again when a new reading arrives. Click to list them, each with Unhide."
+              onClick={() => {
+                setHiddenList("stopped");
+                setCopiesLink((n) => n + 1);
+                setShowPoints(true);
+              }}
+            >
+              {describeHiddenStopped(station.hiddenStopped)}
             </button>
           </>
         )}
@@ -1226,14 +1250,14 @@ function StationRow({
           // Remounted (and so refetched) when a run of the assignment changes
           // the counts, so the list under the row never shows the old roles -
           // and after a merge, which removes a point and renames another.
-          key={`${station.autoAssigned}:${station.needDecision}:${station.hiddenDuplicates}:${copiesLink}:${renamedChanges}`}
+          key={`${station.autoAssigned}:${station.needDecision}:${station.hiddenDuplicates}:${station.hiddenStopped}:${copiesLink}:${renamedChanges}`}
           stationId={station.stationId}
           stationName={station.niagaraStationName}
           expectedTotal={station.totalPoints}
           initialQuery={initialPointQuery}
           initialFilters={
             copiesLink > 0
-              ? { ...NO_POINT_FILTERS, visibility: "duplicate_copy" }
+              ? { ...NO_POINT_FILTERS, visibility: hiddenList }
               : historyLink
                 ? { ...NO_POINT_FILTERS, history: "unknown" }
                 : NO_POINT_FILTERS

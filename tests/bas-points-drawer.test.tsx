@@ -54,6 +54,7 @@ const point = (over: Partial<SettingsPoint> = {}): SettingsPoint => ({
   needsDecision: false,
   hiddenSource: null,
   hiddenReason: null,
+  stoppedSince: null,
   duplicateOf: null,
   ...over,
 });

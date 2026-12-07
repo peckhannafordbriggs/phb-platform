@@ -2335,6 +2335,48 @@ Building Automation** (`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`) and
 `WHY-ITS-BUILT-THIS-WAY.md` § 105; `runbook.md` → *A user says Collection
 Health is missing*; `tests/bas-collection-health-admin-only.test.tsx`.
 
+**A history that stopped at the station is its own status, hidden
+automatically, and not counted at risk (2026-12-07).** For CEI's thirteen
+points with a newest reading from 5-8 January 2026, each with a measured
+buffer and a station still answering for it. The scheduler's point pass,
+after the duplicate step, runs `lib/modules/bas/auto-hide-stopped.ts` (the
+rules alone, with every number, in `lib/modules/bas/stopped-points.ts`): a
+collected point is **stopped** when its newest reading is over 30 days old,
+its roll horizon is **measured** and the silence is at least 20 of them, and
+**the collector recorded that the station answered for that history within
+24 hours** - the point's own attempt `ok`, a station count, nothing newer on
+the station, and the station's latest finished pass `ok` or `partial`. *Not
+full yet* and *Unknown* never qualify (a quiet alarm is not stopped); a
+sensor writing one value for ever is recording and stays the stuck-value
+check's; **nothing qualifies on a station whose passes are failing**. A
+history listed over 30 days with no record and a station count of zero is
+**empty**. The point is hidden - `hidden_source 'auto'`, `hidden_reason
+'stopped_at_station'` / `'empty_at_station'`, new column
+`bas_points.stopped_since` = the checkpoint's newest record, copied in SQL -
+audited (`bas.point_auto_hidden`, with the numbers and the collector's
+evidence), and shown again by the pass when a newer reading arrives
+(`bas.point_auto_shown`, `reason: "new_reading"`). Role and equipment are not
+touched. **A person's show or hide stamps `'manual'` and the step never
+writes that point again** - refused in the candidate query, the rule and each
+`UPDATE`. **The two statuses are not in `AT_RISK_ROLL_RISKS`**: what a screen
+shows is `shown_risk` from ONE relation, `HEALTH_AS_SHOWN`
+(`lib/modules/bas/shown-risk.ts`), which holds the status only while the
+checkpoint's newest record still equals `stopped_since`; **no service reads
+the view's `roll_risk` directly**, held by `tests/bas-at-risk-predicate.test.ts`.
+**The `bas_v_*` views are unchanged** - Grafana and `healthcheck.py` still say
+`data_lost`. Collection Health: *N points stopped at the station* under the
+at-risk figure, with the list; out of the reporting ratio and the headroom
+badge. Settings → General: *N hidden: stopped at the station*; the Points
+list's *Hidden: stopped at the station (N)*, each with Unhide - which makes
+the point the person's, *Data lost* and at risk again. Reports: counted in
+the Point Inventory's existing hidden-points line. Migration
+`20261207140000_bas_auto_hide_stopped_points` is one column and two CHECKs;
+**neither role script needs a re-run** (table-level grants). Dry run on
+production, read-only as `bas_analyze`: exactly the thirteen; CEI_AHU_7's six
+never-collected histories qualify as empty from 2026-12-20.
+`WHY-ITS-BUILT-THIS-WAY.md` § 106; `runbook.md` → *A point was hidden
+automatically and should not have been*; `tests/bas-stopped-points.test.tsx`.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---

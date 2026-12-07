@@ -204,6 +204,9 @@ export async function resolveScope(def: DefinitionForRun, range: Interval): Prom
 
   // Hidden by a person, and hidden by the platform as a dead copy
   // (2026-11-23): two lines on the Point Inventory, never one point on both.
+  // A history the platform hid because it stopped, or is empty, at the
+  // station (2026-12-07) is counted in the FIRST line, by decision: the line
+  // that states how many hidden points the report left out includes them.
   const hiddenRows = await prisma.$queryRaw<Array<{ station_id: bigint; n: number; copies: number }>>`
     SELECT p.station_id,
            count(*) FILTER (WHERE p.hidden_reason IS DISTINCT FROM 'duplicate_copy')::int AS n,
