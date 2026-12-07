@@ -16,7 +16,9 @@ organisation, region, person or environment is a parameter without a default.
 
 ## Validate without an Azure subscription
 
-Compiling is not deploying and needs no credentials. CI runs both on every push:
+Compiling is not deploying and needs no credentials. CI compiles the template
+on every pull request and every push to `main` (job *Bicep compiles*; the
+build runs the linter as part of compiling). Locally:
 
 ```bash
 az bicep install
@@ -42,17 +44,31 @@ CIP="$(az containerapp job show -n <baseName>-cip-worker -g <resource-group> \
   --query properties.template.containers[0].image -o tsv)"
 REPORTS="$(az containerapp job show -n <baseName>-bas-reports-worker -g <resource-group> \
   --query properties.template.containers[0].image -o tsv)"
+KB="$(az containerapp job show -n <baseName>-kb-worker -g <resource-group> \
+  --query properties.template.containers[0].image -o tsv)"
 # CIP while enableCipWorker is on; REPORTS once enableBasReports is on (before
 # the jobs exist, the bas-reports image built for them - runbook.md, "Reports:
-# turning the jobs on"). Leave out a parameter whose flag is off.
+# turning the jobs on"); KB while enableKbWorker is on. Leave out a parameter
+# whose flag is off.
 
 az deployment group create \
   --subscription <subscription-id> \
   --resource-group <resource-group> \
   --template-file infra/main.bicep \
   --parameters @infra/main.parameters.json \
-  --parameters containerImage="$IMAGE" cipWorkerImage="$CIP" basReportsImage="$REPORTS"
+  --parameters containerImage="$IMAGE" cipWorkerImage="$CIP" basReportsImage="$REPORTS" \
+  --parameters kbWorkerImage="$KB"
 ```
+
+**The `KB` line was added on 2026-12-07 and has not yet been used in a real
+deployment.** Until then this block read three images, while every merge to
+`main` moves four (`deploy.yml` re-points the Knowledge Base worker too), so a
+parameters file carrying `kbWorkerImage` would roll that job back - the
+failure of 2026-11-11 again. Run `what-if` first, as always: it should show no
+change to that job's image. The change-order engine's image (`coEngineImage`)
+is different on purpose: no workflow moves it, so it lives in the parameters
+file and changes only when a person builds a new one (`runbook.md` → *The
+change-order shadow run*).
 
 That is the whole routine command. **The two `@secure()` parameters,
 `postgresAdminPassword` and `authSecret`, are omitted on a routine deployment, and
@@ -283,8 +299,8 @@ failure modes.
   `coShadowCollectCron`, and the Part D classify job on a manual trigger. The
   live tree is read as `phb-co-engine-reader` (Read only), the copy is written
   as `phb-co-engine`, both through the managed identity's federated
-  credentials; the feed alone carries the Change Orders Anthropic key, by
-  reference. Nine plain values name the two apps, the tenant, the drive, the
+  credentials; the feed and the classify job carry the Change Orders Anthropic
+  key, by reference, and the collector does not. Nine plain values name the two apps, the tenant, the drive, the
   copy's root and the two live tracker workbooks - the workbook paths are
   configuration here and spelled nowhere in code
 
@@ -379,8 +395,9 @@ removed it. `runbook.md` → *A template what-if shows the container app losing 
 secret, gaining blank variables, or changing its probes* has the record.
 
 All four exist in the production vault as of 2026-10-21, and the first three
-flags are on; `coAnthropicApiKeyInKeyVault` stays false until Phase 12 Part D
-reads the key. `FP-ANTHROPIC-API-KEY` exists and the live app has referenced it
+flags are on; `coAnthropicApiKeyInKeyVault` stays false, for good: the web app
+never reads that key. Since 2026-12-01 the classifier's jobs read it through
+their own reference, behind `enableCoShadow`. `FP-ANTHROPIC-API-KEY` exists and the live app has referenced it
 since 2026-11-05, so `fpAnthropicApiKeyInKeyVault` belongs in the parameters
 file as `true` from 2026-11-11 on. `runbook.md` → *Secrets set by hand in Key Vault* carries the
 dated status, and the commands below are for re-setting or rotating one.
@@ -431,10 +448,14 @@ independently of each other. It is wired exactly like the key above - Key Vault
 `CO_ANTHROPIC_API_KEY` when `coAnthropicApiKeyInKeyVault` is true - and it is
 deliberately **not** the SDK's default variable name, because a client built
 without an explicit key would otherwise read the BAS key silently
-(`runbook.md` → *The Change Orders Anthropic key, the same way*). Nothing reads
-it until Phase 12 Part D is built, so the flag stays false until then - the
-secret itself is already in the production vault, parked; absent,
-it disables those calls and nothing else.
+(`runbook.md` → *The Change Orders Anthropic key, the same way*). **What reads
+it is the change-order classifier** (`phb-co-engine`, Phase 12 Part D), which
+runs as Container Apps Jobs that carry the reference themselves, behind
+`enableCoShadow`. The web app has no code that reads it, so
+`coAnthropicApiKeyInKeyVault` stays false: turning it on would hand the key to
+a process with no use for it. Absent from the vault, the secret stops the
+classifier's model calls and nothing else, and it fails the deployment of
+those jobs while `enableCoShadow` is true.
 
 ```powershell
 # 1. Same vault as above.
@@ -446,7 +467,8 @@ az keyvault secret set --vault-name <vault-name> --name CO-ANTHROPIC-API-KEY --v
 # 3. Confirm it exists WITHOUT printing it.
 az keyvault secret show --vault-name <vault-name> --name CO-ANTHROPIC-API-KEY --query "{enabled:attributes.enabled, updated:attributes.updated}"
 
-# 4. Set coAnthropicApiKeyInKeyVault to true in infra/main.parameters.json and redeploy.
+# 4. Nothing to redeploy for a rotation: the jobs read the reference at each execution.
+#    Leave coAnthropicApiKeyInKeyVault false (see above).
 ```
 
 ## The Freeze Protection Anthropic key is a third key, set the same way
@@ -580,8 +602,9 @@ before Auth.js can build a callback. So the first pass is not a single command:
    the `bas_analyze` role the script creates - then redeploy with
    `basCredentialKeyInKeyVault=true`, `anthropicApiKeyInKeyVault=true` and
    `basAskDatabaseUrlInKeyVault=true`. Nothing before this step needs any of them.
-   `CO-ANTHROPIC-API-KEY` and `coAnthropicApiKeyInKeyVault=true` join this step
-   once Phase 12 Part D gives the change-order pipeline something to call with it.
+   `CO-ANTHROPIC-API-KEY` must be in the vault before `enableCoShadow` is turned
+   on, because the classifier's jobs reference it; `coAnthropicApiKeyInKeyVault`
+   stays false.
    From here on every redeploy passes the **running** image, read with the
    `az containerapp show` line under *Deploy* - step 4 has put a real one there, and
    the placeholder must never come back.

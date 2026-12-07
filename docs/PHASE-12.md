@@ -132,16 +132,18 @@ Two constraints that survive the refactor:
 ## Part C — Containerize
 
 > **Complete 2026-10-28.** The comparison acceptance bar was met on its
-> fifth run: `docs/phase-12-part-c-verification.md` is the record,
-> `docs/phase-12-part-c-plan.md` the reasoning. The "needs `Sites.Selected`"
-> framing below was wrong in a useful way — the permission gated only the
-> last step — and the plan doc says what was actually blocked. The two
-> decisions Part C left were both closed on 2026-10-28 (the plan doc's
-> *Before cutover* sections); what remains for cutover day is gathered in
+> fifth run: `docs/phase-12-part-c-verification.md` is the record. The
+> "needs `Sites.Selected`" framing below was wrong in a useful way — the
+> permission gated only the last step: the comparison against the real
+> target library, the flow-trigger check, and `rglob` against a deep real
+> tree. Containerising, the Linux differential, the `--store` seam and the
+> transport harness needed nothing from anyone. The two decisions Part C
+> left were both closed on 2026-10-28 (the two *Before cutover* sections of
+> the verification record); what remains for cutover day is gathered in
 > `docs/PHASE-14.md`.
 
 **Needs: Azure (Phase 7 complete), and `Sites.Selected` Graph permission on the
-AISandbox site — a third request to Vitis.**
+AISandbox site — a request to Vitis (`runbook.md` → *What to ask IT for* → Request 4).**
 
 Package the engine with the `GraphFileStore` implementation. Python container, same
 codebase, no logic changes.
@@ -169,8 +171,8 @@ it, because the flows are the thing that must not break.
 
 > **Complete 2026-10-29.** Six steps in two days, each its own pull request
 > and each measured against the laptop's own answers before the next began:
-> `docs/phase-12-part-d-verification.md` is the record, `docs/phase-12-part-d-plan.md`
-> the plan as approved. What the inventory predicted held — the classifier
+> `docs/phase-12-part-d-verification.md` is the record, and opens with the
+> owner's six decisions of 2026-10-28. What the inventory predicted held — the classifier
 > is the only judgment — and what it did not: most of the classifier's task
 > is a rule the spec states and is now code, with four model judgments left.
 > Three named divergences from the laptop were decided by the owner on the
@@ -284,7 +286,7 @@ period, and the disagreements are understood. **Not when it runs.**
 
 - [x] Container runs against a copy, never live — the store is confined to the root it is given and refuses `CO Managment Process` by name (2026-10-21)
 - [x] `GraphFileStore` output byte-identical to `LocalFileStore` — equivalent once time-derived bytes are normalized, the bar `docs/phase-12-part-e-equivalence.md` set; eight of eight on 2026-10-28
-- [x] Graph metadata changes verified not to affect flow triggering — observed 2026-10-28, two samples: the sentinel flows' trigger fired on app-created items for both write shapes, final names (`docs/phase-12-part-c-plan.md` → *Before cutover: the flow-trigger decision*)
+- [x] Graph metadata changes verified not to affect flow triggering — observed 2026-10-28, two samples: the sentinel flows' trigger fired on app-created items for both write shapes, final names (`docs/phase-12-part-c-verification.md` → *Before cutover: the flow-trigger decision*)
 - [x] The container cannot acquire the live lock — the lock is a file under the live folder, and the store refuses that path at every call (2026-10-21)
 
 **Part D**

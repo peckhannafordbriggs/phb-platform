@@ -5,7 +5,8 @@
 > merged; the rest of that branch had been re-applied elsewhere and this file
 > had not. Last checked against what is true now on **2026-10-28**: the
 > differ and tests on `phb-co-engine` `main` (`e36ecbb`),
-> `docs/12-ai-layer-inventory.md`, `docs/phase-12-part-c-plan.md`,
+> `docs/12-ai-layer-inventory.md`, the Part C plan (since retired into
+> `docs/phase-12-part-c-verification.md`),
 > `docs/phase-12-part-b-verification.md` and `docs/13-needs-review.md`. What
 > that check changed: Part 1's class table now matches the differ as written
 > (there is no `OOXML` class; Office files are compared by structure; more
@@ -15,7 +16,7 @@
 > and the still-open question beneath it; and Part 3 names the one sentinel a
 > shadow classifier must never write. The judgment-by-judgment bars in Part 2
 > were checked against the inventory's § 4c table and are unchanged. The
-> Part C plan's step 6 still reads *"not started"*; this file is that step.
+> This file is Part C's step 6.
 
 Written **before** any shadow run, deliberately. `PHASE-12.md`:
 
@@ -154,8 +155,8 @@ For the differ this is a listed field, normalized away, and a run that differs
 only here is equivalent. **But it must not be quietly absorbed into the
 allowlist and forgotten**, because the open question underneath it is not a
 formatting one: does anything downstream *read* those two values, or do the
-flows only trigger on the filename? The Part C plan records this as **not yet
-answered** and belonging to Part D/E, and says not to correct the `Z` before
+flows only trigger on the filename? Part C recorded this as **not yet
+answered** and belonging to Part D/E (`docs/PHASE-14.md` item 0.5), and said not to correct the `Z` before
 knowing — changing the value and the runtime timezone in the same phase makes
 the resulting diff unreadable. Until it is answered, the shift is a known
 pending risk, not a settled non-issue. Record it in every run summary rather
@@ -163,7 +164,8 @@ than filtering it out.
 
 A neighbouring question is **not** this one: whether a Power Automate
 trigger fires on a file an application-only principal wrote through Graph.
-That is the *Before cutover* section of the Part C plan — deferred by the
+That is `docs/phase-12-part-c-verification.md` → *Before cutover: the
+flow-trigger decision* — deferred by the
 owner on 2026-10-21, **observed and passed on 2026-10-28** with two samples.
 Part E could not have answered it, because a shadow run writes nothing a
 flow watches.
@@ -409,9 +411,10 @@ sustained period and the disagreements are understood. Not when it runs.**
 - `docs/PHASE-12.md` — the phase, and the instruction to write this first
 - `docs/12-ai-layer-inventory.md` § 4 — where judgment actually happens; § 7b,
   the time-derived field list; § 7c, why Office files are compared by structure
-- `docs/phase-12-part-c-plan.md` — what Part C settled: the timezone
-  measurement, the workbook rewrite on upload, and the flow-trigger check
-  (passed 2026-10-28); `docs/PHASE-14.md` is the cutover checklist
+- `docs/phase-12-part-c-verification.md` — what Part C settled: the
+  workbook rewrite on upload and the flow-trigger check (passed 2026-10-28);
+  the timezone measurement is in this file; `docs/PHASE-14.md` is the
+  cutover checklist
 - `docs/phase-12-part-b-verification.md` — the eight-CO differential and its
   classes
 - `docs/13-needs-review.md` — what a refusal looks like on the live pipeline
