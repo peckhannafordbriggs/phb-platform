@@ -539,8 +539,9 @@ corpus is about the automation; this repository's `docs/` is about the platform.
    go to `runbook.md` → *Zero admins after seeding*.
 2. **Check the BAS Collection Health screen.** It's the only part of this system where
    neglect destroys something irrecoverable. It opens only for a Building Automation
-   module admin: if you have no *Collection Health* tab, a platform admin turns on *Can
-   change settings* under Building Automation on your row in *Admin → Employees*.
+   module admin: if you have no *Collection Health* tab, a platform admin turns on
+   *Module admin: Settings and Collection Health* under Building Automation on your row
+   in *Admin → Employees*.
 3. **Read `WHY-ITS-BUILT-THIS-WAY.md` before your first change.** Most of what looks odd is
    odd on purpose.
 

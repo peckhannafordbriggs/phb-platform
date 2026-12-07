@@ -2323,9 +2323,15 @@ everyone but one sentence: an empty chart ends *…or check Collection Health*
 for an admin and *…or ask a Building Automation module admin* for anyone else
 (`NO_READINGS_NEXT_STEP`). `getDashboard`, the at-risk predicate and its
 tests are untouched; tests in six existing files sign in as a module admin
-where they assert an admin's view. **Not changed, and open: Home** - its BAS
-card still shows every BAS user the at-risk headline, and its *new data gaps*
-line still links to `/bas/health`, a 404 for a non-admin.
+where they assert an admin's view. **Home follows the same two rules, in
+`getHomeData`** (the owner's decision, same day): a non-admin's BAS card is
+`basFreshnessFigure` - the newest reading's age as the headline, *5 min* over
+*since the newest reading*, built from the age alone so it cannot word a
+risk - and the *new data gaps* line is not built for them at all; an admin's
+Home is unchanged; the page never asks who is reading. **The switch that
+grants the flag reads *Module admin: Settings and Collection Health* for
+Building Automation** (`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`) and
+*Can change settings* for every other module, as before.
 `WHY-ITS-BUILT-THIS-WAY.md` § 105; `runbook.md` → *A user says Collection
 Health is missing*; `tests/bas-collection-health-admin-only.test.tsx`.
 

@@ -35,7 +35,21 @@ import type {
   NarrowBasDashboard,
   NarrowDashboardProject,
 } from "@/lib/modules/bas/types";
-import { basFigure, newestReadingStatus } from "@/lib/home/bas-figure";
+import { basFigure, basFreshnessFigure, newestReadingStatus } from "@/lib/home/bas-figure";
+import { getHomeData, type HomeData } from "@/lib/home/service";
+import {
+  MODULE_ADMIN_OPENS,
+  MODULE_SETTINGS_SURFACES,
+  hasSettingsSurface,
+  moduleAdminLabel,
+  moduleAdminLabelNaming,
+} from "@/lib/module-settings";
+import { FigureBlock } from "@/app/(platform)/figure-block";
+import {
+  AccessPanel,
+  type AdminEmployeeRow,
+  type AdminModule,
+} from "@/app/(platform)/admin/employee-table";
 import { BasShell } from "@/app/(modules)/bas/bas-shell";
 import { CollectionHealth } from "@/app/(modules)/bas/collection-health";
 import { Dashboard, DashboardCards } from "@/app/(modules)/bas/dashboard";
@@ -81,6 +95,13 @@ import {
  *   5. AN ADMIN'S VIEW of Projects and of Collection Health is what it was.
  *   6. THE ONE SENTENCE that sent a reader to Collection Health sends a
  *      non-admin to a module admin instead, and the admin's is unchanged.
+ *   7. HOME, which showed every BAS user two of Collection Health's findings:
+ *      a non-admin's card is the newest reading's age and nothing about risk,
+ *      and the "new data gaps" line is neither shown nor sent. An admin's
+ *      Home is what it was.
+ *   8. THE SWITCH that grants the flag says what it opens for Building
+ *      Automation - Settings and Collection Health - and keeps its old words
+ *      for every other module.
  *
  * The at-risk rule itself - one predicate on every surface, hidden points
  * counted - is tests/bas-at-risk-predicate.test.ts, unchanged.
@@ -104,6 +125,21 @@ import {
  *  12. everyone reading the admin's sentence                         2
  *  13. the explorer page no longer passing the flag                  1
  *  14. a new "See Collection Health" on the Projects cards           1
+ *
+ * And twelve more for Home and the label, the same way, the same day:
+ *
+ *  15. Home's full figure for everyone                               8
+ *  16. Home's check inverted                                         9
+ *  17. the gaps line asked for without the flag                      4
+ *  18. Home decided by the platform-admin flag                       6
+ *  19. everyone a module admin on Home                               8
+ *  20. nobody a module admin on Home                                 5
+ *  21. the non-admin's figure saying "No points at risk"             7
+ *  22. no readings worded as "0 min"                                 1
+ *  23. Building Automation's entry removed from the label table      3  (+ admin-employees-ui 2)
+ *  24. the wider words on every module's switch                      2
+ *  25. the access panel back on a literal                            2  (+ admin-employees-ui 2)
+ *  26. the employee page back on a literal                           1
  */
 
 const authMock = vi.mocked(auth);
@@ -1050,5 +1086,339 @@ describe("6. what used to point at Collection Health points a non-admin at a mod
     const lines = explorer.split(/\r?\n/).filter((line) => /Collection Health|\/bas\/health/.test(line));
     expect(lines).toHaveLength(1);
     expect(lines[0]!.trim().startsWith("admin:")).toBe(true);
+  });
+});
+
+// =============================================================================
+// 7. Home
+// =============================================================================
+
+/**
+ * Home builds "since you were last here" from the frozen anchor and builds no
+ * list at all without one, so both readers are given an anchor two days old:
+ * an empty list then means "nothing to tell you", not "nothing was asked".
+ */
+async function giveAnchor(viewer: Viewer): Promise<void> {
+  const now = Date.now();
+  await testDb.employee.update({
+    where: { id: viewer.id },
+    data: { previousActiveAt: new Date(now - 48 * HOUR), lastActiveAt: new Date(now - HOUR) },
+  });
+}
+
+/** One gap DETECTED an hour ago: new to anyone last here two days ago. */
+async function recordFreshGap(): Promise<void> {
+  const now = Date.now();
+  await testDb.basDataGap.create({
+    data: {
+      pointId: fx.overduePoint,
+      gapStart: new Date(now - 30 * HOUR),
+      gapEnd: new Date(now - 26 * HOUR),
+      detectedAt: new Date(now - HOUR),
+      cause: "collector_down",
+      notes: `${PREFIX}gap`,
+    },
+  });
+}
+
+/** Every word Home could carry a Collection Health finding under. None may reach a non-admin. */
+const HOME_FINDING_WORDS = /risk|data loss|data gap|gaps recorded|\/bas\/health|alarm/i;
+
+const basCardOf = (data: HomeData) => {
+  const card = data.modules.find((m) => m.key === BAS_MODULE_KEY);
+  if (card === undefined) throw new Error("Home has no Building Automation card");
+  return card;
+};
+
+async function renderHome(): Promise<string> {
+  const Page = (await import("@/app/(platform)/page")).default;
+  return renderToStaticMarkup((await Page()) as ReactElement);
+}
+
+describe("7. Home tells a non-admin how old the newest reading is, and nothing about risk", () => {
+  beforeEach(async () => {
+    await giveAnchor(plain);
+    await giveAnchor(admin);
+    await recordFreshGap();
+  });
+
+  describe("a BAS user who is not a module admin", () => {
+    it("gets the newest reading's age as the card's figure, and the same way in", async () => {
+      const card = basCardOf(await getHomeData(plain));
+
+      expect(card.figure).toEqual({
+        state: "ok",
+        value: "5 min",
+        status: "since the newest reading",
+      });
+      // The door is the same one: Point Explorer, which they can open.
+      expect(card.href).toBe("/bas/points");
+      expect(card.action).toBe("Open point explorer");
+    });
+
+    it("is SENT no at-risk figure and no gaps line: the narrowing is the service's", async () => {
+      const data = await getHomeData(plain);
+
+      // Two points are at risk and a gap was recorded an hour ago - the admin's
+      // test below reads both off the same database - and none of it is here.
+      expect(JSON.stringify(data)).not.toMatch(HOME_FINDING_WORDS);
+
+      // The list was built (there is an anchor), and the gaps line is not in it.
+      expect(data.since).not.toBeNull();
+      expect(data.since!.map((item) => item.key)).not.toContain("gaps");
+      expect(data.since!.every((item) => item.href === null || !item.href.includes("health"))).toBe(true);
+
+      // The figure carries no alarm flag for a page to act on.
+      expect(basCardOf(data).figure).not.toHaveProperty("alarm");
+    });
+
+    it("is never told 'No points at risk' either, on a system where nothing is", async () => {
+      // Remove the two at-risk points. The admin's card now says the calm thing...
+      await testDb.basPoint.deleteMany({
+        where: { niagaraHistoryName: { in: [`${PREFIX}Overdue`, `${PREFIX}LostHidden`] } },
+      });
+      expect(basCardOf(await getHomeData(admin)).figure).toMatchObject({
+        state: "none",
+        value: "No points at risk",
+      });
+
+      // ...and the non-admin's still says only how old the data is. A health
+      // claim they could not check is not made in either direction.
+      const figure = basCardOf(await getHomeData(plain)).figure;
+      expect(figure).toEqual({ state: "ok", value: "5 min", status: "since the newest reading" });
+      expect(JSON.stringify(figure)).not.toMatch(/risk/i);
+    });
+
+    it("sees a stale building as stale: the age is the headline, in the card's largest type", async () => {
+      // The newest reading is now thirteen days old.
+      await testDb.basReading.deleteMany({ where: { point: { niagaraHistoryName: { startsWith: PREFIX } } } });
+      const healthy = await testDb.basPoint.findFirstOrThrow({
+        where: { niagaraHistoryName: `${PREFIX}Healthy` },
+        select: { pointId: true },
+      });
+      await testDb.basReading.create({
+        data: { pointId: healthy.pointId, ts: new Date(Date.now() - 13 * 24 * HOUR), valueNum: 70 },
+      });
+
+      const figure = basCardOf(await getHomeData(plain)).figure;
+      expect(figure).toEqual({ state: "ok", value: "13.0 days", status: "since the newest reading" });
+
+      const html = renderToStaticMarkup(createElement(FigureBlock, { figure }));
+      expect(html).toContain("13.0 days");
+      expect(html).toContain("text-5xl");
+      expect(html).not.toContain("home-figure-alarm");
+    });
+
+    it("is told there are no readings when there are none, never a healthy zero", async () => {
+      await testDb.basReading.deleteMany({ where: { point: { niagaraHistoryName: { startsWith: PREFIX } } } });
+
+      const figure = basCardOf(await getHomeData(plain)).figure;
+      expect(figure).toEqual({
+        state: "none",
+        value: "No readings yet",
+        status: "Nothing has been collected so far",
+      });
+    });
+
+    it("the page as drawn: the age, the way in, and no finding of Collection Health's", async () => {
+      signedInAs(PLAIN);
+      const html = await renderHome();
+
+      expect(html).toContain("Building Automation");
+      expect(html).toContain("5 min");
+      expect(html).toContain("since the newest reading");
+      expect(html).toContain('href="/bas/points"');
+
+      expect(html).not.toMatch(/at risk/i);
+      expect(html).not.toContain("home-figure-alarm");
+      expect(html).not.toMatch(/data gap/i);
+      // No dead link: the address of a screen this reader cannot open is not on the page.
+      expect(html).not.toContain("/bas/health");
+    });
+
+    it("a platform admin without the BAS flag is narrowed too: the flag is the grant's", async () => {
+      const employee = await createEmployee({ entraOid: "oid-cha-home-platform-admin", isPlatformAdmin: true });
+      await grantModule(employee.id, BAS_MODULE_KEY);
+      const viewer: Viewer = {
+        id: employee.id,
+        email: employee.email,
+        firstName: employee.firstName,
+        lastName: employee.lastName,
+        profileCompleted: true,
+        isPlatformAdmin: true,
+      };
+      await giveAnchor(viewer);
+
+      const data = await getHomeData(viewer);
+      expect(basCardOf(data).figure).toEqual({ state: "ok", value: "5 min", status: "since the newest reading" });
+      expect(data.since!.map((item) => item.key)).not.toContain("gaps");
+    });
+  });
+
+  describe("a BAS module admin", () => {
+    it("gets the card exactly as before: Collection Health's headline over the reading's age", async () => {
+      const health = await getCollectionHealth(admin, {});
+      const card = basCardOf(await getHomeData(admin));
+
+      // The fixture: Overdue and LostHidden are at risk, the hidden one counted.
+      expect(health.totals.pointsAtRisk).toBe(2);
+      expect(card.figure).toEqual(basFigure(health.totals));
+      expect(card.figure).toEqual({
+        state: "ok",
+        value: "2 points at risk of data loss",
+        status: "newest reading 5 min ago",
+        alarm: true,
+      });
+      expect(card.href).toBe("/bas/points");
+      expect(card.action).toBe("Open point explorer");
+    });
+
+    it("gets the new-gaps line, linked to Collection Health, which they can open", async () => {
+      const data = await getHomeData(admin);
+
+      expect(data.since).toContainEqual({
+        key: "gaps",
+        text: "1 new data gap recorded in Building Automation",
+        href: "/bas/health",
+      });
+    });
+
+    it("the page as drawn: the marked headline and the linked gaps line", async () => {
+      signedInAs(ADMIN);
+      const html = await renderHome();
+
+      expect(html).toContain("2 points at risk of data loss");
+      expect(html).toContain("home-figure-alarm");
+      expect(html).toContain("newest reading 5 min ago");
+      expect(html).toContain("1 new data gap recorded in Building Automation");
+      expect(html).toContain('href="/bas/health"');
+    });
+  });
+
+  it("someone with no BAS grant has no Building Automation card and no gaps line, as before", async () => {
+    const stranger = await testDb.employee.findFirstOrThrow({ where: { entraOid: NO_GRANT } });
+    const viewer: Viewer = {
+      id: stranger.id,
+      email: stranger.email,
+      firstName: stranger.firstName,
+      lastName: stranger.lastName,
+      profileCompleted: true,
+      isPlatformAdmin: false,
+    };
+    await giveAnchor(viewer);
+
+    const data = await getHomeData(viewer);
+    expect(data.modules.map((m) => m.key)).not.toContain(BAS_MODULE_KEY);
+    expect(JSON.stringify(data)).not.toMatch(HOME_FINDING_WORDS);
+  });
+
+  describe("the figure a non-admin is given cannot word a risk", () => {
+    it("takes the age and nothing else", () => {
+      // One parameter: there is no count in its arguments to turn into a claim.
+      expect(basFreshnessFigure.length).toBe(1);
+
+      for (const minutes of [null, 0.2, 5, 190, 60 * 24 * 13]) {
+        const figure = basFreshnessFigure(minutes);
+        expect(JSON.stringify(figure)).not.toMatch(/risk/i);
+        expect(figure).not.toHaveProperty("alarm");
+      }
+      expect(basFreshnessFigure(0.2)).toMatchObject({ value: "under a minute" });
+      expect(basFreshnessFigure(190)).toMatchObject({ value: "3 h 10 min" });
+    });
+
+    it("the service decides by the grant's flag, on the server, and asks for gaps only for an admin", async () => {
+      const source = withoutComments(await readFile(repo("lib/home/service.ts"), "utf8"));
+
+      // The check Settings, Collection Health and the Projects route use.
+      expect(source).toContain("hasModuleAdmin(viewer.id, BAS_MODULE_KEY)");
+      // The at-risk figure is built in one place, behind the flag.
+      expect(source.match(/basFigure\(/g)).toHaveLength(1);
+      expect(source).toMatch(/isModuleAdmin\s*\?\s*basFigure\(health\.totals\)\s*:\s*basFreshnessFigure\(/);
+      // The gaps line is asked for in one place, behind the flag.
+      expect(source.match(/newGapsSince\(/g)).toHaveLength(2); // the call and the definition
+      expect(source).toMatch(/granted\.has\(BAS_MODULE_KEY\) && basModuleAdmin\s*\?\s*newGapsSince\(/);
+
+      // The page draws what it was given and decides nothing about the reader.
+      const page = withoutComments(await readFile(repo("app/(platform)/page.tsx"), "utf8"));
+      expect(page).not.toMatch(/hasModuleAdmin|isModuleAdmin|canAdminister/);
+    });
+  });
+});
+
+// =============================================================================
+// 8. The switch that grants it says what it opens
+// =============================================================================
+
+describe("8. the module-admin control names both screens for Building Automation, and only there", () => {
+  it("Building Automation: Settings and Collection Health", () => {
+    expect(moduleAdminLabel(BAS_MODULE_KEY)).toBe("Module admin: Settings and Collection Health");
+    expect(moduleAdminLabelNaming(BAS_MODULE_KEY, "Building Automation")).toBe(
+      "Module admin for Building Automation: Settings and Collection Health",
+    );
+  });
+
+  it("every other module keeps the words it had", () => {
+    const others = [...MODULE_SETTINGS_SURFACES.keys()].filter((key) => key !== BAS_MODULE_KEY);
+    expect(others.length).toBeGreaterThan(0);
+
+    for (const key of [...others, "change-orders", "a-module-added-next-year", "constructor", "toString"]) {
+      expect(moduleAdminLabel(key), key).toBe("Can change settings");
+      expect(moduleAdminLabelNaming(key, "That Module"), key).toBe("Can change settings for That Module");
+    }
+  });
+
+  it("a module is given wider words only if it has the control at all", () => {
+    for (const key of MODULE_ADMIN_OPENS.keys()) {
+      expect(hasSettingsSurface(key), key).toBe(true);
+    }
+    expect([...MODULE_ADMIN_OPENS.keys()]).toEqual([BAS_MODULE_KEY]);
+  });
+
+  it("the access panel on Admin -> Employees draws each module's own words", () => {
+    const html = renderToStaticMarkup(
+      createElement(AccessPanel, {
+        employee: {
+          id: "00000000-0000-0000-0000-000000000001",
+          email: "pat.example@phb1899.com",
+          firstName: "Pat",
+          lastName: "Example",
+          grantedModuleKeys: ["bas", "cost-intelligence"],
+          moduleAdminKeys: ["bas"],
+        } as unknown as AdminEmployeeRow,
+        modules: [
+          { key: "bas", displayName: "Building Automation" },
+          { key: "cost-intelligence", displayName: "Cost Intelligence" },
+        ] as unknown as AdminModule[],
+        busy: false,
+        error: null,
+        onGrant: () => {},
+        onModuleAdmin: () => {},
+      }),
+    );
+
+    const cards = html.split('data-testid="admin-access-module"').slice(1);
+    expect(cards).toHaveLength(2);
+    const [bas, costIntelligence] = cards as [string, string];
+
+    expect(bas).toContain("Building Automation");
+    expect(bas).toContain("Module admin: Settings and Collection Health");
+    expect(bas).not.toContain("Can change settings");
+
+    expect(costIntelligence).toContain("Cost Intelligence");
+    expect(costIntelligence).toContain("Can change settings");
+    expect(costIntelligence).not.toContain("Collection Health");
+  });
+
+  it("both admin screens word the control from the one table", async () => {
+    const table = withoutComments(await readFile(repo("app/(platform)/admin/employee-table.tsx"), "utf8"));
+    const controls = withoutComments(
+      await readFile(repo("app/(platform)/admin/[id]/employee-controls.tsx"), "utf8"),
+    );
+
+    expect(table).toContain("moduleAdminLabel(m.key)");
+    expect(controls).toContain("moduleAdminLabelNaming(module.key, module.displayName)");
+    // Neither keeps a literal of its own that the table could drift from.
+    expect(table).not.toContain("Can change settings");
+    expect(controls).not.toContain("Can change settings");
   });
 });

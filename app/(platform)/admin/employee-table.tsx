@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState, useTransition } from "react";
 import { APP_TIME_ZONE } from "@/lib/activity/rollover";
 import { moduleAccent } from "@/lib/module-accent";
-import { hasSettingsSurface } from "@/lib/module-settings";
+import { hasSettingsSurface, moduleAdminLabel } from "@/lib/module-settings";
 import { Button, Card, Dropdown, Empty, Pill, SearchBar, Switch, Table } from "@/components/ui";
 import { BulkBar } from "./bulk-bar";
 
@@ -705,7 +705,7 @@ export function AccessPanel({
                   <Switch label="Access" checked={granted} disabled={busy} onChange={(next) => onGrant(m.key, next)} />
                   {granted && (settings || isAdmin) && (
                     <Switch
-                      label="Can change settings"
+                      label={moduleAdminLabel(m.key)}
                       description={
                         settings ? undefined : (
                           <span className="text-[var(--warning)]">This module has no settings screen. Clear this.</span>

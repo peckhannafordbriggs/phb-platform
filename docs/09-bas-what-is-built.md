@@ -312,8 +312,13 @@ the screen fetches, `/api/modules/bas/collection-health`, is wrapped by
 `withBasSettings` and refuses anybody else before it reads the query string.
 No permission, role, table or migration was added. Nothing below changed for
 a module admin. The service function `getCollectionHealth` is still called on
-the server by Home (its card and its *new data gaps* line), which this change
-left as it was - see the runbook entry.
+the server by Home, which follows the same flag (`getHomeData` in
+`lib/home/service.ts`): a module admin's *Building Automation* card and *new
+data gaps* line are as before; anyone else's card carries the newest
+reading's age and nothing about risk (`basFreshnessFigure`), and the gaps
+line is not built for them. The switch that grants the flag reads *Module
+admin: Settings and Collection Health* on Building Automation's card in
+*Admin → Employees*.
 
 In render order:
 
@@ -349,8 +354,9 @@ it explain the *UI* (gone: *refreshes every minute while this tab is open*;
 fault*). Units are symbols everywhere — °F, %, inWC — from one formatter in
 `lib/modules/bas/units.ts`, and the stored `unit` column is untouched. The
 Home tile leads with the state, *No points at risk* or *3 points at risk* in
-a maroon mark, over the newest reading's age; headroom is Collection Health's
-alone. `tests/bas-quiet-ui.test.tsx` drives every quieted element into its
+a maroon mark, over the newest reading's age (a module admin's tile only
+since 2026-12-07; anyone else's is the age alone); headroom is Collection
+Health's alone. `tests/bas-quiet-ui.test.tsx` drives every quieted element into its
 failure state and asserts the loud wording survived.
 
 **Two things here have semantics that must not drift.** Headroom over a partly

@@ -59,3 +59,30 @@ export function newestReadingStatus(minutesSinceNewestReading: number | null): s
     ? "No readings yet"
     : `newest reading ${formatMinutes(minutesSinceNewestReading)} ago`;
 }
+
+/**
+ * The Home card's figure for a BAS user who is NOT a module admin
+ * (2026-12-07): how old the newest reading is, and nothing about risk.
+ *
+ * It takes the age and nothing else, so it cannot say anything about risk:
+ * there is no count in its arguments to word. The headline is the age itself -
+ * "4 min" over "since the newest reading", the name Collection Health's own
+ * tile gives the same number - so a building that stopped reporting reads
+ * "13.0 days" in the card's largest type. That is what keeps the rule that a
+ * card may never look calmer than the screen behind it: the card makes no
+ * health claim at all, and the one fact it states is the one a stale building
+ * cannot hide. It never says "No points at risk" - a reader who cannot open
+ * Collection Health could not check it.
+ *
+ * `null` is no readings at all, said as such and never as a healthy zero.
+ */
+export function basFreshnessFigure(minutesSinceNewestReading: number | null): Figure {
+  if (minutesSinceNewestReading === null) {
+    return { state: "none", value: "No readings yet", status: "Nothing has been collected so far" };
+  }
+  return {
+    state: "ok",
+    value: formatMinutes(minutesSinceNewestReading),
+    status: "since the newest reading",
+  };
+}

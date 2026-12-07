@@ -5161,7 +5161,7 @@ counts seven columns.
 ## 105 · Collection Health is the module admins' screen; everyone else keeps the newest reading's age and Point Explorer, and is never told "no points at risk"
 
 **What.** On 2026-12-07 Collection Health became a screen for Building
-Automation module admins only. Four things, all in this repository, no
+Automation module admins only. Six things, all in this repository, no
 migration:
 
 - the tab is `adminOnly` in `app/(modules)/bas/tabs.ts`, offered by the flag
@@ -5173,7 +5173,16 @@ migration:
 - the Projects route answers in two shapes: the cards as they were for a
   module admin, and `narrowDashboard`'s for every other BAS user - the
   project's name, its building and JACE counts and the age of its newest
-  reading, and no figure that counts a risk state.
+  reading, and no figure that counts a risk state;
+- Home, which showed two of the screen's findings to every BAS user, follows
+  the same two rules (`lib/home/service.ts`): a module admin's *Building
+  Automation* card and *new data gaps* line are what they were, and anyone
+  else's card is the newest reading's age and nothing about risk, with no
+  gaps line built for them at all;
+- the switch that grants the flag says what it opens: for Building Automation
+  it reads *Module admin: Settings and Collection Health*
+  (`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`), and for every other
+  module *Can change settings*, as before.
 
 One sentence was reworded by reader: Point Explorer's empty chart ends *…or
 check Collection Health* for a module admin and *…or ask a Building
@@ -5203,6 +5212,7 @@ without Settings.
 | Where | What a BAS user who is not a module admin has |
 |---|---|
 | Projects | Each project's name, *newest reading N ago*, *N buildings · N JACEs* |
+| Home | The *Building Automation* card: the newest reading's age as its figure (*5 min* over *since the newest reading*) and the way in to Point Explorer. No at-risk headline and no *new data gaps* line |
 | Point Explorer | All of it, unchanged: the four tiles including *Data health*, the breaks in the line and their list, the gaps marked on the chart, the *Known data gaps* card |
 | Reports, Analyze | Unchanged |
 
@@ -5283,20 +5293,60 @@ no assertion loosened, and each has a counterpart in
 `tests/bas-collection-health-admin-only.test.tsx` asserting what the plain
 user gets instead.
 
-**Left as it was: Home.** Home's *Building Automation* card shows every BAS
-user the at-risk headline, and Home's *N new data gaps recorded in Building
-Automation* line links to `/bas/health` - which for anyone but a module admin
-is now the not-found page. Both call the service on the server
-(`lib/home/service.ts`), so the gated route does not touch them. Home is not
-part of the Building Automation interface, and the instruction for this
-change was to report a screen like that rather than choose its treatment, so
-it was reported with the pull request and written into the runbook entry.
-Until it is decided, the Home card is the one place a non-admin is still
-shown the figure, and that line is a dead link for them.
+**Home, by the same two rules.** Home is not part of the Building Automation
+interface, and it was the one screen outside the module that showed
+Collection Health's findings: the at-risk headline on the *Building
+Automation* card, and the line *N new data gaps recorded in Building
+Automation*, which linked to `/bas/health`. Both call the service on the
+server, so gating the route did not touch them. It was found while building
+the rest, reported instead of guessed at, and decided by the owner the same
+day: the same two rules.
 
-**What breaks if you undo it.** Fourteen mutations were run and every one
-failed a named test; the record is at the top of
-`tests/bas-collection-health-admin-only.test.tsx`. Take `adminOnly` off the
+- *The card.* `getHomeData` asks `hasModuleAdmin` once - the check Settings,
+  Collection Health and the Projects route use - and a non-admin's card is
+  built by `basFreshnessFigure`, which takes the newest reading's age and
+  nothing else. It has no count in its arguments, so it cannot word a risk:
+  neither *3 points at risk* nor *No points at risk*. The age is the card's
+  headline, in its largest type, over *since the newest reading* - the name
+  Collection Health's own tile gives the same number. On Projects the age is
+  the small line because the project's name is the headline; on Home the
+  figure IS the headline, so a building that stopped reporting reads *13.0
+  days* as the biggest thing on the card. No reading at all is *No readings
+  yet*, never a zero.
+- *The gaps line.* It counts rows of a Collection Health table and links to
+  that screen. For a non-admin `newGapsSince` is not called: the line is not
+  hidden, it does not exist in their `HomeData`, and there is no dead link.
+  The gaps for a point are still on Point Explorer's *Known data gaps* card.
+- *An admin's Home is what it was*, held by a test that compares the card
+  with `basFigure` over Collection Health's own totals.
+
+The narrowing is in the service, not the page. The page draws the `HomeData`
+it is given and never asks who is reading; a test fails if it starts to.
+
+**Why the switch's label changed for one module.** The flag is one column on
+the grant, and the admin screens called it *Can change settings* for every
+module, which was the whole truth while a settings screen was all it opened.
+For Building Automation it now opens an operator's screen as well, and a
+switch that says "settings" while granting that under-describes a permission
+to the person granting it. The control is drawn by shared code but once per
+module, with the module's key in hand, so the wording could change for
+Building Automation alone: the module declares what the flag opens beside
+the declaration of its settings route, and both admin screens word the
+control from that - *Module admin: Settings and Collection Health* in the
+access panel, *Module admin for Building Automation: Settings and Collection
+Health* on the employee's page. A module with no entry keeps *Can change
+settings* exactly, so Cost Intelligence and Knowledge Base did not move.
+Wording only: nothing reads the table to grant or refuse.
+
+**What breaks if you undo it.** Twenty-six mutations were run - fourteen for
+the module, twelve for Home and the label - and every one failed a named
+test; the record is at the top of
+`tests/bas-collection-health-admin-only.test.tsx`. Give Home's full figure to
+everyone, invert its check, decide it from the platform-admin flag, or ask
+for the gaps line without the flag, and a non-admin's `HomeData` carries a
+risk word or a link to `/bas/health` and the test that searches it fails.
+Let the non-admin's figure say *No points at risk*, or turn no readings into
+*0 min*, and the figure's own tests fail. Take `adminOnly` off the
 tab and the rendered bar test finds the label in a non-admin's markup. Put
 the page or the route back on the grant alone and a plain BAS user reads the
 whole screen, or its whole payload - the page and route tests fail, and so

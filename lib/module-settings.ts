@@ -78,3 +78,45 @@ export function moduleSettingsHref(moduleKey: string): string | null {
 export function hasSettingsSurface(moduleKey: string): boolean {
   return moduleSettingsHref(moduleKey) !== null;
 }
+
+/**
+ * What the module-admin flag opens, for a module where it opens MORE than the
+ * settings screen (2026-12-07).
+ *
+ * The flag is one column on the grant and the admin screen has always called
+ * it "Can change settings", which was the whole truth while a settings screen
+ * was all it reached. For Building Automation it now also opens Collection
+ * Health, and a switch that says "settings" while granting an operator's
+ * screen is a label that under-describes a permission. So the module says what
+ * the flag opens, here, beside the declaration of its settings route, and the
+ * two admin screens word the control from it.
+ *
+ * A module with no entry keeps the old words exactly - Cost Intelligence and
+ * Knowledge Base are unchanged. Wording only: nothing here grants, withholds
+ * or is consulted by a guard.
+ */
+export const MODULE_ADMIN_OPENS: ReadonlyMap<string, string> = new Map([
+  ["bas", "Settings and Collection Health"],
+]);
+
+/**
+ * The words on the module-admin control inside a card that already names the
+ * module: "Can change settings", or "Module admin: Settings and Collection
+ * Health".
+ */
+export function moduleAdminLabel(moduleKey: string): string {
+  const opens = MODULE_ADMIN_OPENS.get(moduleKey);
+  return opens === undefined ? "Can change settings" : `Module admin: ${opens}`;
+}
+
+/**
+ * The same control where the module has to be named in the label itself:
+ * "Can change settings for Cost Intelligence", or "Module admin for Building
+ * Automation: Settings and Collection Health".
+ */
+export function moduleAdminLabelNaming(moduleKey: string, displayName: string): string {
+  const opens = MODULE_ADMIN_OPENS.get(moduleKey);
+  return opens === undefined
+    ? `Can change settings for ${displayName}`
+    : `Module admin for ${displayName}: ${opens}`;
+}

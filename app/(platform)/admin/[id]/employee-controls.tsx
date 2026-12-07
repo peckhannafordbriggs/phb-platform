@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { hasSettingsSurface } from "@/lib/module-settings";
+import { hasSettingsSurface, moduleAdminLabelNaming } from "@/lib/module-settings";
 
 /**
  * Convenience controls. Every guardrail they express - no self-demotion, no
@@ -108,8 +108,10 @@ export function EmployeeControls({
 
                   {/*
                     Administrator of this ONE module - for Building Automation,
-                    the Settings tab. Not the platform admin flag below, which is
-                    a much larger thing.
+                    the Settings tab and, since 2026-12-07, Collection Health,
+                    which is why its label says both (moduleAdminLabelNaming).
+                    Not the platform admin flag below, which is a much larger
+                    thing.
 
                     Only offered once access is granted. The server refuses it
                     outright without a grant, because "administrator of a module
@@ -139,10 +141,10 @@ export function EmployeeControls({
                         onChange={() => setAdmin(module.key, !isAdmin)}
                       />
                       {hasSettingsSurface(module.key) ? (
-                        <>Can change settings for {module.displayName}</>
+                        <>{moduleAdminLabelNaming(module.key, module.displayName)}</>
                       ) : (
                         <>
-                          Can change settings for {module.displayName} —{" "}
+                          {moduleAdminLabelNaming(module.key, module.displayName)} —{" "}
                           <span className="text-[var(--warning)]">
                             this module has no settings screen. Clear this.
                           </span>

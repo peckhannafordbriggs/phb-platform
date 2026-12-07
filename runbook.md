@@ -6465,7 +6465,9 @@ named until the row is expanded. The column sorts by that count.
 the only place on the list that names a specific grant: every active module
 as a card, **granted ones first** and the rest after in the registry's order,
 each with the module's diamond in its colour, its full name, a switch for the
-grant and, once granted, a switch for *Can change settings*. The switches
+grant and, once granted, a switch for *Can change settings* (worded *Module
+admin: Settings and Collection Health* on Building Automation's card since
+2026-12-07 - the same flag, named for both screens it opens there). The switches
 call the employee page's own routes - `POST`/`DELETE …/grants`, `PUT
 …/grants/<module>/admin` - so the audit rows are `grant.added`,
 `grant.removed`, `grant.admin_added`, `grant.admin_removed` exactly as from
@@ -6568,6 +6570,10 @@ for any directory under `app/(modules)/` whose key appears in no migration, and
 its message names the document.
 
 ## The "Can change settings" checkbox is missing for a module
+
+(On Building Automation the same control has read *Module admin: Settings and
+Collection Health* since 2026-12-07 - see *A user says Collection Health is
+missing*. Everything below applies to it under either wording.)
 
 **It is missing on purpose for every module except Building Automation.** The
 checkbox grants `is_module_admin`, which gates a module's settings screen. Change
@@ -10778,7 +10784,12 @@ Projects tab and a middle-click opens a tab.
   the building and JACE counts, and no *No points at risk* / *N points at
   risk of data loss* line, while a colleague's cards have one;
 - on Point Explorer an empty chart ends *…or ask a Building Automation module
-  admin* where a colleague reads *…or check Collection Health*.
+  admin* where a colleague reads *…or check Collection Health*;
+- on Home their *Building Automation* card reads an age - *5 min* over *since
+  the newest reading* - where a colleague's reads *No points at risk* or *N
+  points at risk of data loss* in a maroon box, and they have no *N new data
+  gaps recorded in Building Automation* line under *Since you were last
+  here*.
 
 **Cause.** Not a fault. Since 2026-12-07 Collection Health is for **Building
 Automation module admins only**. It is an operator's screen - collector runs,
@@ -10796,11 +10807,24 @@ Three things enforce it, and only the first is cosmetic:
 | The page | `requireModuleAdmin` in `app/(modules)/bas/health/page.tsx` | the same 404 as on `/bas/settings` |
 | The data | `withBasSettings` on `/api/modules/bas/collection-health` | 404, before the query string is read |
 
+Two other screens showed the same findings and follow the same flag, each
+decided on the server so that nothing is sent and then hidden: the Projects
+cards (`narrowDashboard`, chosen in `app/api/modules/bas/dashboard/route.ts`)
+and Home (`getHomeData` in `lib/home/service.ts`).
+
 **Fix, if the person should have it.** *Admin → Employees*, expand the
-person's row, and under *Building Automation* turn on **Can change
-settings**. It takes effect on their next page load; there is nothing to
-restart and they do not need to sign out. It is audited like any other grant
-change, and it gives them the Settings tab too.
+person's row, and under *Building Automation* turn on **Module admin:
+Settings and Collection Health**. On the person's own page the same control
+is the checkbox *Module admin for Building Automation: Settings and
+Collection Health*. It takes effect on their next page load; there is nothing
+to restart and they do not need to sign out. It is audited like any other
+grant change (`grant.admin_added`), and it gives them the Settings tab too -
+there is no way to give one without the other.
+
+The switch was labelled *Can change settings* until 2026-12-07 and still is
+for every other module; only Building Automation's wording changed, because
+only there does the flag open more than a settings screen
+(`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`).
 
 To see who has it today:
 
@@ -10818,13 +10842,14 @@ can still tell, and this is what to point them at:
 | Question | Where a non-admin reads it |
 |---|---|
 | Is this project's data arriving? | The Projects card: *newest reading N ago*. A collector that has stopped shows as an age that keeps growing - *newest reading 13.0 days ago* - on every card |
+| Is anything arriving at all? | Home → the *Building Automation* card: the age of the newest reading across their buildings, as the card's big figure - *5 min*, or *13.0 days* when collection has stopped. *No readings yet* means the database holds none |
 | Is this point reporting? | Point Explorer → the *Data health* tile: how often it reports, the share of the period missing, the station's history |
 | Where are the holes in this trend? | Point Explorer: the line breaks at each one, the breaks are listed under the chart, the gaps are marked on it |
 | What did we fail to collect? | Point Explorer → the *Known data gaps* card |
 
-What they are no longer shown anywhere in the module: the count of points at
-risk of data loss, the count whose history size is unknown, collector runs,
-and the three checks. A report's *Data Health* section is unchanged and still
+What they are no longer shown anywhere on the platform: the count of points
+at risk of data loss, the count whose history size is unknown, collector
+runs, newly recorded gaps as a count, and the three checks. A report's *Data Health* section is unchanged and still
 says what it says to whoever can read the report.
 
 **"The admin's card says 2 points at risk and mine says nothing."** By
@@ -10840,24 +10865,32 @@ the flag is read from the database on every request, so a stale session is
 not the cause. Then check the module row: a module whose `modules.status` is
 `hidden` answers everybody 404, admins included.
 
-**Known, and not changed by this (2026-12-07): Home.** Home is outside the
-Building Automation module and was left as it was, pending the owner's
-decision:
+**Home, for the same two kinds of reader (decided 2026-12-07).** Home is
+outside the Building Automation module and showed two of Collection Health's
+findings to every BAS user. Both now follow the flag, in
+`lib/home/service.ts`:
 
-- Home's *Building Automation* card still shows every BAS user the at-risk
-  headline (*No points at risk* / *N points at risk of data loss*) over the
-  newest reading's age. It comes from the same service call
-  (`basCardFor` in `lib/home/service.ts`), on the server; the gated route is
-  not involved.
-- Home's *since you were last here* line *N new data gaps recorded in
-  Building Automation* still links to `/bas/health` (`newGapsSince`, same
-  file). **For anyone but a module admin that link now opens the not-found
-  page.** If somebody reports exactly that, this is why; the gaps themselves
-  are on Point Explorer's *Known data gaps* card for the point concerned.
+| On Home | A module admin | Anyone else with Building Automation |
+|---|---|---|
+| The *Building Automation* card | *No points at risk*, or *N points at risk of data loss* in a maroon box, over *newest reading N ago* - as before | The newest reading's age as the figure (*5 min*) over *since the newest reading*. Nothing about risk, in either direction |
+| *N new data gaps recorded in Building Automation*, under *Since you were last here* | Shown, linked to `/bas/health` - as before | Not built for them: not on the page and not in the data, so there is no link to a page they cannot open |
+
+The card opens Point Explorer for both. **"My Home card shows a time and my
+colleague's shows points at risk"** is this, and the two are not disagreeing.
+**"The gaps line disappeared from my Home"** is this too if the person is not
+a module admin; the gaps for a point are on Point Explorer's *Known data
+gaps* card. If a module admin's Home shows the age-only card, check the
+grant row with the query above - Home reads the flag from the database on
+every load.
 
 `WHY-ITS-BUILT-THIS-WAY.md` § 105; `tests/bas-collection-health-admin-only.test.tsx`.
 
 ## The Home tile says "N points at risk" in a maroon box, and Collection Health should agree
+
+**For Building Automation module admins only since 2026-12-07.** Anyone else
+with the module sees the newest reading's age on this card and no at-risk
+figure at all - *A user says Collection Health is missing* → *Home*. The rest
+of this entry is about a module admin's card.
 
 **Symptom.** The Building Automation card on Home reads *3 points at risk*
 inside a maroon box, over a small line such as *newest reading 2 min ago*.
