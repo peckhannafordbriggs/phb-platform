@@ -7617,13 +7617,16 @@ its message names the document.
 
 ## The "Can change settings" checkbox is missing for a module
 
-**It is offered only for a module that has a settings screen** - Building
-Automation, Cost Intelligence and Knowledge Base today, the three declared in
-`lib/module-settings.ts` - and is missing on purpose for Change Orders and
-Freeze Protection. The
+**It is missing on purpose for every module except Building Automation.** The
 checkbox grants `is_module_admin`, which gates a module's settings screen. Change
 Orders has no settings screen — it is configured in Exchange and in the Power
 Automate flows — so the permission would have led to a page that does not exist.
+
+**Three modules have it today, not one** (read 2026-12-07): Building
+Automation, Cost Intelligence and Knowledge Base, the three keys of
+`MODULE_SETTINGS_SURFACES` in `lib/module-settings.ts`. The sentence above was
+written when Building Automation was the only one. The checkbox is missing on
+purpose for Change Orders and Freeze Protection.
 
 **A module gets the checkbox by declaring a settings route** in
 `lib/module-settings.ts`, one line, in the same pull request that adds the page.
