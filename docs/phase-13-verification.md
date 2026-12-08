@@ -84,8 +84,11 @@ those two** and nothing else. **[observed]**
 The `Executions` metric on `Microsoft.App/jobs` (with a `state` dimension)
 exists and was **not** used for silence: a metric rule does not fire on
 missing data, and a job that never ran emits no data point, which is the
-case the silence rule exists for. The log query returns one row whatever
-happened, so "no rows" can never read as "nothing missed". **[decision]**
+case the silence rule exists for. The log query counts completions with an
+aggregate that exists whatever happened - a job that logged nothing counts
+0 - so a job that never ran is seen and not merely absent. **[decision]**
+(As first written the query printed one row with `missed` 1 or 0. Its shape
+changed on 2026-12-08 and its logic did not: § 7.)
 
 ---
 
@@ -95,7 +98,8 @@ happened, so "no rows" can never read as "nothing missed". **[decision]**
 `jobSilentQuery` and `jobFailedQuery` out of `infra/main.bicep`, substituted
 the placeholders the way the `replace()` chain does, and ran each against the
 live workspace over a two-day timespan (the rule's `windowSize`). **[observed,
-2026-11-02 15:32 UTC, a Monday]**
+2026-11-02 15:32 UTC, a Monday]** The columns below are the silence query's
+as it was written that day; § 7 has its present form.
 
 | Rendered for | `missed` | `completedRuns` | `checkedNow` | Why that is right |
 |---|---|---|---|---|
@@ -173,8 +177,8 @@ fifteen minutes fires on the first and not on the second.
 **Made here [decision], each reversible by a parameter or a line:**
 
 1. **Silence is the absence of `Completed`, not the presence of anything
-   else** - the one row the query always returns says whether a completed
-   execution was due and missing. (`docs/PHASE-13.md` → *Alert on absence of
+   else** - the query returns a row exactly when a completed execution was
+   due and missing. (`docs/PHASE-13.md` → *Alert on absence of
    success, not presence of failure*.)
 2. **One failure rule per job, not one rule for all jobs with a dimension
    split**, so that the email subject names the job as PHASE-13 asks; the
@@ -288,8 +292,8 @@ Three facts beside the table. **`DeadlineExceeded` appears nowhere** in the
 thirty days, so it is still the one reason string taken from documentation
 (§ 2). **A finished execution logs `Completed` twice**, about two and a half
 minutes apart - first the execution's line, then the replica's, the two
-shapes of § 2 - so `completedRuns` in a silence rule's row is twice the
-number of executions; the rule asks only whether it is zero. And **two jobs
+shapes of § 2 - so the silence query's `completedRuns` counts two for each
+execution; the rule asks only whether it is zero. And **two jobs
 in the log are not in the template** (`co-readerprobe`, `co-trackerread`,
 made by hand in November; the second failed twice): they have no rule,
 because the lists are built from the template's flags, and a job made by
@@ -301,7 +305,7 @@ hand is watched by whoever made it.
 fifteen minutes against the `Completed` rows above - the rule's own
 frequency. It is a replay of the logic, not of Azure evaluating the rule.
 
-| Rule | Replayed over | Evaluations | Read `missed` at | Reading |
+| Rule | Replayed over | Evaluations | Read a missed run at | Reading |
 |---|---|---|---|---|
 | `db-backup`, 26 h, every hour of every day | 2026-12-05 00:00 to 12-08 13:15, since the fix | 342 | 0 | quiet while the job is healthy |
 | the same | 2026-11-24 00:00 to 12-04 20:00, the failed nights | 1,041 | 1,041 | the job had completed nothing: an email every six hours from the day it was turned on |
@@ -326,7 +330,7 @@ All seventeen log queries, rendered from the merged template with the
 production names and the template's defaults, run against the live
 workspace over each rule's own window (2026-12-08 13:52 UTC, a Tuesday):
 nine failure queries and three scaler queries returned no row; the silence
-queries returned one row each -
+queries, in the form they had at that minute, returned one row each -
 
 | Rendered for | `missed` | `completedRuns` | `checkedNow` |
 |---|---|---|---|
@@ -341,15 +345,74 @@ silence of a check job that does not exist yet. That is the forced-silence
 test, and why it is run with the job's schedule parked (`runbook.md` →
 *Testing the alerts*).
 
+### The silence query, rewritten to start from its table (same day)
+
+**Why.** The query above was `let` statements ending in `print missed =
+...`, with `missed` as the rule's measure. Microsoft's guidance for alert
+queries says they "should always start with a table"; the pages on writing
+and troubleshooting log alert rules say nothing either way about `print`;
+and the one check that looked like evidence was not. `az deployment group
+validate` had answered `Succeeded` for this template with the alert
+parameters on - and answered `Succeeded` again, forty-nine resources
+validated, for a copy whose silence query had an unbalanced parenthesis.
+**ARM's preflight does not read a rule's query**, so a deployment is the
+first thing that does, and the first deployment is the one the two
+acceptance tests ride on. The query was changed to the shape the guidance
+describes instead of finding out then. **[observed: the validate result.
+Inferred: nothing about whether the first form would have been refused.]**
+
+**What changed, and what did not.** The query starts from
+`ContainerAppSystemLogs_CL`, takes its lookback as a literal in `ago()`,
+counts completions with a `summarize` that has no `by`, and keeps the row
+only where the first form said `missed` 1; the rule counts rows above zero,
+as the failure rule does, and has no measure column. The band, the weekday
+test on the start of the lookback, the lookbacks and every parameter are
+the same expressions.
+
+**Both forms, the same moment, the live workspace** (2026-12-08 14:14 UTC,
+hour 14, each over the rule's two-day window). The table-first form must
+return its one row exactly where the first form reads `missed` 1, and no
+row everywhere else:
+
+| Rendered for | First form: `missed`, `completedRuns`, `checkedNow` | Table-first form |
+|---|---|---|
+| `bas-reports-sched`, 1 h, always | 0, 12, true | no row |
+| `db-backup`, 26 h, always | 0, 2, true | no row |
+| `bas-collector-check`, 3 h, always | **1**, 0, true | **one row** |
+| `co-shadow-feed`, 2 h, 14-23, weekdays | 0, 4, true | no row |
+| `co-shadow-collect`, 8 h, 21-06, weekdays | 0, 0, false | no row |
+| forced: nothing logged, band 14-14 (holds the hour) | **1**, 0, true | **one row** |
+| forced: nothing logged, band 15-16 (does not) | 0, 0, false | no row |
+| forced: nothing logged, band 14-13 (wraps, holds the hour) | **1**, 0, true | **one row** |
+| forced: nothing logged, band 16-12 (wraps, does not) | 0, 0, false | no row |
+| forced: nothing logged, weekdays only, 3 h (starts Tuesday) | **1**, 0, true | **one row** |
+| forced: nothing logged, weekdays only, 47 h (starts Sunday) | 0, 0, false | no row |
+| forced: completions present, band 14-13 (wraps, holds the hour) | 0, 12, true | no row |
+| forced: completions present, weekdays only, 1 h | 0, 12, true | no row |
+
+Thirteen pairs, no disagreement. "Nothing logged" is the collector check
+job, which is in the template and has never existed, so the workspace holds
+no line for it at all: the case a `summarize` with a `by`, or a plain row
+count, would answer with no row. Each row returned carried
+`completedRuns` 0, the hour, and the start of the lookback.
+
+**Rendered again from the committed template** (14:22 UTC): nine failure
+queries and three scaler queries, no row; four silence queries, no row; the
+collector check's, one row - the same single rule that would fire.
+
 ### The template and the tests
 
 `az bicep build` and `lint` clean. `tests/deploy-guards.test.ts` and
 `tests/db-backup-script.test.ts`: 159 tests pass, the collector check run
 for real against `main`'s rewritten `backup.sh`, whose parser it sources.
-Five mutations of the template each fail exactly one Phase 13 test: the
+Eleven mutations of the template each fail exactly one Phase 13 test: the
 Knowledge Base worker out of the failure list, the Reports scheduler out of
 the silence list, the Reports worker out of the scaler list, the collector's
-band back to 7, a job given a literal name again.
+band back to 7, a job given a literal name again; and, for the silence
+query, a `by` on its count, the row kept whether or not a run was missed,
+the weekday decided on now, a `let` in front of the table, the lookback
+computed instead of written as a literal, and the rule back to a measure
+column.
 
 A read-only `what-if` against production, with the owner's parameters file
 as it stood and the four test parameters on the command line (`enableAlerts`,
@@ -365,12 +428,17 @@ resource deleted, nothing changed under the app or any existing job.
 Section 4 stands, less its second item: nothing is deployed, no rule has
 fired, no email has been seen, and the two acceptance boxes are open. The
 replay does not model the minutes a log row takes to reach the workspace; a
-row that arrives late can only make a silence rule read `missed` where the
+row that arrives late can only make a silence rule read a missed run where the
 replay did not, and the feed's lookback holds about an hour of slack after
 each run against that. The scaler threshold is one half hour of evidence.
 And the forced-failure command in the runbook is the shape Azure's REST
 reference gives for starting an execution with its template replaced; it
-had not been run against this environment.
+had not been run against this environment. Nor has Azure been seen to
+accept one of these rules: the queries run against the workspace through
+the query API, the template compiles and validates, and neither is the
+alert service reading a rule. The first deployment with `enableAlerts` on
+is the first time it does, and a rule refused there fails that deployment
+at the rule, with every resource created before it left in place.
 
 ---
 

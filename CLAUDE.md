@@ -2344,10 +2344,12 @@ false): one action group emailing `alertContactEmails` (**a shared mailbox
 or a group, never a person**; the template refuses an empty list with
 `fail()`), a **failure rule per job** (`PHB job failed - <job>`: the
 execution logged `BackoffLimitExceeded` or `DeadlineExceeded`), a **silence
-rule per scheduled job** (`PHB job silent - <job>`: a query that always
-returns one row saying whether a `Completed` execution was due and absent,
-the weekday decided on the start of the lookback so a band wrapping midnight
-asks about Friday on a Monday morning), a **scaler rule per event-driven
+rule per scheduled job** (`PHB job silent - <job>`: a query that starts
+from the log table and returns a row only when a `Completed` execution was
+due and absent - counted with a `summarize` that has no `by`, so a job that
+logged nothing still counts 0 - the weekday decided on the start of the
+lookback so a band wrapping midnight still asks about Friday night on a
+Saturday morning), a **scaler rule per event-driven
 job** (`KEDAScalerFailed`: queued work that never starts), and three metric
 rules (`is_db_alive`, `storage_percent`, `Requests` 5xx). **The BAS
 collector's alert is a job**, `<baseName>-bas-collector-check` behind

@@ -2683,17 +2683,39 @@ describe("Phase 13 Part B: every job has a failure rule, every scheduled job a s
     expect(silent).toMatch(/Reason_s == 'Completed'/);
     expect(silent).toMatch(/isnotempty\(ExecutionName_s\)/);
     expect(silent).toMatch(/JobName_s == '__JOB__'/);
-    // one row, always: `missed` is the measure, so "no rows" can never read as "nothing missed"
-    expect(silent).toMatch(/^print missed = iff\(weekday and inBand and completed == 0, 1, 0\)/m);
+    // An alert query starts from its table: Azure's guidance, and nothing short of the
+    // deployment can show another shape is accepted - ARM's preflight does not read the query.
+    const silentLines = silent.trim().split("\n");
+    expect(silentLines[0]).toBe("ContainerAppSystemLogs_CL");
+    for (const line of silentLines.slice(1)) expect(line, line).toMatch(/^\| /);
+    expect(silent).not.toMatch(/\b(let|print|union|search|datatable|toscalar)\b/);
+    // ago() takes a literal in an alert query, so the hours are substituted and never computed
+    expect(silentLines[1]).toBe("| where TimeGenerated > ago(__HOURS__h)");
+    expect(silent).not.toMatch(/ago\((?!__HOURS__h\))/);
+    // The count that always exists: a summarize with no `by` returns one row, 0 included, so a
+    // job that logged nothing is counted and not absent...
+    const summarize = silentLines.indexOf("| summarize completedRuns = count()");
+    expect(summarize).toBeGreaterThan(0);
+    expect(silentLines.filter((line) => /\bsummarize\b/.test(line))).toHaveLength(1);
+    // ...and the row survives only when a run was due and none completed: the rule fires on a
+    // row that says so, never on how Azure reads an empty result.
+    const kept = silentLines.indexOf("| where weekday and inBand and completedRuns == 0");
+    expect(kept).toBeGreaterThan(summarize);
+    expect(silentLines.slice(summarize + 1, kept).every((line) => line.startsWith("| extend "))).toBe(true);
+    expect(silentLines.slice(kept + 1)).toEqual(["| project lookbackFrom, hourNow, completedRuns"]);
     for (const p of ["__HOURS__", "__FROM__", "__TO__", "__WEEKDAYS__"]) expect(silent).toContain(p);
     // the weekday is decided on the START of the lookback, not on now
-    expect(silent).toMatch(/dayofweek\(due\) between \(1d \.\. 5d\)/);
-    expect(silent).toMatch(/let due = now\(\) - 1h \* lookbackHours;/);
+    expect(silent).toMatch(/lookbackFrom = ago\(__HOURS__h\)/);
+    expect(silent).toMatch(/weekday = not\(__WEEKDAYS__\) or \(dayofweek\(lookbackFrom\) between \(1d \.\. 5d\)\)/);
     // a band may wrap midnight
-    expect(silent).toMatch(/iff\(fromHour <= toHour, h >= fromHour and h <= toHour, h >= fromHour or h <= toHour\)/);
+    expect(silent).toMatch(/hourNow = hourofday\(now\(\)\)/);
+    expect(silent).toMatch(
+      /inBand = iff\(__FROM__ <= __TO__, hourNow >= __FROM__ and hourNow <= __TO__, hourNow >= __FROM__ or hourNow <= __TO__\)/,
+    );
     const silentRule = resourceBlock(code, "jobSilentAlerts");
-    expect(silentRule).toMatch(/metricMeasureColumn: 'missed'/);
-    expect(silentRule).toMatch(/timeAggregation: 'Total'/);
+    // rows counted, above zero: the failure rule's own shape, and no measure column
+    expect(silentRule).toMatch(/timeAggregation: 'Count'/);
+    expect(silentRule).not.toMatch(/metricMeasureColumn/);
     expect(silentRule).toMatch(/operator: 'GreaterThan'\s*\n\s*threshold: 0/);
     expect(silentRule).toMatch(/windowSize: 'P2D'/);
     expect(silentRule).toMatch(/replace\(replace\(replace\(replace\(replace\(jobSilentQuery, '__JOB__', item\.job\), '__HOURS__', string\(item\.hours\)\), '__FROM__', string\(item\.fromHour\)\), '__TO__', string\(item\.toHour\)\), '__WEEKDAYS__', item\.weekdaysOnly \? 'true' : 'false'\)/);

@@ -2828,14 +2828,26 @@ resource jobFailedAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [
 // --- Log rules: every SCHEDULED job gets a silence rule -------------------------
 //
 // The deliverable (docs/PHASE-13.md, "Notes for the implementer"). The query
-// returns exactly one row with `missed` 1 or 0, so that "no rows" can never be
-// mistaken for "nothing missed": a run is missed when the check is live (the
-// hour is in the band, and the start of the lookback was a weekday if the
-// job runs on weekdays only) and no execution of the job completed inside
-// the lookback. The lookback is counted from now, the weekday from the
-// start of the lookback, so a band that wraps midnight on a Monday morning
-// asks about Friday, not Sunday. Each rule looks back two days, the most a
-// log rule may, and the lookback inside the query is the parameter.
+// starts from the log table, as Azure asks of an alert query, and counts the
+// job's completed executions inside the lookback with a `summarize` that has
+// no `by`: that returns one row, holding 0, even for a job that has logged
+// nothing at all. The row is kept only when a run was missed - the check is
+// live (the hour is in the band, and the start of the lookback was a weekday
+// if the job runs on weekdays only) and the count is 0. So the rule fires on
+// a row that says "due and absent" and never depends on how Azure reads an
+// empty result, and "nothing was due" is decided inside the query. The
+// lookback is counted from now, the weekday from the start of the lookback,
+// so a band that wraps midnight still asks about Friday's last run on a
+// Saturday morning, and on a Monday morning does not ask about a Sunday run
+// that was never due. Each rule looks back two days, the most a log rule
+// may; the lookback inside the query is the parameter, written into `ago()`
+// as a literal because an alert query's `ago()` takes nothing else.
+//
+// No `let` and no `print`, though the query was first written with both
+// (one row always, `missed` 1 or 0, as the rule's measure). ARM's preflight
+// does not read a rule's query - a query with a syntax error validates - so
+// a shape outside Azure's guidance cannot be shown to be accepted before the
+// deployment that needs it. docs/phase-13-verification.md § 7.
 
 var alertSilenceJobs = concat(
   enableBasReports
@@ -2892,20 +2904,15 @@ var alertSilenceJobs = concat(
 )
 
 var jobSilentQuery = '''
-let lookbackHours = __HOURS__;
-let fromHour = __FROM__;
-let toHour = __TO__;
-let weekdaysOnly = __WEEKDAYS__;
-let due = now() - 1h * lookbackHours;
-let weekday = not(weekdaysOnly) or (dayofweek(due) between (1d .. 5d));
-let h = hourofday(now());
-let inBand = iff(fromHour <= toHour, h >= fromHour and h <= toHour, h >= fromHour or h <= toHour);
-let completed = toscalar(
-  ContainerAppSystemLogs_CL
-  | where TimeGenerated > due
-  | where JobName_s == '__JOB__' and isnotempty(ExecutionName_s) and Reason_s == 'Completed'
-  | count);
-print missed = iff(weekday and inBand and completed == 0, 1, 0), completedRuns = completed, checkedNow = weekday and inBand, lookbackFrom = due
+ContainerAppSystemLogs_CL
+| where TimeGenerated > ago(__HOURS__h)
+| where JobName_s == '__JOB__' and isnotempty(ExecutionName_s) and Reason_s == 'Completed'
+| summarize completedRuns = count()
+| extend lookbackFrom = ago(__HOURS__h), hourNow = hourofday(now())
+| extend weekday = not(__WEEKDAYS__) or (dayofweek(lookbackFrom) between (1d .. 5d))
+| extend inBand = iff(__FROM__ <= __TO__, hourNow >= __FROM__ and hourNow <= __TO__, hourNow >= __FROM__ or hourNow <= __TO__)
+| where weekday and inBand and completedRuns == 0
+| project lookbackFrom, hourNow, completedRuns
 '''
 
 resource jobSilentAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [
@@ -2931,8 +2938,7 @@ resource jobSilentAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [
         allOf: [
           {
             query: replace(replace(replace(replace(replace(jobSilentQuery, '__JOB__', item.job), '__HOURS__', string(item.hours)), '__FROM__', string(item.fromHour)), '__TO__', string(item.toHour)), '__WEEKDAYS__', item.weekdaysOnly ? 'true' : 'false')
-            metricMeasureColumn: 'missed'
-            timeAggregation: 'Total'
+            timeAggregation: 'Count'
             operator: 'GreaterThan'
             threshold: 0
             failingPeriods: {

@@ -5370,18 +5370,23 @@ queries over the environment's system log; the BAS collector - which runs on the
 is watched by a half-hourly job whose failure *is* the alert; all of it
 emails one action group that refuses to exist without an address.
 
-**Why the silence rule is a query that always returns one row.** The
+**Why the silence rule counts from a row that always exists.** The
 phase's own note says it: the failure alert is table stakes and the absence
 check is the thing this pipeline has never had. A job that hangs or never
 starts produces no event, so nothing *inside* the job can report it, and a
 metric rule does not fire on missing data - `Executions` with a `state`
 dimension exists on `Microsoft.App/jobs` and is exactly the wrong tool,
 because a job that never ran emits no data point. The query therefore
-computes `missed` itself and `print`s it, 1 or 0, every time: a count of
-zero rows and "nothing was due" are different answers and the rule can tell
-them apart. The weekday test is made on the start of the lookback, not on
-now, so a band that wraps midnight asks about Friday on a Monday morning
-and not about Sunday.
+starts from the system log, counts the job's completed executions inside
+the lookback with a `summarize` that has no `by` - one row, holding 0, even
+for a job that has logged nothing at all - and keeps that row only when a
+run was due and the count is 0. The rule fires on a row that says *due and
+absent*: it never rests on how Azure reads an empty result, and "nothing
+was due" is decided inside the query instead of being left to look like
+silence. The weekday test is made on the start of the lookback, not on now,
+so a band that wraps midnight still asks about Friday's last run on a
+Saturday morning, and on a Monday morning does not ask about a Sunday run
+that was never due.
 
 **Why the reasons are read from the live log, not the docs.** Microsoft's
 table reference documents a `Reason` column and nothing about its values.
@@ -5426,8 +5431,10 @@ the day they leave and nothing says so. The template cannot tell a group
 from a person, so it does what it can - it refuses silence, with `fail()` on
 an empty list - and the parameter's description says the rest.
 
-**What breaks if you undo it.** Replace the `print missed` query with a
-plain count and a job that never ran is indistinguishable from a quiet one.
+**What breaks if you undo it.** Give the silence query's `summarize` a
+`by`, or count completions and alert below one, and a job that never ran
+returns no row at all: the rule then rests on how Azure reads an empty
+result, which its own guidance says a log alert does badly.
 Move the silence rules out from behind the jobs' flags and a deliberate
 pause produces an alert every six hours. Point `alertContactEmails` at a
 person and the control expires with their account. Change the collector
@@ -5445,7 +5452,7 @@ crashed at startup and was started again 1,446 times overnight; the shadow
 feed failed seventeen times in two days behind a STOP file. Every one left
 `BackoffLimitExceeded` in the log with its execution name, exactly as the
 failure rule reads it, and the rule would have matched all of them
-(`docs/phase-13-verification.md` § 7). Three things changed on the way:
+(`docs/phase-13-verification.md` § 7). Four things changed on the way:
 
 - **Three jobs had been added on main with no rule** - the Knowledge Base
   worker and the two BAS Reports jobs - because the guard that holds every
@@ -5466,3 +5473,17 @@ failure rule reads it, and the rule would have matched all of them
   platform's usual one: *a band written from a schedule is a guess until it
   is read against the log.* A rule that cries wolf every morning is ignored
   by the first Friday.
+- **The silence query starts from its table now.** As first written it was
+  a run of `let` statements ending in `print missed = ...`: one row always,
+  `missed` 1 or 0, read by the rule as a measure. Azure's guidance is that
+  an alert query should start with a table; its documentation says nothing
+  either way about `print`; and ARM's preflight turned out not to read a
+  rule's query at all - a copy of the template with a syntax error in the
+  query validated `Succeeded`. So whether Azure would take that shape could
+  only have been learned from the deployment that needed it, in the week
+  the shadow window closes. The table-first form keeps the one property
+  that mattered - the count exists even when the job logged nothing - and
+  is the failure rule's own shape, rows counted above zero. Both forms were
+  run against the live workspace at the same moment for every rule and for
+  eight forced variants: thirteen pairs, no disagreement. *What cannot be
+  verified before a deployment should look like what the vendor documents.*

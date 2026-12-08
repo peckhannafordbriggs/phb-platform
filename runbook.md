@@ -16053,6 +16053,13 @@ suffered (`docs/PHASE-13.md` → *Goal*): a job that hangs, never starts, or
 was quietly switched off produces no failure event, and this is what notices
 it.
 
+**What the rule read.** The email links to the query's result: one row,
+with `completedRuns` 0, the hour (UTC) and `lookbackFrom`, the moment since
+which no execution of the job logged `Completed`. The query returns that
+row only when a run was due and none completed, and no row otherwise; to
+see the count on a quiet day, run the rule's query in the workspace without
+its last two lines.
+
 **Tell the three cases apart, in this order.**
 
 1. **The job is paused or gone.** `az containerapp job show -n <job> -g
@@ -16357,9 +16364,10 @@ hours.
    sender, and no rule's email will arrive either: fix that before reading
    anything into steps 2 and 3.
 2. **The silence.** The check job now exists and has completed nothing, so
-   `PHB job silent - <baseName>-bas-collector-check` reads `missed` 1 at its
-   first evaluation. The email should arrive within about half an hour of the
-   deployment. Record the minutes from the deployment's end to the email,
+   the query of `PHB job silent - <baseName>-bas-collector-check` returns its
+   row at the rule's first evaluation. The email should arrive within about
+   half an hour of the deployment. Record the minutes from the deployment's
+   end to the email,
    and what the email looks like: subject, the rule's description, the link
    to the query's rows. Nothing else should arrive: every other scheduled job
    has completed inside its lookback.
@@ -16387,7 +16395,7 @@ hours.
    remember to remove. The next :00 or :30 runs the real check; its log
    should end
    `BAS collector ok: the last successful run finished at …`, and from then
-   the silence rule reads `completedRuns` above 0. If that first real
+   the silence rule's query returns no row. If that first real
    execution fails instead, it is a real email and *The BAS collector is
    silent* above is how to read it.
 5. **Write down what happened** in `docs/phase-13-verification.md` § 4 and
