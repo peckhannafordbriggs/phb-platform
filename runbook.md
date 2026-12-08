@@ -15993,7 +15993,10 @@ link to the query's rows.
 5. Confirm: `az monitor action-group show -n <baseName>-alerts -g <resource-group>`
    lists the address; `az monitor scheduled-query list -g <resource-group> -o table`
    and `az monitor metrics alert list -g <resource-group> -o table` list the
-   rules, every one `enabled`.
+   rules, every one `enabled`. Where the `scheduled-query` extension will
+   not load, `az resource list -g <resource-group> --resource-type
+   Microsoft.Insights/scheduledQueryRules --query "[].name" -o tsv` lists
+   the same rules by name.
 6. **Make one fire** (*Testing the alerts* below). A rule that has never
    fired is a hope, not a control.
 
@@ -16319,8 +16322,8 @@ item that changed while it was read, and neither is an execution exiting
 non-zero - but it leaves a failed execution in the shadow's history for the
 record to explain. The check job is new, reads one table, writes nothing,
 and nothing depends on it; both tests fit in an hour and two template
-deployments, with nothing changed by hand that the parameters file does not
-say.
+deployments, and after the second nothing in Azure differs from what the
+parameters file says.
 
 **In order, once the branch is merged, the Deploy workflow has finished and
 the backup image has been rebuilt** (*Nightly database backup* → *After a
@@ -16331,18 +16334,20 @@ or 23:00 UTC: the shadow's feed runs at :45 and its collector on those
 hours.
 
 1. **Deployment one: the alerts on, the check job created with its schedule
-   parked.** In `infra/main.parameters.json`:
+   parked.** Three lines go into `infra/main.parameters.json`, and stay:
 
    ```json
    "enableAlerts": { "value": true },
    "alertContactEmails": { "value": ["<the shared mailbox>"] },
-   "enableBasCollectorCheck": { "value": true },
-   "basCollectorCheckCron": { "value": "0 0 1 1 *" }
+   "enableBasCollectorCheck": { "value": true }
    ```
 
-   The cron is midnight on 1 January: a schedule that exists and does not
-   fire today. `what-if` first, then the routine deployment with the running
-   images (`infra/README.md` → *Deploy*). Expect, with every job the
+   The parked schedule is for this one deployment, so it goes on the command
+   line beside the running images and **never into the file**:
+   `basCollectorCheckCron="0 0 1 1 *"`. That cron is midnight on 1 January:
+   a schedule that exists and does not fire today. `what-if` first with the
+   same arguments, then the deployment (`infra/README.md` → *Deploy*).
+   Expect, with every job the
    production parameters file enables: one action group, three metric rules,
    nine failure rules, five silence rules, three scaler rules and one new
    job - and no change under the app or any existing job. **The first mail
@@ -16376,9 +16381,11 @@ hours.
    about ten minutes. Record the time it took. (The body shape is the one in
    Azure's REST reference for *Jobs - Start*; it had not been run against
    this environment when this was written.)
-4. **Deployment two: the real schedule.** Remove the `basCollectorCheckCron`
-   line from the parameters file - the default is every half hour - and
-   deploy again. The next :00 or :30 runs the real check; its log should end
+4. **Deployment two: the real schedule.** The routine command, without the
+   `basCollectorCheckCron` argument: the template's default is every half
+   hour, and the file never held the parked value, so there is nothing to
+   remember to remove. The next :00 or :30 runs the real check; its log
+   should end
    `BAS collector ok: the last successful run finished at …`, and from then
    the silence rule reads `completedRuns` above 0. If that first real
    execution fails instead, it is a real email and *The BAS collector is
