@@ -572,7 +572,10 @@ table was wrong in four places; `phb-co-engine` #28 carries the two
 of a resubmission with the form the laptop kept at each attempt (the
 engine re-scrubs on the form's bytes, not on a new intake file), and the
 collector's corrections. **Merged, built and deployed the same day as
-`part-e-shadow-ab9c3a3`**; the record's *Week 2* has what each run showed.
+`part-e-shadow-ab9c3a3`, and by that day's 23:00 UTC report every path
+was observed or exercised**: both exercises held three runs of three and
+the chain replayed EQUIVALENT through Graph. The record's *Week 2* has
+each run and what it does not show; the count stood at one of four.
 `runbook.md` → *The synthetic exercises*.
 
 **Two findings from cutover prep, 2026-11-02, both true today.** (1) The

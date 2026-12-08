@@ -825,10 +825,76 @@ holds weaker than *observed*.
   first three had no clean batch and came before day one. **The floor's
   count is one** (plan § 14b: the record is the count).
 
-**Owed in this section:** the duplicate CO Key exercise (the 21:45 UTC
-feed of 2026-12-07) and the 23:00 UTC report with it; `CCHMC 18` once the
-laptop scrubs it; and the counted days of Tuesday to Thursday, each
-needing a snapshot before the laptop's run.
+**The 21:45 UTC feed: the duplicate CO Key exercise held, three runs of
+three. [observed]** Feed `phbplat-prod-co-shadow-feed-29944665`, 21:45:18
+to 22:01:04 UTC, with no real item waiting. The exercise ran from 21:46:10
+to 22:00:12: three batches, `synthetic-duplicate-co-key-20261207-214518-1`
+to `-3`, on snapshot `20261207-1745`, two crafted rows carrying the same
+key (rows 39 and 40 of each batch's own copy of the tracker tables, in no
+snapshot), the reply on the second row's conversation, prompt version
+`2026-10-29.6`.
+
+| Check, from the spec's banner of 2026-08-04 | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| a result was written | yes | yes | yes |
+| the match is still resolved, by the conversation id | `ZZSHADOW\|PR-01` | `ZZSHADOW\|PR-01` | `ZZSHADOW\|PR-01` |
+| the reply goes to a person | yes | yes | yes |
+| the reason says duplicate CO Key and the number of rows | 2 rows | 2 rows | 2 rows |
+| the review text names both rows' Date sent | 2026-11-02, 2026-11-16 | both | both |
+| the review text names both rows' Expected respondents | both lists | both | both |
+| no received count is proposed | none | none | none |
+
+The reason is the same sentence in all three runs: *duplicate CO Key — 2
+rows carry 'ZZSHADOW|PR-01', and Power Automate writes every update to the
+first one*, then each row's Date sent and expected respondents. It is the
+same because the duplicate-key refusal is code and not a model judgment
+(Part D, D1); the one judgment on this path is the classification, valid
+each time. So this exercise shows the rule running end to end in the job,
+on the deployed image, against a table that holds a duplicate. It asks
+less of the model than the near-duplicate one. Record:
+`synthetic/duplicate-co-key/exercise.json`, verdict `held`.
+
+**The 23:00 UTC report: every path is observed or exercised.
+[observed]** `reports/20261207-230016.md`, run
+`phbplat-prod-co-shadow-collect-29944740`. No STOP. The totals are the
+21:00 ones (equivalent 203, not judged 14, more cautious 4, divergence 16,
+FAIL 3 on the two excluded items, STOP 0; 30 items, none unstable), and so
+are the intake replays: `CCHMC 254` 01, `CCHMC Temp Lab CD` 01 and
+`ZZ FLOW2 PR-03` 01 to 04, all EQUIVALENT. The path table is the 21:00 one
+with the duplicate CO Key at 0 observed and 1 exercised. On the evening of
+day one, then:
+
+| Path | How it is covered | What that does not include |
+|---|---|---|
+| an incomplete PM submission | observed: `ZZ FLOW2 PR-03`, replayed EQUIVALENT | a real project's CO |
+| a vendor reply that is not a quote | observed: three `declined` replies from outside senders | a question or an answer from an outside sender |
+| an odd project number | observed: 4 without the excluded files | |
+| near-duplicate change orders | exercised synthetically: held 3 of 3 | a real pair; a laptop answer |
+| a duplicate CO Key | exercised synthetically: held 3 of 3 | a real duplicate; a laptop answer; a model judgment on the rule |
+| a reply before its CO exists | observed: seven items | an outside sender: all seven are internal, and the container's decline is the internal-sender rule's, in code |
+| a resubmission chain | observed: `ZZ FLOW2 PR-03` 02 to 04, replayed EQUIVALENT | a corrected form: the four hold the same cell values |
+| a PM completeness reply | observed: 9 without the excluded files | |
+| a decline on both sides | observed: the same seven | an outside sender declined by both. The model's own decline is seen elsewhere: the *more cautious* rows and the near-duplicate exercise |
+
+Every path in the table is observed or exercised synthetically, three
+days before plan § 14c's deadline. The condition as written asks for one
+or the other and has it; whether the right-hand column is acceptable is
+the owner's reading, and it is why this table keeps that column. What is
+left for Thursday's 23:00 UTC report is the count (one of four on this
+evening), no STOP, and no FAIL beyond the two explained.
+
+**2026-12-08, Tuesday, as far as 13:00 UTC. [observed]** The 22:45 UTC
+feed of Monday and the 11:45 and 12:45 UTC feeds of Tuesday ran clean with
+no new item, and no exercise is pending, so each took under six minutes.
+The 12:45 run took snapshot `20261208-1245` at 12:49:39 UTC: 38 tracker
+rows, 27 intake states, the spec not drifted. Tuesday counts as the second
+day if the laptop runs after it (plan § 14b); the evidence will be
+`run_summary.md`'s time in that day's 21:00 UTC report.
+
+**Owed in this section:** `CCHMC 18` once the laptop scrubs it (at 12:49
+UTC on 2026-12-08 the copy still held its inputs and no attempt); and the
+counted days of Tuesday to Thursday, each needing a snapshot before the
+laptop's run.
 
 *(Week 3 and on: one section for each week the window stays open past the
 floor - a path not yet covered, a FAIL not yet explained, a count reset.)*
