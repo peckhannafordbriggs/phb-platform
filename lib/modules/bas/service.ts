@@ -8,8 +8,10 @@ import type {
   CollectionHealth,
   Completeness,
   DataGapRow,
+  HiddenDuplicateNote,
   HorizonSource,
   IngestRunRow,
+  NarrowBasDashboard,
   PointExplorer,
   PointHealthRow,
   PointHorizon,
@@ -18,6 +20,7 @@ import type {
   RunGap,
   RunRecordPoint,
   SiteOption,
+  StationOption,
   TrendGap,
   TrendPoint,
   TrendRange,
@@ -34,7 +37,27 @@ import {
   isCalendarDate,
   yearsBetween,
 } from "./range";
-import { AT_RISK_ROLL_RISKS, atRiskCount, isAtRisk, toHorizonState } from "./types";
+import {
+  AT_RISK_ROLL_RISKS,
+  atRiskCount,
+  historyUnknownCount,
+  isAtRisk,
+  toHorizonState,
+  type CapacitySource,
+  type HorizonIntervalSource,
+  type OutOfRange,
+  type PointComparison,
+  type PointHistory,
+} from "./types";
+import { resolveInterval } from "./coverage";
+import {
+  SPACING_TOLERANCE,
+  breakThresholdS,
+  summariseBreaks,
+  type ExpectedInterval,
+  type SpacingSummary,
+} from "./interval";
+import { physicalRangeFor } from "./reports/engine/analysis/data-health";
 import {
   emptyNotChecked,
   judgePlausibility,
@@ -43,6 +66,17 @@ import {
   type PlausibilitySummary,
 } from "./plausibility";
 import { plausibilityLateral } from "./plausibility-sql";
+import { orderStationTree } from "./station-tree";
+import { loadSeriesStats } from "./auto-hide";
+import { decodeNiagaraName } from "./suggestions";
+import {
+  MAX_CHART_LINES,
+  assignAxes,
+  describeThirdAxis,
+  lineShare,
+  type AxisSide,
+  type LineIdentity,
+} from "./chart-lines";
 import {
   booleanStates,
   valueKindFromDataType,
@@ -215,6 +249,16 @@ interface StationRow {
   station_id: bigint;
   name: string;
   site_name: string;
+  /** The station whose history import carries this one (via_parent), else null. */
+  parent_station_id: bigint | null;
+  connection_mode: string;
+  /** This station's own most recent collector run (2026-11-20). */
+  last_run_status: string | null;
+  last_run_at: Date | null;
+  /** Levels below its root in the picker's tree; see orderStationTree. */
+  depth: number;
+  /** The parent's name when the parent is in the same list. */
+  parent_name: string | null;
 }
 
 export interface ResolvedSelection {
@@ -318,15 +362,51 @@ async function resolveSelection(
   // --- JACEs: narrowed by both levels above.
   const stationSiteScope = siteFilter(siteIds, Prisma.sql`st.site_id`);
 
-  const stations = await tx.$queryRaw<StationRow[]>`
+  // Each with its parent and its own newest run (2026-11-20): a via-parent
+  // station is collected through its parent and listed under it, with the
+  // status of ITS pass - not the parent's - beside it. The newest run is a
+  // LATERAL probe per station on the started_at index, the same shape as the
+  // Settings tree's.
+  const flatStations = await tx.$queryRaw<
+    Array<Omit<StationRow, "depth" | "parent_name">>
+  >`
     SELECT st.station_id,
            COALESCE(st.display_name, st.niagara_station_name) AS name,
-           s.name AS site_name
+           s.name AS site_name,
+           st.parent_station_id,
+           st.connection_mode,
+           run.status AS last_run_status,
+           COALESCE(run.finished_at, run.started_at) AS last_run_at
     FROM bas_stations st
     JOIN bas_sites s ON s.site_id = st.site_id
+    LEFT JOIN LATERAL (
+      SELECT r.status, r.started_at, r.finished_at
+        FROM bas_ingest_runs r
+       WHERE r.station_id = st.station_id
+       ORDER BY r.started_at DESC
+       LIMIT 1
+    ) run ON TRUE
     WHERE ${stationSiteScope} AND st.is_active
     ORDER BY s.name, name
   `;
+  const stations: StationRow[] = orderStationTree(
+    flatStations.map((row) => ({
+      ...row,
+      stationId: row.station_id.toString(),
+      parentStationId: row.parent_station_id?.toString() ?? null,
+      siteName: row.site_name,
+    })),
+  ).map((row) => ({
+    station_id: row.station_id,
+    name: row.name,
+    site_name: row.site_name,
+    parent_station_id: row.parent_station_id,
+    connection_mode: row.connection_mode,
+    last_run_status: row.last_run_status,
+    last_run_at: row.last_run_at,
+    depth: row.depth,
+    parent_name: row.parentName,
+  }));
 
   const selectedStation =
     requestedStation === null
@@ -445,6 +525,7 @@ const RISK_VALUES: readonly RollRisk[] = [
   "ok",
   "at_risk",
   "data_lost",
+  "short_horizon",
   "buffer_not_full",
   "roll_horizon_unknown",
   "never_collected",
@@ -457,7 +538,7 @@ const RISK_VALUES: readonly RollRisk[] = [
  * someone adds a sixth risk state to the view and forgets this list, the screen
  * must say "we cannot tell", never "fine".
  */
-function toRollRisk(value: string): RollRisk {
+export function toRollRisk(value: string): RollRisk {
   return (RISK_VALUES as readonly string[]).includes(value)
     ? (value as RollRisk)
     : "roll_horizon_unknown";
@@ -521,6 +602,7 @@ interface TotalsRow {
   risk_ok: number;
   risk_at_risk: number;
   risk_data_lost: number;
+  risk_short_horizon: number;
   risk_buffer_not_full: number;
   risk_roll_horizon_unknown: number;
   risk_never_collected: number;
@@ -556,6 +638,9 @@ interface PointRow {
   station_count: number | null;
   held_count: number | null;
   visible: boolean;
+  capacity_source: string | null;
+  effective_interval_s: number | null;
+  interval_source: string | null;
 }
 
 interface VanishedRow {
@@ -586,6 +671,8 @@ interface RunRow {
   records_written: number;
   collector_host: string | null;
   error_count: number;
+  /** Which station the run was for; null for a refused pass that reached none. */
+  station_name: string | null;
 }
 
 interface RunRecordRow {
@@ -687,6 +774,9 @@ export async function getCollectionHealth(
             AS risk_at_risk,
           count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'data_lost')::int
             AS risk_data_lost,
+          -- The horizon itself is under four collector polls (2026-11-20).
+          count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'short_horizon')::int
+            AS risk_short_horizon,
           -- Counted so the screen can name it; NOT added to pointsAtRisk below.
           -- A buffer below capacity has overwritten nothing.
           count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'buffer_not_full')::int
@@ -778,7 +868,10 @@ export async function getCollectionHealth(
         h.horizon_source,
         h.horizon_state,
         (h.current_full_span_s / 3600.0)::float8 AS current_horizon_hours,
-        h.capacity,
+        h.effective_capacity AS capacity,
+        h.capacity_source,
+        h.effective_interval_s,
+        h.interval_source,
         h.completeness,
         h.station_count,
         h.held_count,
@@ -844,6 +937,7 @@ export async function getCollectionHealth(
         ir.points_attempted,
         ir.records_written,
         ir.collector_host,
+        COALESCE(st.display_name, st.niagara_station_name) AS station_name,
         jsonb_array_length(
           CASE WHEN jsonb_typeof(ir.errors) = 'array'
                THEN ir.errors ELSE '[]'::jsonb END
@@ -861,15 +955,64 @@ export async function getCollectionHealth(
     // days ago produces an empty list, and an empty list reads as "nothing to
     // report" when it means the opposite. This lets the empty state say when it
     // last ran instead of saying nothing.
+    //
+    // Under a filter it counts only runs attributed to a station in the
+    // selection (2026-11-19). A run with no station is estate-wide - listed
+    // under every filter above, rightly - but it is nobody's "most recent
+    // run": counting it made a project whose station had never been
+    // collected say its most recent run was a refused pass from 18 September.
     const newestRun = firstRow(
       await tx.$queryRaw<Array<{ newest_run_at: Date | null }>>`
         SELECT max(ir.started_at) AS newest_run_at
         FROM bas_ingest_runs ir
         LEFT JOIN bas_stations st USING (station_id)
-        WHERE (${stationSites} OR st.site_id IS NULL)
+        WHERE ${
+          selection.filtered
+            ? Prisma.sql`${stationSites} AND st.station_id IS NOT NULL`
+            : Prisma.sql`(${stationSites} OR st.site_id IS NULL)`
+        }
       `,
       "newest run",
     ).newest_run_at;
+
+    // --- is the collector completing passes at all? (2026-11-19) -----------
+
+    // The entitlement only - NEVER the filter. See CollectorPass in types.ts.
+    // A completed pass is a run row the collector closed as ok or partial:
+    // `running` is a pass that never finished (the 6-19 November rows) and
+    // `failed` collected nothing. Both go through bas_stations because every
+    // completed run belongs to a station; only refused passes have none.
+    const collectorPass = firstRow(
+      await tx.$queryRaw<
+        Array<{
+          last_completed_at: Date | null;
+          minutes_since: number | null;
+          collectable_stations: number;
+        }>
+      >`
+        WITH last AS (
+          SELECT max(ir.finished_at) AS at
+          FROM bas_ingest_runs ir
+          JOIN bas_stations st USING (station_id)
+          WHERE ir.finished_at IS NOT NULL
+            AND ir.status IN ('ok', 'partial')
+            AND ${siteFilter(entitled, Prisma.sql`st.site_id`)}
+        )
+        SELECT
+          last.at AS last_completed_at,
+          (EXTRACT(EPOCH FROM (now() - last.at)) / 60.0)::float8 AS minutes_since,
+          (SELECT count(*)::int
+             FROM bas_stations st
+            WHERE st.is_active
+              -- Direct, or read through a parent (2026-11-20). A via-parent
+              -- row with no parent is not collected - the collector reports
+              -- it as MISCONFIGURED - and is not counted.
+              AND (st.connection_mode = 'direct' OR st.parent_station_id IS NOT NULL)
+              AND ${siteFilter(entitled, Prisma.sql`st.site_id`)}) AS collectable_stations
+        FROM last
+      `,
+      "collector pass",
+    );
 
     const runRecords = await tx.$queryRaw<RunRecordRow[]>`
       SELECT ir.started_at, ir.records_written
@@ -995,6 +1138,7 @@ export async function getCollectionHealth(
       plausibilityRows,
       runs,
       newestRun,
+      collectorPass,
       runRecords,
       runGap,
       dataGaps,
@@ -1005,6 +1149,7 @@ export async function getCollectionHealth(
     ok: result.totals.risk_ok,
     at_risk: result.totals.risk_at_risk,
     data_lost: result.totals.risk_data_lost,
+    short_horizon: result.totals.risk_short_horizon,
     buffer_not_full: result.totals.risk_buffer_not_full,
     roll_horizon_unknown: result.totals.risk_roll_horizon_unknown,
     never_collected: result.totals.risk_never_collected,
@@ -1065,11 +1210,7 @@ export async function getCollectionHealth(
       orgName: row.org_name,
     })),
     sites: selection.sites.map(toSiteOption),
-    stations: selection.stations.map((row) => ({
-      stationId: row.station_id.toString(),
-      name: row.name,
-      siteName: row.site_name,
-    })),
+    stations: selection.stations.map(toStationOption),
 
     selectedProjectId: selection.selectedProject?.project_id.toString() ?? null,
     selectedProjectName: selection.selectedProject?.name ?? null,
@@ -1098,6 +1239,7 @@ export async function getCollectionHealth(
       totalReadings: Number(result.readingTotals.total_readings),
       unclassifiedPoints: result.totals.unclassified_points,
       pointsAtRisk,
+      pointsHistoryUnknown: historyUnknownCount(riskCounts),
       riskCounts,
       hiddenPoints: result.totals.hidden_points,
       hiddenPointsAtRisk,
@@ -1112,6 +1254,11 @@ export async function getCollectionHealth(
     plausibility,
     runs: result.runs.map(toIngestRunRow),
     newestRunAt: iso(result.newestRun),
+    collectorPass: {
+      lastCompletedAt: iso(result.collectorPass.last_completed_at),
+      minutesSinceCompleted: result.collectorPass.minutes_since,
+      collectableStations: result.collectorPass.collectable_stations,
+    },
     runRecords: result.runRecords.map(toRunRecordPoint),
     longestRunGap,
     dataGaps: result.dataGaps.map(toDataGapRow),
@@ -1142,6 +1289,7 @@ interface DashboardRow {
   risk_ok: number;
   risk_at_risk: number;
   risk_data_lost: number;
+  risk_short_horizon: number;
   risk_buffer_not_full: number;
   risk_roll_horizon_unknown: number;
   risk_never_collected: number;
@@ -1218,6 +1366,7 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
         count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'ok')::int AS risk_ok,
         count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'at_risk')::int AS risk_at_risk,
         count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'data_lost')::int AS risk_data_lost,
+        count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'short_horizon')::int AS risk_short_horizon,
         count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'buffer_not_full')::int
           AS risk_buffer_not_full,
         count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'roll_horizon_unknown')::int
@@ -1263,6 +1412,7 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
         ok: row.risk_ok,
         at_risk: row.risk_at_risk,
         data_lost: row.risk_data_lost,
+        short_horizon: row.risk_short_horizon,
         buffer_not_full: row.risk_buffer_not_full,
         roll_horizon_unknown: row.risk_roll_horizon_unknown,
         never_collected: row.risk_never_collected,
@@ -1280,6 +1430,8 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
                 activePoints: row.active_points,
                 // By the one list. See AT_RISK_ROLL_RISKS.
                 pointsAtRisk: atRiskCount(riskCounts),
+                // The muted line beside it, never added to it (2026-11-20).
+                pointsHistoryUnknown: historyUnknownCount(riskCounts),
                 riskCounts,
                 minutesSinceNewestReading: row.minutes_since,
               },
@@ -1300,6 +1452,43 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
   return dashboard;
 }
 
+/**
+ * The full cards, cut down to what a BAS user who is not a module admin is
+ * sent (2026-12-07). Pure.
+ *
+ * AN ALLOWLIST, WRITTEN OUT. Each field is copied by name; nothing is spread
+ * and nothing is deleted. A field added to `DashboardProject` later therefore
+ * stays out of a non-admin's response until somebody adds it here on purpose,
+ * which is the direction a mistake should fail in.
+ *
+ * `newestReading` is `null` exactly where `health` is - a project with no
+ * active point - so the two audiences' cards agree about which projects have
+ * anything to report. The age is the same number the admin's card prints
+ * under its figure, from the same query and the same `now()`.
+ *
+ * WHO GETS WHICH is the route's decision (/api/modules/bas/dashboard), made
+ * with the Settings check: narrowing is a decision about a response, not
+ * about the data. `getDashboard` stays the whole figure, because it is what
+ * the at-risk tests hold to Collection Health, project by project.
+ */
+export function narrowDashboard(dashboard: BasDashboard): NarrowBasDashboard {
+  return {
+    observedAt: dashboard.observedAt,
+    projects: dashboard.projects.map((project) => ({
+      projectId: project.projectId,
+      name: project.name,
+      orgName: project.orgName,
+      buildings: project.buildings,
+      stations: project.stations,
+      newestReading:
+        project.health === null
+          ? null
+          : { minutesAgo: project.health.minutesSinceNewestReading },
+    })),
+    projectsInDatabase: dashboard.projectsInDatabase,
+  };
+}
+
 export function clampWindowDays(requested: number | undefined): number {
   if (requested === undefined || !Number.isFinite(requested)) {
     return DEFAULT_WINDOW_DAYS;
@@ -1308,6 +1497,28 @@ export function clampWindowDays(requested: number | undefined): number {
   if (whole < MIN_WINDOW_DAYS) return MIN_WINDOW_DAYS;
   if (whole > MAX_WINDOW_DAYS) return MAX_WINDOW_DAYS;
   return whole;
+}
+
+/**
+ * One JACE in a picker, in tree order (2026-11-20): its depth under the
+ * station whose import carries it, that station's name, and its own newest
+ * run - so a via-parent station reads as itself, under its parent, with its
+ * own pass status.
+ */
+function toStationOption(row: StationRow): StationOption {
+  return {
+    stationId: row.station_id.toString(),
+    name: row.name,
+    siteName: row.site_name,
+    parentStationId: row.parent_station_id?.toString() ?? null,
+    viaParent: row.connection_mode === "via_parent",
+    depth: row.depth,
+    parentName: row.parent_name,
+    lastPass:
+      row.last_run_status === null || row.last_run_at === null
+        ? null
+        : { status: row.last_run_status, at: row.last_run_at.toISOString() },
+  };
 }
 
 function toSiteOption(row: SiteRow): SiteOption {
@@ -1325,6 +1536,9 @@ function toPointHealthRow(row: PointRow): PointHealthRow {
     currentHours: row.current_horizon_hours,
     stationCount: row.station_count,
     capacity: row.capacity,
+    capacitySource: toCapacitySource(row.capacity_source),
+    intervalS: row.effective_interval_s,
+    intervalSource: toIntervalSource(row.interval_source),
   };
   return {
     pointId: row.point_id.toString(),
@@ -1348,8 +1562,8 @@ function toPointHealthRow(row: PointRow): PointHealthRow {
 /**
  * Every ACTIVE point matching `where` (a filter over the view aliased `h`),
  * with the plausibility facts computed for the ones the role says to check.
- * Hidden points included: a flagged point is listed whether or not somebody
- * hid it from the browsing screens.
+ * A hidden point is returned and judged `hidden` - not checked, and counted
+ * as such (2026-11-20).
  */
 async function loadPlausibilityRows(
   tx: Prisma.TransactionClient,
@@ -1363,6 +1577,7 @@ async function loadPlausibilityRows(
       COALESCE(st.display_name, st.niagara_station_name) AS station_name,
       h.unit,
       p.is_visible AS visible,
+      p.is_visible,
       p.is_active,
       p.data_type,
       p.point_role,
@@ -1463,6 +1678,7 @@ function toIngestRunRow(row: RunRow): IngestRunRow {
     recordsWritten: row.records_written,
     collectorHost: row.collector_host,
     errorCount: row.error_count,
+    stationName: row.station_name,
   };
 }
 
@@ -1497,6 +1713,64 @@ function toDataGapRow(row: GapRow): DataGapRow {
  * a hidden point reads as hidden on both and nowhere as missing.
  */
 export const POINT_NOT_AVAILABLE_MESSAGE = "That point is not available.";
+interface HiddenPointRow {
+  point_id: bigint;
+  niagara_history_name: string;
+  unit: string | null;
+  hidden_source: string | null;
+  hidden_reason: string | null;
+  duplicate_of: bigint | null;
+  station_name: string;
+}
+
+/**
+ * The note for a dead copy the platform hid (2026-11-23): what it reads over
+ * the duplicate test's window - the same aggregate the pass judged it by -
+ * and the live point it copies, when that point is collected, shown and in a
+ * building the viewer may see. Null for anything else, which the caller then
+ * refuses as a hidden point, as before.
+ */
+async function loadHiddenDuplicate(
+  tx: Prisma.TransactionClient,
+  copy: HiddenPointRow,
+  siteIds: bigint[] | null,
+  observedAt: Date,
+): Promise<HiddenDuplicateNote | null> {
+  if (copy.hidden_source !== "auto" || copy.hidden_reason !== "duplicate_copy" || copy.duplicate_of === null) {
+    return null;
+  }
+  const live = await tx.$queryRaw<
+    Array<{ point_id: bigint; niagara_history_name: string; station_id: bigint; station_name: string; site_id: bigint }>
+  >`
+    SELECT lp.point_id, lp.niagara_history_name, lp.station_id,
+           COALESCE(ls.display_name, ls.niagara_station_name) AS station_name, ls.site_id
+      FROM bas_points lp
+      JOIN bas_stations ls ON ls.station_id = lp.station_id
+     WHERE lp.point_id = ${copy.duplicate_of}
+       AND lp.is_active AND lp.is_visible
+       AND ls.site_id IS NOT NULL
+       AND ${siteFilter(siteIds, Prisma.sql`ls.site_id`)}`;
+  const target = live[0];
+  if (target === undefined) return null;
+  const stats = (await loadSeriesStats(tx, [copy.point_id], observedAt)).get(copy.point_id.toString());
+  return {
+    pointId: copy.point_id.toString(),
+    pointName: decodeNiagaraName(copy.niagara_history_name),
+    stationName: copy.station_name,
+    unit: copy.unit,
+    value: stats?.modeValue ?? null,
+    constant: stats !== undefined && stats.distinct === 1,
+    share: stats === undefined || stats.readings === 0 ? null : stats.modeCount / stats.readings,
+    live: {
+      pointId: target.point_id.toString(),
+      name: decodeNiagaraName(target.niagara_history_name),
+      stationId: target.station_id.toString(),
+      stationName: target.station_name,
+      siteId: target.site_id.toString(),
+    },
+  };
+}
+
 export const HIDDEN_POINT_MESSAGE =
   "That point is hidden from Point Explorer. Show it again under Settings → Points.";
 
@@ -1546,25 +1820,309 @@ export async function resolveValueKind(
 }
 
 /**
- * How far apart two readings have to be before the trend line breaks.
- *
- * A multiple of the point's own collection interval, so it scales with how
- * often the point is actually logged rather than assuming five minutes. Three
- * intervals is wide enough that one late poll does not fragment the line and
- * narrow enough that a real outage is unmistakable.
- *
- * The floor exists for points whose interval is not known - capacity has not
- * been filled in from Workbench - where the alternative is either never breaking
- * or breaking constantly.
+ * What a break is moved to lib/modules/bas/interval.ts (2026-11-20): a gap
+ * longer than twice the EXPECTED interval - Workbench's, else the spacing
+ * measured over the range, else the scheduler's stored measurement - and four
+ * hours when there is none. It used to be three times the entered interval
+ * with a 15-minute floor, so a point reporting every 30 minutes with nothing
+ * entered broke its line at every reading.
  */
-const BREAK_INTERVAL_MULTIPLE = 3;
-const MIN_BREAK_SECONDS = 900;
 
-function breakThresholdMs(collectionIntervalS: number | null): number {
-  const fromInterval =
-    collectionIntervalS === null ? 0 : collectionIntervalS * BREAK_INTERVAL_MULTIPLE;
-  return Math.max(fromInterval, MIN_BREAK_SECONDS) * 1000;
+/** One of the chart's other lines, loaded: its row, its readings, its axis, its expected interval. */
+interface LoadedLine {
+  row: PointOptionRow;
+  series: SeriesLoad;
+  axis: AxisSide;
+  expected: ExpectedInterval;
 }
+
+/** One point's readings over a range, loaded the same way for every line on the chart. */
+interface SeriesLoad {
+  valueKind: ValueKind;
+  stats: PointStatsRow;
+  latest: LatestRow | null;
+  trend: TrendRow[];
+  buckets: BucketRow[] | null;
+  bucketSeconds: number | null;
+  /** The gaps between the readings in the range, summarised. interval.ts classifies them. */
+  spacing: SpacingSummary;
+}
+
+/**
+ * The gaps between one point's consecutive readings over `[from, to)`: how
+ * many, the median (lower, as percentile_disc), and how many sit within the
+ * collector's tolerance of it. interval.ts decides what that means.
+ */
+async function spacingOver(
+  tx: Prisma.TransactionClient,
+  pointId: bigint,
+  from: Date,
+  to: Date,
+): Promise<SpacingSummary> {
+  const row = firstRow(
+    await tx.$queryRaw<Array<{ gaps: number; median_s: number | null; within: number }>>`
+      WITH d AS (
+        SELECT EXTRACT(EPOCH FROM (ts - lag(ts) OVER (ORDER BY ts)))::float8 AS gap
+        FROM bas_readings
+        WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to}
+      ), g AS (
+        SELECT gap FROM d WHERE gap > 0
+      ), m AS (
+        SELECT count(*)::int AS n,
+               percentile_disc(0.5) WITHIN GROUP (ORDER BY gap)::float8 AS median
+        FROM g
+      )
+      SELECT m.n AS gaps,
+             m.median AS median_s,
+             (SELECT count(*)::int FROM g
+               WHERE abs(g.gap - m.median) <= ${SPACING_TOLERANCE}::float8 * m.median) AS within
+      FROM m
+    `,
+    "spacing",
+  );
+  return { gaps: row.gaps, medianS: row.median_s, withinTolerance: row.within };
+}
+
+/**
+ * Every break that touches `[from, to)`: consecutive readings further apart
+ * than `thresholdS`. The last reading before the range and the first after it
+ * are included, so a hole that straddles either end is found and not cut in
+ * two; the screen clips it to the range. A trailing hole with nothing after
+ * it at all is the caller's (it is ongoing, and has no second reading).
+ */
+async function breaksOver(
+  tx: Prisma.TransactionClient,
+  pointId: bigint,
+  from: Date,
+  to: Date,
+  thresholdS: number,
+): Promise<Array<{ from_ts: Date; to_ts: Date }>> {
+  return tx.$queryRaw<Array<{ from_ts: Date; to_ts: Date }>>`
+    WITH seq AS (
+      (SELECT ts FROM bas_readings WHERE point_id = ${pointId} AND ts < ${from} ORDER BY ts DESC LIMIT 1)
+      UNION ALL
+      (SELECT ts FROM bas_readings WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to})
+      UNION ALL
+      (SELECT ts FROM bas_readings WHERE point_id = ${pointId} AND ts >= ${to} ORDER BY ts LIMIT 1)
+    ), l AS (
+      SELECT lag(ts) OVER (ORDER BY ts) AS prev, ts FROM seq
+    )
+    SELECT prev AS from_ts, ts AS to_ts
+    FROM l
+    WHERE prev IS NOT NULL
+      AND EXTRACT(EPOCH FROM (ts - prev)) > ${thresholdS}::float8
+      AND prev < ${to} AND ts > ${from}
+    ORDER BY prev
+  `;
+}
+
+/**
+ * Stats, the newest value, the trend (raw or bucketed) and the spacing for
+ * one point over one range. The selected point and the compared one go
+ * through this same function, so the two lines on a compare chart cannot be
+ * drawn by two different rules.
+ */
+async function loadSeries(
+  tx: Prisma.TransactionClient,
+  args: {
+    pointId: bigint;
+    dataType: string;
+    zone: string;
+    from: Date;
+    to: Date;
+    maxRaw: number;
+    maxBuckets: number;
+    /** Already resolved by the caller, which needed it for the axis rule first. */
+    valueKind?: ValueKind;
+  },
+): Promise<SeriesLoad> {
+  const { pointId, zone, from, to } = args;
+
+  // --- which value column this point's readings live in -------------------
+  //
+  // `data_type` is the collector's declaration from the record prototype and
+  // decides it outright. Only an undeclared type (`unknown`, the column's
+  // default) costs a query: a count of which columns the window populates,
+  // so the chart draws what is there rather than the numeric column it has
+  // always read. On live every point is declared, so this branch runs for
+  // none of them. See value-kind.ts.
+  const valueKind = args.valueKind ?? (await resolveValueKind(tx, args.dataType, pointId, from, to));
+
+  // The reading, as a number, whatever column it lives in. A boolean travels
+  // as 1 or 0 - NULL stays NULL through the cast - so the break logic, the
+  // bucketing and the series shape are the same for every kind, and the
+  // chart alone turns it back into a state word. A string point reads the
+  // numeric column as it always has: nothing is built for it yet, by
+  // decision, and its readings stay null on the chart.
+  const valueExpr =
+    valueKind === "boolean"
+      ? Prisma.sql`(value_bool::int)::float8`
+      : Prisma.sql`value_num`;
+
+  // Grafana runs panels 2, 3, 4 and 5 as four queries over the same rows.
+  // One pass, the same five numbers - and the count decides below whether
+  // the trend is drawn raw or bucketed.
+  const stats = firstRow(
+    await tx.$queryRaw<PointStatsRow[]>`
+      SELECT
+        count(*)::int AS readings,
+        count(*) FILTER (
+          WHERE value_num IS NULL AND value_bool IS NULL AND value_str IS NULL
+        )::int AS null_records,
+        count(DISTINCT ${valueExpr})::int AS distinct_values,
+        round(avg(${valueExpr})::numeric, 2)::float8 AS average,
+        round(min(${valueExpr})::numeric, 2)::float8 AS minimum,
+        round(max(${valueExpr})::numeric, 2)::float8 AS maximum
+      FROM bas_readings
+      WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to}
+    `,
+    "point stats",
+  );
+
+  // Grafana's panel 1. Deliberately NOT windowed and deliberately NOT null:
+  // "latest" answers "what is it reading now", and a window with no data in it
+  // does not make the last known value untrue.
+  const latest =
+    (
+      await tx.$queryRaw<LatestRow[]>`
+        SELECT ${valueExpr} AS value_num, ts
+        FROM bas_readings
+        WHERE point_id = ${pointId} AND ${valueExpr} IS NOT NULL
+        ORDER BY ts DESC
+        LIMIT 1
+      `
+    )[0] ?? null;
+
+  // --- the trend: raw, or bucketed and SAID SO --------------------------------
+  //
+  // Raw up to the measured cap. Past it, one row per bucket carrying the
+  // average AND the minimum and maximum, because an average alone erases the
+  // one thing an investigator is looking for. The width comes from the
+  // ladder in range.ts; the notice on the chart is written from it.
+  let trend: TrendRow[] = [];
+  let buckets: BucketRow[] | null = null;
+  let bucketSeconds: number | null = null;
+
+  if (stats.readings <= args.maxRaw) {
+    trend = await tx.$queryRaw<TrendRow[]>`
+      SELECT ts, ${valueExpr} AS value_num
+      FROM bas_readings
+      WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to}
+      ORDER BY ts
+    `;
+  } else {
+    bucketSeconds = chooseBucketSeconds(to.getTime() - from.getTime(), args.maxBuckets);
+
+    // Two ways to cut a bucket, and the difference is the clock change.
+    // Sub-day widths are fixed intervals counted from the range start with
+    // date_bin - a 6-hour bucket is six hours long on every day of the year.
+    // A day bucket is a LOCAL calendar day: date_trunc on the local time,
+    // converted back, so the bucket for 8 March 2026 in New York starts at
+    // 05:00Z and the one for 9 March starts at 04:00Z, 23 hours later.
+    // date_bin(86400 s) would put the first hour of every day after the
+    // change into the day before, and never notice.
+    const bucketExpr = isCalendarBucket(bucketSeconds)
+      ? Prisma.sql`(date_trunc('day', ts AT TIME ZONE ${zone}) AT TIME ZONE ${zone})`
+      : Prisma.sql`date_bin(make_interval(secs => ${bucketSeconds}::int), ts, ${from})`;
+
+    buckets = await tx.$queryRaw<BucketRow[]>`
+      SELECT
+        ${bucketExpr} AS ts,
+        avg(${valueExpr})::float8 AS average,
+        min(${valueExpr})::float8 AS minimum,
+        max(${valueExpr})::float8 AS maximum,
+        count(*)::int AS readings
+      FROM bas_readings
+      WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to}
+      GROUP BY 1
+      ORDER BY 1
+    `;
+  }
+
+  const spacing = await spacingOver(tx, pointId, from, to);
+
+  return { valueKind, stats, latest, trend, buckets, bucketSeconds, spacing };
+}
+
+/** One point's row in bas_v_collection_health, for the Data health tile. */
+interface HistoryRow {
+  roll_risk: string;
+  horizon_state: string | null;
+  roll_horizon_hours: number | null;
+  current_horizon_hours: number | null;
+  station_count: number | null;
+  effective_capacity: number | null;
+  capacity_source: string | null;
+  effective_interval_s: number | null;
+  interval_source: string | null;
+}
+
+function toCapacitySource(value: string | null): CapacitySource {
+  return value === "entered" ? "entered" : "assumed";
+}
+
+function toIntervalSource(value: string | null): HorizonIntervalSource {
+  return value === "entered" || value === "measured" ? value : null;
+}
+
+/** The view row as the tile reads it. Shared with Collection Health's per-point horizon. */
+function toPointHistory(row: HistoryRow): PointHistory {
+  return {
+    risk: toRollRisk(row.roll_risk),
+    horizon: {
+      state: toHorizonState(row.horizon_state),
+      hours: row.roll_horizon_hours,
+      currentHours: row.current_horizon_hours,
+      stationCount: row.station_count,
+      capacity: row.effective_capacity,
+      capacitySource: toCapacitySource(row.capacity_source),
+      intervalS: row.effective_interval_s,
+      intervalSource: toIntervalSource(row.interval_source),
+    },
+  };
+}
+
+/**
+ * The note when the chart is asked for lines it cannot draw because the points
+ * are not there to be drawn. Never names them: a point the viewer may not see
+ * must read exactly like one that does not exist.
+ */
+export function describeUnavailableLines(count: number): string {
+  return count === 1
+    ? "One of the lines asked for is not drawn: the point is hidden, no longer collected, or not in a building you can see."
+    : `${count} of the lines asked for are not drawn: the points are hidden, no longer collected, or not in a building you can see.`;
+}
+
+/** The note when a link asks for more lines than one chart holds. */
+export const TOO_MANY_LINES_MESSAGE = `One chart holds ${MAX_CHART_LINES} lines; the rest of the link's points were left off.`;
+
+/**
+ * The picker's columns for one point, over `bas_v_point v` joined to
+ * `bas_points p`, `bas_stations st`, `bas_sites s`, and LEFT joined to
+ * `bas_equipment e` and `bas_equipment_types et` - see POINT_OPTION_JOINS.
+ * One list for the picker, the chart's other lines and the readings table, so
+ * a point arrives as the same PointOption from every one of them.
+ */
+export function pointOptionColumns(): Prisma.Sql {
+  return Prisma.sql`v.point_id,
+         ${shownPointName(Prisma.sql`v`)} AS point_name,
+         v.point_role, v.unit, v.site_name,
+         v.collection_interval_s,
+         s.timezone AS site_timezone,
+         st.clock_offset_s, st.clock_measured_at,
+         v.data_type, v.is_status, v.is_command, v.niagara_history_name,
+         p.station_id,
+         COALESCE(st.display_name, st.niagara_station_name) AS station_name,
+         p.equipment_id, e.name AS equipment_name,
+         COALESCE(et.display_name, e.equip_type) AS equipment_type,
+         p.measured_interval_s`;
+}
+
+export const POINT_OPTION_JOINS = Prisma.sql`JOIN bas_points p USING (point_id)
+      JOIN bas_stations st ON st.station_id = p.station_id
+      JOIN bas_sites s ON s.site_id = st.site_id
+      LEFT JOIN bas_equipment e ON e.equipment_id = p.equipment_id
+      LEFT JOIN bas_equipment_types et ON et.equip_type = e.equip_type`;
 
 export interface PointOptionRow {
   point_id: bigint;
@@ -1587,6 +2145,14 @@ export interface PointOptionRow {
   is_status: boolean;
   is_command: boolean;
   niagara_history_name: string;
+  /** For the picker: the station and the equipment the point is on, and the equipment's type. */
+  station_id: bigint;
+  station_name: string;
+  equipment_id: bigint | null;
+  equipment_name: string | null;
+  equipment_type: string | null;
+  /** The scheduler's measured interval (2026-11-20); interval.ts decides when it is used. */
+  measured_interval_s: number | null;
 }
 
 /** How many rows in the window populate each value column. */
@@ -1678,6 +2244,14 @@ export interface PointExplorerOptions extends BasSelectionRequest {
    */
   maxRawTrendPoints?: number;
   maxTrendBuckets?: number;
+  /**
+   * The chart's other lines (2026-11-20, multi-line): up to five more points,
+   * drawn over the same range on the same chart, in this order. Each must be
+   * a shown, collected point in a building the viewer may see - on any JACE.
+   * Anything else, and a line that would need a third axis, comes back as a
+   * sentence in `comparisonNotes` rather than failing the page.
+   */
+  comparePointIds?: readonly bigint[] | null;
 }
 
 /**
@@ -1688,9 +2262,14 @@ export interface PointExplorerOptions extends BasSelectionRequest {
  * `points_RoomT` is in fahrenheit and `Temp1`..`Temp3` carry no unit at all, so
  * plotting two of them on one axis would put 55 degF and 12.8 degC on the same
  * line with nothing on screen saying they are different quantities. A
- * single-point chart cannot express that mistake. If this ever grows a compare
- * mode, it needs one axis per unit and an explicit refusal for unitless points -
- * see runbook.md, *Two points on one axis*.
+ * single-point chart cannot express that mistake. The chart's other lines
+ * (2026-11-20; up to five, from any building the viewer may see) keep it:
+ * a line shares the left axis only with the same quantity - the same recorded
+ * unit, or the same two state words - takes the right axis otherwise, and is
+ * not drawn when it would need a third (lib/modules/bas/chart-lines.ts). Every
+ * line goes through the same loader, over the same two instants, on a share
+ * of the one chart's draw budget. runbook.md -> *A line asked for is not
+ * drawn on Point Explorer's chart*.
  *
  * Same transaction discipline as `getCollectionHealth`: one `now()` for the
  * window, the stats and the trend, so the tiles cannot disagree with the chart
@@ -1736,6 +2315,10 @@ export async function getPointExplorer(
     }
   }
 
+  // Set inside the transaction when the point asked for is a dead copy the
+  // platform hid (2026-11-23); the screen then shows the note, not a chart.
+  let hiddenDuplicate: HiddenDuplicateNote | null = null;
+
   const result = await prisma.$transaction(async (tx) => {
     const observedAt = firstRow(
       await tx.$queryRaw<Array<{ now: Date }>>`SELECT now() AS now`,
@@ -1761,23 +2344,13 @@ export async function getPointExplorer(
     const healthSitesV = Prisma.sql`${siteFilter(siteIds, Prisma.sql`v.site_id`)}
       AND ${stationFilter(stationId, Prisma.sql`v.station_id`)}`;
     const pointRows = await tx.$queryRaw<PointOptionRow[]>`
-      SELECT v.point_id,
-             ${shownPointName(Prisma.sql`v`)} AS point_name,
-             v.point_role, v.unit, v.site_name,
-             v.collection_interval_s,
-             s.timezone AS site_timezone,
-             st.clock_offset_s, st.clock_measured_at,
-             v.data_type, v.is_status, v.is_command, v.niagara_history_name
+      SELECT ${pointOptionColumns()}
       FROM bas_v_point v
-      -- B8.3: a hidden point leaves this picker, and only this. It is still
-      -- collected, still in every Collection Health figure, and still in the
-      -- views the AI reads - is_visible is a preference of the browsing
-      -- screens, which is why it lives on bas_points and not in bas_v_point.
-      -- B8.4: the same join supplies the label the picker shows in front of
-      -- the view's point_name, for the same reason.
-      JOIN bas_points p USING (point_id)
-      JOIN bas_stations st ON st.station_id = p.station_id
-      JOIN bas_sites s ON s.site_id = st.site_id
+      -- B8.3: a hidden point leaves this picker. It is still collected and
+      -- still in every data-loss figure - is_visible lives on bas_points and
+      -- not in bas_v_point. B8.4: the same join supplies the label the picker
+      -- shows in front of the view's point_name, for the same reason.
+      ${POINT_OPTION_JOINS}
       WHERE v.is_active AND p.is_visible AND ${healthSitesV}
       -- By the name on screen, so the picker reads alphabetically to the
       -- person using it; point_id breaks ties, as before.
@@ -1800,17 +2373,26 @@ export async function getPointExplorer(
       // yesterday must not read as the point having ceased to exist - and the
       // fix is a checkbox, not a query. Scoped exactly as the picker is, so
       // this can only ever describe a point the viewer could see if shown.
-      const hidden = await tx.$queryRaw<Array<{ point_id: bigint }>>`
-        SELECT v.point_id
+      const hidden = await tx.$queryRaw<HiddenPointRow[]>`
+        SELECT v.point_id, p.niagara_history_name, p.unit, p.hidden_source, p.hidden_reason,
+               p.duplicate_of, COALESCE(st.display_name, st.niagara_station_name) AS station_name
         FROM bas_v_point v
         JOIN bas_points p USING (point_id)
+        JOIN bas_stations st ON st.station_id = p.station_id
         WHERE v.point_id = ${requestedPointId}
           AND v.is_active AND NOT p.is_visible AND ${healthSitesV}
       `;
-      throw new BasError(
-        "point_not_found",
-        hidden.length > 0 ? HIDDEN_POINT_MESSAGE : POINT_NOT_AVAILABLE_MESSAGE,
-      );
+      // A dead copy the PLATFORM hid (2026-11-23) is not an error: the screen
+      // says what it reads and links to the live point. One a person hid is
+      // refused as before.
+      const copy = hidden[0];
+      if (copy !== undefined) hiddenDuplicate = await loadHiddenDuplicate(tx, copy, siteIds, observedAt);
+      if (hiddenDuplicate === null) {
+        throw new BasError(
+          "point_not_found",
+          hidden.length > 0 ? HIDDEN_POINT_MESSAGE : POINT_NOT_AVAILABLE_MESSAGE,
+        );
+      }
     }
 
     if (selectedPoint === null) {
@@ -1829,6 +2411,12 @@ export async function getPointExplorer(
         buckets: null as BucketRow[] | null,
         bucketSeconds: null as number | null,
         dataGaps: [] as GapRow[],
+        expected: null as ExpectedInterval | null,
+        breakRows: [] as Array<{ from_ts: Date; to_ts: Date }>,
+        history: null as HistoryRow | null,
+        comparisons: [] as LoadedLine[],
+        comparisonNotes: [] as string[],
+        lineMaxRaw: null as number | null,
       };
     }
 
@@ -1901,60 +2489,72 @@ export async function getPointExplorer(
       "calendar",
     );
 
-    // --- which value column this point's readings live in -------------------
+    // --- the chart's other lines -------------------------------------------
     //
-    // `data_type` is the collector's declaration from the record prototype and
-    // decides it outright. Only an undeclared type (`unknown`, the column's
-    // default) costs a query: a count of which columns the window populates,
-    // so the chart draws what is there rather than the numeric column it has
-    // always read. On live every point is declared, so this branch runs for
-    // none of them. See value-kind.ts.
-    const valueKind = await resolveValueKind(tx, selectedPoint.data_type, pointId, from, to);
+    // Settled BEFORE any series loads, because how many lines are drawn
+    // decides each line's share of the draw budget. Shown, collected points
+    // in a building the viewer may see, on any JACE; each one's kind is
+    // resolved over the range, then the axis rule runs over all of them in
+    // order and a line that would need a third axis is left off, named.
+    const primaryKind = await resolveValueKind(tx, selectedPoint.data_type, pointId, from, to);
+    const asked = [...new Set((options.comparePointIds ?? []).map(String))]
+      .filter((id) => id !== pointId.toString())
+      .map((id) => BigInt(id));
+    const comparisonNotes: string[] = [];
+    if (asked.length > MAX_CHART_LINES - 1) comparisonNotes.push(TOO_MANY_LINES_MESSAGE);
+    const wanted = asked.slice(0, MAX_CHART_LINES - 1);
+    const found =
+      wanted.length === 0
+        ? []
+        : await tx.$queryRaw<PointOptionRow[]>`
+            SELECT ${pointOptionColumns()}
+            FROM bas_v_point v
+            ${POINT_OPTION_JOINS}
+            WHERE v.point_id IN (${Prisma.join(wanted)})
+              AND v.is_active AND p.is_visible
+              AND ${siteFilter(entitled, Prisma.sql`st.site_id`)}
+          `;
+    const byId = new Map(found.map((row) => [row.point_id, row]));
+    const unavailable = wanted.filter((id) => !byId.has(id)).length;
+    if (unavailable > 0) comparisonNotes.push(describeUnavailableLines(unavailable));
 
-    // The reading, as a number, whatever column it lives in. A boolean travels
-    // as 1 or 0 - NULL stays NULL through the cast - so the break logic, the
-    // bucketing and the series shape are the same for every kind, and the
-    // chart alone turns it back into a state word. A string point reads the
-    // numeric column as it always has: nothing is built for it yet, by
-    // decision, and its readings stay null on the chart.
-    const valueExpr =
-      valueKind === "boolean"
-        ? Prisma.sql`(value_bool::int)::float8`
-        : Prisma.sql`value_num`;
+    const others: Array<{ row: PointOptionRow; valueKind: ValueKind }> = [];
+    for (const id of wanted) {
+      const row = byId.get(id);
+      if (row === undefined) continue;
+      others.push({ row, valueKind: await resolveValueKind(tx, row.data_type, row.point_id, from, to) });
+    }
+    const identity = (row: PointOptionRow, kind: ValueKind): LineIdentity => {
+      const option = toPointOption(row, kind);
+      return { pointId: option.pointId, valueKind: kind, unit: option.unit, states: option.states };
+    };
+    const identities = [identity(selectedPoint, primaryKind), ...others.map((o) => identity(o.row, o.valueKind))];
+    const sides = assignAxes(identities);
+    const drawnIdentities = identities.filter((_, i) => sides[i] !== null);
+    const placed: Array<{ row: PointOptionRow; valueKind: ValueKind; axis: AxisSide }> = [];
+    others.forEach((other, i) => {
+      const side = sides[i + 1] ?? null;
+      if (side === null) {
+        comparisonNotes.push(describeThirdAxis(other.row.point_name, identities[i + 1]!, drawnIdentities));
+      } else {
+        placed.push({ ...other, axis: side });
+      }
+    });
+    const lineCount = 1 + placed.length;
+    const lineMaxRaw = lineShare(maxRaw, lineCount);
+    const lineMaxBuckets = lineShare(maxBuckets, lineCount);
 
-    // Grafana runs panels 2, 3, 4 and 5 as four queries over the same rows.
-    // One pass, the same five numbers - and the count decides below whether
-    // the trend is drawn raw or bucketed.
-    const stats = firstRow(
-      await tx.$queryRaw<PointStatsRow[]>`
-        SELECT
-          count(*)::int AS readings,
-          count(*) FILTER (
-            WHERE value_num IS NULL AND value_bool IS NULL AND value_str IS NULL
-          )::int AS null_records,
-          count(DISTINCT ${valueExpr})::int AS distinct_values,
-          round(avg(${valueExpr})::numeric, 2)::float8 AS average,
-          round(min(${valueExpr})::numeric, 2)::float8 AS minimum,
-          round(max(${valueExpr})::numeric, 2)::float8 AS maximum
-        FROM bas_readings
-        WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to}
-      `,
-      "point stats",
-    );
-
-    // Grafana's panel 1. Deliberately NOT windowed and deliberately NOT null:
-    // "latest" answers "what is it reading now", and a window with no data in it
-    // does not make the last known value untrue.
-    const latest =
-      (
-        await tx.$queryRaw<LatestRow[]>`
-          SELECT ${valueExpr} AS value_num, ts
-          FROM bas_readings
-          WHERE point_id = ${pointId} AND ${valueExpr} IS NOT NULL
-          ORDER BY ts DESC
-          LIMIT 1
-        `
-      )[0] ?? null;
+    const series = await loadSeries(tx, {
+      pointId,
+      dataType: selectedPoint.data_type,
+      zone,
+      from,
+      to,
+      maxRaw: lineMaxRaw,
+      maxBuckets: lineMaxBuckets,
+      valueKind: primaryKind,
+    });
+    const { valueKind, stats, latest, trend, buckets, bucketSeconds } = series;
 
     // The first and last reading held for this point, ever. What the screen
     // says when the range starts before the data does, or holds none of it.
@@ -1967,51 +2567,46 @@ export async function getPointExplorer(
       "point extent",
     );
 
-    // --- the trend: raw, or bucketed and SAID SO --------------------------------
+    // --- what this point is expected to do, and where it did not ----------
     //
-    // Raw up to the measured cap. Past it, one row per bucket carrying the
-    // average AND the minimum and maximum, because an average alone erases the
-    // one thing an investigator is looking for. The width comes from the
-    // ladder in range.ts; the notice on the chart is written from it.
-    let trend: TrendRow[] = [];
-    let buckets: BucketRow[] | null = null;
-    let bucketSeconds: number | null = null;
+    // coverage.ts, the one rule this page shares with the reports and the
+    // trend summary: Workbench's interval, else the range's own even
+    // spacing, else the scheduler's stored measurement, else none - and none
+    // too for a point that logs on change whatever interval is declared for
+    // it. A break is a gap over twice the interval; with no interval the
+    // rows below are quiet spells over four hours, listed and never counted
+    // as missing.
+    const periodS = (to.getTime() - from.getTime()) / 1000;
+    const expected = resolveInterval({
+      enteredS: selectedPoint.collection_interval_s,
+      storedMeasuredS: selectedPoint.measured_interval_s,
+      spacing: series.spacing,
+      readings: stats.readings,
+      periodS,
+    });
+    const breakRows = await breaksOver(tx, pointId, from, to, expected.breakThresholdS);
+    // What the collector recorded as lost inside the range: holes for every
+    // point, and the only holes a point with no interval can have.
+    const recordedGaps = await tx.$queryRaw<Array<{ gap_start: Date; gap_end: Date }>>`
+      SELECT gap_start, gap_end
+      FROM bas_data_gaps
+      WHERE point_id = ${pointId} AND gap_end > ${from} AND gap_start < ${to}
+    `;
 
-    if (stats.readings <= maxRaw) {
-      trend = await tx.$queryRaw<TrendRow[]>`
-        SELECT ts, ${valueExpr} AS value_num
-        FROM bas_readings
-        WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to}
-        ORDER BY ts
-      `;
-    } else {
-      bucketSeconds = chooseBucketSeconds(to.getTime() - from.getTime(), maxBuckets);
-
-      // Two ways to cut a bucket, and the difference is the clock change.
-      // Sub-day widths are fixed intervals counted from the range start with
-      // date_bin - a 6-hour bucket is six hours long on every day of the year.
-      // A day bucket is a LOCAL calendar day: date_trunc on the local time,
-      // converted back, so the bucket for 8 March 2026 in New York starts at
-      // 05:00Z and the one for 9 March starts at 04:00Z, 23 hours later.
-      // date_bin(86400 s) would put the first hour of every day after the
-      // change into the day before, and never notice.
-      const bucketExpr = isCalendarBucket(bucketSeconds)
-        ? Prisma.sql`(date_trunc('day', ts AT TIME ZONE ${zone}) AT TIME ZONE ${zone})`
-        : Prisma.sql`date_bin(make_interval(secs => ${bucketSeconds}::int), ts, ${from})`;
-
-      buckets = await tx.$queryRaw<BucketRow[]>`
-        SELECT
-          ${bucketExpr} AS ts,
-          avg(${valueExpr})::float8 AS average,
-          min(${valueExpr})::float8 AS minimum,
-          max(${valueExpr})::float8 AS maximum,
-          count(*)::int AS readings
-        FROM bas_readings
-        WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to}
-        GROUP BY 1
-        ORDER BY 1
-      `;
-    }
+    // The same row Collection Health shows for this point: its horizon, with
+    // where the capacity and the interval behind it came from.
+    const history =
+      (
+        await tx.$queryRaw<HistoryRow[]>`
+          SELECT roll_risk, horizon_state,
+                 (horizon_s / 3600.0)::float8 AS roll_horizon_hours,
+                 (current_full_span_s / 3600.0)::float8 AS current_horizon_hours,
+                 station_count, effective_capacity, capacity_source,
+                 effective_interval_s, interval_source
+          FROM bas_v_collection_health
+          WHERE point_id = ${pointId}
+        `
+      )[0] ?? null;
 
     const dataGaps = await tx.$queryRaw<GapRow[]>`
       SELECT
@@ -2033,6 +2628,38 @@ export async function getPointExplorer(
       LIMIT ${DATA_GAPS_LIMIT}
     `;
 
+    // --- the other lines' readings ---------------------------------------
+    //
+    // Over the same two instants, through the same loader, on the same share
+    // of the budget, so no two lines on one chart are drawn by two rules. A
+    // line that could not be drawn is already a sentence in comparisonNotes;
+    // a dead line must not cost the person the chart they came for.
+    const comparisons: LoadedLine[] = [];
+    for (const line of placed) {
+      const loaded = await loadSeries(tx, {
+        pointId: line.row.point_id,
+        dataType: line.row.data_type,
+        zone,
+        from,
+        to,
+        maxRaw: lineMaxRaw,
+        maxBuckets: lineMaxBuckets,
+        valueKind: line.valueKind,
+      });
+      comparisons.push({
+        row: line.row,
+        series: loaded,
+        axis: line.axis,
+        expected: resolveInterval({
+          enteredS: line.row.collection_interval_s,
+          storedMeasuredS: line.row.measured_interval_s,
+          spacing: loaded.spacing,
+          readings: loaded.stats.readings,
+          periodS,
+        }),
+      });
+    }
+
     return {
       observedAt,
       selection,
@@ -2048,14 +2675,104 @@ export async function getPointExplorer(
       buckets,
       bucketSeconds,
       dataGaps,
+      expected: expected as ExpectedInterval | null,
+      breakRows,
+      recordedGaps,
+      history: history as HistoryRow | null,
+      comparisons,
+      comparisonNotes,
+      lineMaxRaw,
     };
   });
 
   const intervalS = result.selectedPoint?.collection_interval_s ?? null;
-  const { trend, gaps } =
+  const expected: ExpectedInterval = result.expected ?? {
+    seconds: null,
+    source: null,
+    spacing: "insufficient",
+    breakThresholdS: breakThresholdS(null),
+  };
+  // The line breaks: raw, by the expected interval's rule, so a band and a
+  // break in the line are the same hole; bucketed, at an empty bucket, which
+  // at the density that forces bucketing is always wider than the rule.
+  const { trend } =
     result.buckets !== null && result.bucketSeconds !== null
       ? buildBucketedTrend(result.buckets, result.bucketSeconds)
-      : buildTrend(result.trend, intervalS);
+      : buildTrend(result.trend, expected.seconds);
+
+  // Every break that touches the range, plus the open one at its end when
+  // nothing has arrived since: the band on the chart, the count, the share.
+  const rangeFromMs = result.range?.from_ts.getTime() ?? 0;
+  const rangeToMs = result.range?.to_ts.getTime() ?? 0;
+  const lastEverMs = result.extent?.latest?.getTime() ?? null;
+  const breakList: Array<{ fromMs: number; toMs: number; ongoing?: boolean }> = result.breakRows.map((b) => ({
+    fromMs: b.from_ts.getTime(),
+    toMs: b.to_ts.getTime(),
+  }));
+  if (
+    lastEverMs !== null &&
+    lastEverMs < rangeToMs &&
+    rangeToMs - lastEverMs > expected.breakThresholdS * 1000
+  ) {
+    breakList.push({ fromMs: lastEverMs, toMs: rangeToMs, ongoing: true });
+  }
+  const breaks = summariseBreaks({
+    breaks: breakList,
+    rangeFromMs,
+    rangeToMs,
+    earliestMs: result.extent?.earliest?.getTime() ?? null,
+    expectedS: expected.seconds,
+    recordedGaps: (result.recordedGaps ?? []).map((g) => ({ start: g.gap_start.getTime(), end: g.gap_end.getTime() })),
+  });
+
+  // Out of what the quantity can physically read: the reports' own table
+  // (data-health.ts), judged on the range's lowest and highest reading.
+  const physical =
+    result.selectedPoint === null || result.valueKind !== "numeric"
+      ? null
+      : physicalRangeFor(result.selectedPoint.point_role, result.selectedPoint.unit);
+  const lowest = result.stats?.minimum ?? null;
+  const highest = result.stats?.maximum ?? null;
+  const outOfRange: OutOfRange | null =
+    physical !== null &&
+    ((lowest !== null && lowest < physical.min) || (highest !== null && highest > physical.max))
+      ? { label: physical.label, min: physical.min, max: physical.max, lowest, highest }
+      : null;
+
+  // The raw cap each line was held to: the chart's, shared between its lines.
+  // The sampling notice says this number, so it must be the one that applied.
+  const lineMaxRaw = result.lineMaxRaw ?? maxRaw;
+  const comparisons: PointComparison[] = result.comparisons.map((c) => {
+    const drawn =
+      c.series.buckets !== null && c.series.bucketSeconds !== null
+        ? buildBucketedTrend(c.series.buckets, c.series.bucketSeconds)
+        : buildTrend(c.series.trend, c.expected.seconds);
+    return {
+      point: toPointOption(c.row, c.series.valueKind),
+      trend: drawn.trend,
+      sampling:
+        c.series.buckets !== null && c.series.bucketSeconds !== null
+          ? {
+              kind: "bucketed" as const,
+              bucketSeconds: c.series.bucketSeconds,
+              bucketLabel: bucketLabel(c.series.bucketSeconds),
+              buckets: c.series.buckets.length,
+              readings: c.series.stats.readings,
+              maxRaw: lineMaxRaw,
+            }
+          : { kind: "raw" as const, readings: c.series.stats.readings },
+      stats: {
+        readings: c.series.stats.readings,
+        average: c.series.stats.average,
+        minimum: c.series.stats.minimum,
+        maximum: c.series.stats.maximum,
+        latest: c.series.latest?.value_num ?? null,
+        latestAt: iso(c.series.latest?.ts ?? null),
+      },
+      expectedInterval: c.expected,
+      axis: c.axis,
+    };
+  });
 
   const sampling: TrendSampling =
     result.buckets !== null && result.bucketSeconds !== null
@@ -2065,7 +2782,7 @@ export async function getPointExplorer(
           bucketLabel: bucketLabel(result.bucketSeconds),
           buckets: result.buckets.length,
           readings: result.stats?.readings ?? 0,
-          maxRaw,
+          maxRaw: lineMaxRaw,
         }
       : { kind: "raw", readings: result.stats?.readings ?? 0 };
 
@@ -2113,11 +2830,7 @@ export async function getPointExplorer(
       orgName: row.org_name,
     })),
     sites: result.selection.sites.map(toSiteOption),
-    stations: result.selection.stations.map((row) => ({
-      stationId: row.station_id.toString(),
-      name: row.name,
-      siteName: row.site_name,
-    })),
+    stations: result.selection.stations.map(toStationOption),
     selectedProjectId:
       result.selection.selectedProject?.project_id.toString() ?? null,
     selectedProjectName: result.selection.selectedProject?.name ?? null,
@@ -2153,9 +2866,16 @@ export async function getPointExplorer(
       latestAt: iso(result.extent?.latest ?? null),
     },
     trend,
-    trendGaps: gaps,
+    trendGaps: breaks.breaks,
     sampling,
     dataGaps: result.dataGaps.map(toDataGapRow),
+    expectedInterval: expected,
+    breaks,
+    history: result.history === null ? null : toPointHistory(result.history),
+    outOfRange,
+    comparisons,
+    comparisonNotes: result.comparisonNotes,
+    hiddenDuplicate,
   };
 
   logger.info("bas.point_explorer", {
@@ -2169,7 +2889,9 @@ export async function getPointExplorer(
       `site=${explorer.selectedSiteId ?? "all"} ` +
       `point=${explorer.selectedPoint?.pointId ?? "none"} ` +
       `sampling=${sampling.kind === "raw" ? "raw" : `${sampling.bucketSeconds}s`} ` +
-      `gaps=${gaps.length}`,
+      `interval=${expected.seconds ?? "none"}${expected.source === null ? "" : `/${expected.source}`} ` +
+      `breaks=${breaks.count}` +
+      (comparisons.length === 0 ? "" : ` lines=${comparisons.map((c) => c.point.pointId).join(",")}`),
   });
 
   return explorer;
@@ -2189,9 +2911,10 @@ export async function getPointExplorer(
  */
 export function buildTrend(
   rows: Array<{ ts: Date; value_num: number | null }>,
-  collectionIntervalS: number | null,
+  /** The EXPECTED interval (interval.ts), not necessarily the entered one; null for none. */
+  expectedIntervalS: number | null,
 ): { trend: TrendPoint[]; gaps: TrendGap[] } {
-  const threshold = breakThresholdMs(collectionIntervalS);
+  const threshold = breakThresholdS(expectedIntervalS) * 1000;
   const trend: TrendPoint[] = [];
   const gaps: TrendGap[] = [];
 
@@ -2314,5 +3037,10 @@ export function toPointOption(
             names: [row.point_name, row.niagara_history_name],
           })
         : null,
+    stationId: row.station_id.toString(),
+    stationName: row.station_name,
+    equipmentId: row.equipment_id?.toString() ?? null,
+    equipmentName: row.equipment_name,
+    equipmentType: row.equipment_type,
   };
 }

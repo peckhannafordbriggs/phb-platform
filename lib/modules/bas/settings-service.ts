@@ -13,16 +13,28 @@ import {
 import { basSiteScope } from "./service";
 import { resetSchemaContextCache } from "./analyze/schema-context";
 import {
+  decodeNiagaraName,
+  planSuggestionBatches,
+  readableName,
   suggestClassification,
   type EquipmentFacts,
   type RoleFacts,
 } from "./suggestions";
+import {
+  equipmentKey,
+  groupEquipmentPrefixes,
+  type NamePrefixGroup,
+  type PrefixEquipmentFacts,
+} from "./name-prefix";
 import type {
+  ApplySuggestionsInput,
   BulkClassifyInput,
+  BulkVisibilityInput,
   CreateBuildingInput,
   CreateEquipmentInput,
   CreateProjectInput,
   CreateStationInput,
+  EquipmentFromNamesInput,
   SetCredentialInput,
   UpdateBuildingInput,
   UpdateEquipmentInput,
@@ -32,19 +44,25 @@ import type {
   UpdatePointLabelInput,
   UpdatePointRoleInput,
   UpdatePointVisibilityInput,
+  SiteOccupancyInput,
 } from "@/lib/validation/bas-settings";
 import {
   COLLECTING_WITHIN_HOURS,
   NO_SETTINGS_FILTERS,
+  isAssignmentSource,
   isInactiveReason,
+  pointNeedsDecision,
   settingsFiltersActive,
 } from "./types";
 import type {
   BasSettingsFilters,
   BasSettingsTree,
+  OccupancyDay,
   BasVocabularies,
+  ApplySuggestionsResult,
   BuildingEquipmentList,
   BulkClassifyResult,
+  EquipmentFromNamesResult,
   Completeness,
   PointSuggestion,
   SettingsBuilding,
@@ -52,11 +70,27 @@ import type {
   SettingsPoint,
   SettingsProject,
   SettingsStation,
+  StationAssignment,
   StationPointsList,
   StationReach,
 } from "./types";
 import { toHorizonState } from "./types";
+import { toRollRisk } from "./service";
 import { judgePlausibility, type PlausibilityRow } from "./plausibility";
+import { autoAssignStation } from "./auto-assign";
+import {
+  countRenamedPairsByStation,
+  dismissRenamedPair,
+  listRenamedPairs,
+  mergeRenamedPair,
+  previewRenameMerge,
+} from "./point-merge";
+import type {
+  RenameDismissResult,
+  RenameMergePreview,
+  RenameMergeResult,
+  RenamedPairList,
+} from "./renamed-points";
 import { plausibilityLateral } from "./plausibility-sql";
 
 /**
@@ -111,6 +145,11 @@ interface StationRow {
   last_seen_at: Date | null;
   active_points: bigint;
   total_points: bigint;
+  auto_assigned: bigint;
+  need_decision: bigint;
+  hidden_duplicates: bigint;
+  assumed_capacity: number;
+  history_unknown: bigint;
   /** Username and timestamp only. The ciphertext column is never selected. */
   cred_username: string | null;
   cred_updated_at: Date | null;
@@ -118,6 +157,7 @@ interface StationRow {
   last_run_status: string | null;
   newest_record_at: Date | null;
   ever_collected: boolean;
+  has_occupancy_point: boolean;
 }
 
 /**
@@ -136,9 +176,11 @@ function reachOf(row: StationRow): StationReach {
   return row.parent_station_name === null ? "unconfigured" : "via_parent";
 }
 
-function toStation(row: StationRow): SettingsStation {
+function toStation(row: StationRow, renamedPairs = 0): SettingsStation {
   return {
+    renamedPairs,
     stationId: row.station_id.toString(),
+    hasOccupancyPoint: row.has_occupancy_point,
     niagaraStationName: row.niagara_station_name,
     displayName: row.display_name,
     reach: reachOf(row),
@@ -149,6 +191,11 @@ function toStation(row: StationRow): SettingsStation {
     isActive: row.is_active,
     activePoints: Number(row.active_points),
     totalPoints: Number(row.total_points),
+    autoAssigned: Number(row.auto_assigned),
+    needDecision: Number(row.need_decision),
+    hiddenDuplicates: Number(row.hidden_duplicates),
+    assumedCapacity: row.assumed_capacity,
+    historyUnknown: Number(row.history_unknown),
     lastSeenAt: row.last_seen_at?.toISOString() ?? null,
     hasCredential: row.cred_updated_at !== null,
     // The username and when it was last set. No branch of this function can
@@ -291,6 +338,14 @@ export async function getBasSettingsTree(
 ): Promise<BasSettingsTree> {
   const { entitled } = await basSiteScope(viewer);
   const active = settingsFiltersActive(filters);
+  // The occupied hours per building (Reports, Phase 2): a handful of rows,
+  // read on their own rather than folded into the hierarchy walk.
+  const occupancyRows = await prisma.basSiteOccupancy.findMany({ orderBy: [{ siteId: "asc" }, { weekday: "asc" }] });
+  const occupancyBySite = new Map<string, OccupancyDay[]>();
+  for (const o of occupancyRows) {
+    const key = o.siteId.toString();
+    occupancyBySite.set(key, [...(occupancyBySite.get(key) ?? []), { weekday: o.weekday, start: minuteText(o.startMinute), end: minuteText(o.endMinute) }]);
+  }
   const where = stationPredicate(filters);
   const stationsOnly = narrowsStations(filters);
   const q = filters.q.trim();
@@ -379,6 +434,11 @@ export async function getBasSettingsTree(
         parent.niagara_station_name AS parent_station_name,
         st.is_active,
         st.last_seen_at,
+        -- Reports (Phase 2): whether a report of this building can take
+        -- occupancy from a trended point, or falls back to the hours typed in.
+        EXISTS (SELECT 1 FROM bas_points op
+                 WHERE op.station_id = st.station_id AND op.is_active
+                   AND op.point_role IN ('occupancy_status', 'occupancy_cmd')) AS has_occupancy_point,
         -- Counted by correlated subqueries on bas_points ALONE, not through the
         -- LEFT JOIN below (B8.2). The Points list under this row compares what
         -- it rendered against a joinless count, and the number on the row has
@@ -388,6 +448,27 @@ export async function getBasSettingsTree(
           WHERE x.station_id = st.station_id AND x.is_active) AS active_points,
         (SELECT count(*) FROM bas_points x
           WHERE x.station_id = st.station_id)                 AS total_points,
+        -- The automatic assignment (2026-11-19), the same kind of joinless
+        -- count: what the pass wrote, and what waits for a person - collected
+        -- and no role, pointNeedsDecision in lib/modules/bas/types.ts.
+        (SELECT count(*) FROM bas_points x
+          WHERE x.station_id = st.station_id AND x.is_active
+            AND x.assignment_source = 'auto')                 AS auto_assigned,
+        (SELECT count(*) FROM bas_points x
+          WHERE x.station_id = st.station_id AND x.is_active
+            AND x.point_role IS NULL)                         AS need_decision,
+        -- Dead duplicate copies the platform hid (2026-11-23), the same kind
+        -- of joinless count. Not the points a person hid.
+        (SELECT count(*) FROM bas_points x
+          WHERE x.station_id = st.station_id AND x.is_active AND NOT x.is_visible
+            AND x.hidden_reason = 'duplicate_copy')           AS hidden_duplicates,
+        -- The capacity assumed where none is entered, and the points whose
+        -- history size still cannot be worked out (2026-11-20): the Projects
+        -- card's muted count, by the card's own predicate, per station.
+        st.assumed_capacity,
+        (SELECT count(*) FROM bas_v_collection_health hx
+          WHERE hx.station_id = st.station_id AND hx.is_active
+            AND hx.roll_risk = 'roll_horizon_unknown')        AS history_unknown,
         -- The username and when it moved. password_ciphertext and key_version
         -- are NOT in this list and must never be: a column that is never
         -- selected cannot be leaked by a later change to the serialiser.
@@ -458,9 +539,14 @@ export async function getBasSettingsTree(
 
   const stationsBySite = new Map<string, SettingsStation[]>();
   const unassignedStations: SettingsStation[] = [];
+  // Renamed histories (2026-12-02): the pairs the rule proposes, per station.
+  // Computed by the rule in code, not in the tree's SQL, so the row's count
+  // and the list it opens are one decision; a station with no point no
+  // longer reported costs one indexed scan.
+  const renamed = await countRenamedPairsByStation(stations.map((s) => s.station_id));
 
   for (const row of stations) {
-    const station = toStation(row);
+    const station = toStation(row, renamed.get(row.station_id.toString()) ?? 0);
     if (row.site_id === null) {
       unassignedStations.push(station);
       continue;
@@ -502,6 +588,7 @@ export async function getBasSettingsTree(
       name: row.site_name ?? "",
       timezone: row.timezone ?? "",
       address: row.address,
+      occupancy: occupancyBySite.get(siteKey) ?? [],
       stations: stationsBySite.get(siteKey) ?? [],
     };
     project.buildings.push(building);
@@ -564,10 +651,20 @@ interface PointListRow extends PlausibilityRow {
   role_name: string | null;
   equipment_id: bigint | null;
   equipment_name: string | null;
+  /** The attached equipment's type: context for a suffix token (2026-11-19). */
+  equipment_type: string | null;
   unit: string | null;
   is_active: boolean;
   inactive_reason: string | null;
   is_visible: boolean;
+  assignment_source: string | null;
+  hidden_source: string | null;
+  hidden_reason: string | null;
+  /** The live point a hidden copy reads (2026-11-23): its id, decoded name and station. */
+  duplicate_of: bigint | null;
+  duplicate_of_name: string | null;
+  duplicate_of_station_id: bigint | null;
+  duplicate_of_station_name: string | null;
   completeness: string | null;
   last_record_ts: Date | null;
   /** From bas_v_collection_health. NULL when the station has no view row. */
@@ -575,7 +672,12 @@ interface PointListRow extends PlausibilityRow {
   horizon_hours: number | null;
   current_horizon_hours: number | null;
   station_count: number | null;
+  /** The effective capacity: entered, else the station's assumed one. */
   capacity: number | null;
+  capacity_source: string | null;
+  effective_interval_s: number | null;
+  interval_source: string | null;
+  roll_risk: string | null;
 }
 
 const COMPLETENESS_VALUES: readonly Completeness[] = [
@@ -616,12 +718,32 @@ function toPoint(row: PointListRow, suggestion: PointSuggestion | null): Setting
       currentHours: row.current_horizon_hours,
       stationCount: row.station_count,
       capacity: row.capacity,
+      capacitySource: row.capacity_source === "entered" ? "entered" : "assumed",
+      intervalS: row.effective_interval_s,
+      intervalSource:
+        row.interval_source === "entered" || row.interval_source === "measured" ? row.interval_source : null,
     },
+    rollRisk: row.roll_risk === null ? null : toRollRisk(row.roll_risk),
     lastRecordAt: row.last_record_ts?.toISOString() ?? null,
     visible: row.is_visible,
     // The same judge Collection Health uses, over the same facts, so the two
     // screens cannot disagree about whether a value is stuck.
     plausibility: judgePlausibility(row),
+    // The CHECK closes the set; the guard is for the type.
+    assignmentSource: isAssignmentSource(row.assignment_source) ? row.assignment_source : null,
+    needsDecision: pointNeedsDecision({ collected: row.is_active, pointRole: row.point_role }),
+    // The CHECKs close both sets; the guards are for the type.
+    hiddenSource: isAssignmentSource(row.hidden_source) ? row.hidden_source : null,
+    hiddenReason: row.hidden_reason === "duplicate_copy" ? "duplicate_copy" : null,
+    duplicateOf:
+      row.duplicate_of === null || row.duplicate_of_name === null || row.duplicate_of_station_id === null
+        ? null
+        : {
+            pointId: row.duplicate_of.toString(),
+            name: decodeNiagaraName(row.duplicate_of_name),
+            stationId: row.duplicate_of_station_id.toString(),
+            stationName: row.duplicate_of_station_name ?? row.duplicate_of_station_id.toString(),
+          },
   };
 }
 
@@ -650,24 +772,7 @@ export async function getStationPoints(
   viewer: Viewer,
   stationIdText: string,
 ): Promise<StationPointsList> {
-  // A malformed id is not a station. BigInt() would throw on it and turn a bad
-  // URL into a 500.
-  if (!/^\d{1,18}$/.test(stationIdText)) {
-    throw new BasError("station_not_found", "That station does not exist.");
-  }
-  const stationId = BigInt(stationIdText);
-  const { entitled } = await basSiteScope(viewer);
-
-  const station = await prisma.$queryRaw<Array<{ station_id: bigint; site_id: bigint | null }>>`
-    SELECT st.station_id, st.site_id
-      FROM bas_stations st
-     WHERE st.station_id = ${stationId}
-       AND (${entitlementSql(entitled, Prisma.sql`st.site_id`)} OR st.site_id IS NULL)`;
-  const found = station[0];
-  if (found === undefined) {
-    throw new BasError("station_not_found", "That station does not exist.");
-  }
-  const siteId = found.site_id;
+  const { stationId, siteId } = await loadScopedStation(viewer, stationIdText);
 
   const [rows, total, roleFacts, buildingEquipment] = await Promise.all([
     prisma.$queryRaw<PointListRow[]>`
@@ -680,17 +785,29 @@ export async function getStationPoints(
         pr.display_name AS role_name,
         p.equipment_id,
         e.name          AS equipment_name,
+        e.equip_type    AS equipment_type,
         p.unit,
         p.is_active,
         p.inactive_reason,
         p.is_visible,
+        p.assignment_source,
+        p.hidden_source,
+        p.hidden_reason,
+        p.duplicate_of,
+        dq.niagara_history_name AS duplicate_of_name,
+        dq.station_id           AS duplicate_of_station_id,
+        COALESCE(dst.display_name, dst.niagara_station_name) AS duplicate_of_station_name,
         c.completeness,
         c.last_record_ts,
         h.horizon_state,
         (h.horizon_s / 3600.0)::float8          AS horizon_hours,
         (h.current_full_span_s / 3600.0)::float8 AS current_horizon_hours,
         c.station_count,
-        p.capacity,
+        COALESCE(h.effective_capacity, p.capacity) AS capacity,
+        h.capacity_source,
+        h.effective_interval_s,
+        h.interval_source,
+        h.roll_risk,
         -- For the value-plausibility judge (lib/modules/bas/plausibility.ts):
         -- the role's kind and setpoint flag word the not-checked reason, the
         -- interval decides interval-versus-change-of-value, and the last
@@ -710,6 +827,10 @@ export async function getStationPoints(
       LEFT JOIN bas_point_roles      pr ON pr.point_role   = p.point_role
       LEFT JOIN bas_equipment        e  ON e.equipment_id  = p.equipment_id
       LEFT JOIN bas_sync_checkpoints c  ON c.point_id      = p.point_id
+      -- The live point a hidden copy reads, and its station (2026-11-23).
+      -- LEFT, and 1:1 on a primary key: no row is lost or doubled.
+      LEFT JOIN bas_points           dq  ON dq.point_id     = p.duplicate_of
+      LEFT JOIN bas_stations         dst ON dst.station_id  = dq.station_id
       -- The horizon in its three states, from the one place that decides them.
       -- Cheap: the view reads checkpoints, never bas_readings.
       LEFT JOIN bas_v_collection_health h ON h.point_id    = p.point_id
@@ -732,50 +853,200 @@ export async function getStationPoints(
     // the building's equipment, so a suggested "VAV-3" is matched to the
     // existing row or offered as new. READ ONLY - nothing in this function
     // writes, and the test proves a read changes no row.
-    prisma.$queryRaw<Array<{ point_role: string; display_name: string; typical_unit: string | null }>>`
-      SELECT point_role, display_name, typical_unit FROM bas_point_roles`,
+    loadRoleFacts(),
     siteId === null
-      ? Promise.resolve([] as Array<{ equipment_id: bigint; name: string }>)
-      : prisma.$queryRaw<Array<{ equipment_id: bigint; name: string }>>`
-          SELECT equipment_id, name FROM bas_equipment WHERE site_id = ${siteId}`,
+      ? Promise.resolve([] as BuildingEquipmentRow[])
+      : loadBuildingEquipment(siteId),
   ]);
 
-  const roles = new Map<string, RoleFacts>(
-    roleFacts.map((r) => [
-      r.point_role,
-      { pointRole: r.point_role, displayName: r.display_name, typicalUnit: r.typical_unit },
-    ]),
-  );
-  const equipmentFacts: EquipmentFacts[] = buildingEquipment.map((e) => ({
-    equipmentId: e.equipment_id.toString(),
-    name: e.name,
-  }));
+  const roles = toRoleFacts(roleFacts);
+  const equipmentFacts = toEquipmentFacts(buildingEquipment);
 
   return {
     stationId: stationId.toString(),
     siteId: siteId?.toString() ?? null,
-    points: rows.map((row) =>
-      toPoint(
-        row,
-        suggestClassification(
-          {
-            niagaraHistoryName: row.niagara_history_name,
-            niagaraDisplayName: row.display_name,
-            unit: row.unit,
-            pointRole: row.point_role,
-            equipmentId: row.equipment_id?.toString() ?? null,
-            collected: row.is_active,
-          },
-          roles,
-          equipmentFacts,
-        ),
-      ),
-    ),
+    points: rows.map((row) => toPoint(row, suggestionFor(row, roles, equipmentFacts))),
     pointsAccountedFor: {
       rendered: rows.length,
       inDatabase: Number(total[0]?.n ?? 0),
     },
+    // Equipment lives on a building, so a station attached to none is offered
+    // no units - the same reason its equipment picker is empty.
+    equipmentFromNames:
+      siteId === null ? [] : prefixGroupsFor(rows, toPrefixEquipmentFacts(buildingEquipment)),
   };
+}
+
+// --- the inputs both suggestion paths read (2026-11-19) -----------------------
+
+/**
+ * A station the viewer may see: in their entitlement, or attached to no
+ * building. Anything else - and a malformed id, which BigInt() would turn
+ * into a 500 - reads as not found.
+ */
+async function loadScopedStation(
+  viewer: Viewer,
+  stationIdText: string,
+): Promise<{ stationId: bigint; siteId: bigint | null }> {
+  if (!/^\d{1,18}$/.test(stationIdText)) {
+    throw new BasError("station_not_found", "That station does not exist.");
+  }
+  const stationId = BigInt(stationIdText);
+  const { entitled } = await basSiteScope(viewer);
+
+  const station = await prisma.$queryRaw<Array<{ station_id: bigint; site_id: bigint | null }>>`
+    SELECT st.station_id, st.site_id
+      FROM bas_stations st
+     WHERE st.station_id = ${stationId}
+       AND (${entitlementSql(entitled, Prisma.sql`st.site_id`)} OR st.site_id IS NULL)`;
+  const found = station[0];
+  if (found === undefined) {
+    throw new BasError("station_not_found", "That station does not exist.");
+  }
+  return { stationId, siteId: found.site_id };
+}
+
+// --------------------------------------------------------------------------
+// Renamed histories (2026-12-02): the list, the preview, the merge and "Not
+// the same point", scoped to a station the viewer may see. The rules are in
+// renamed-points.ts and the database work in point-merge.ts; these are the
+// settings routes' doors to them, and the only ones.
+// --------------------------------------------------------------------------
+
+/** The pairs the rule proposes on one station. */
+export async function getRenamedPoints(viewer: Viewer, stationIdText: string): Promise<RenamedPairList> {
+  const { stationId } = await loadScopedStation(viewer, stationIdText);
+  return listRenamedPairs(stationId);
+}
+
+/** What Merge would do to one proposed pair. Writes nothing. */
+export async function previewRenamedPointMerge(
+  viewer: Viewer,
+  stationIdText: string,
+  input: { oldPointId: string; newPointId: string },
+): Promise<RenameMergePreview> {
+  const { stationId } = await loadScopedStation(viewer, stationIdText);
+  return previewRenameMerge(stationId, input.oldPointId, input.newPointId);
+}
+
+/** Merge one proposed pair, confirmed by the viewer. */
+export async function mergeRenamedPoint(
+  viewer: Viewer,
+  stationIdText: string,
+  input: { oldPointId: string; newPointId: string },
+): Promise<RenameMergeResult> {
+  const { stationId } = await loadScopedStation(viewer, stationIdText);
+  const result = await mergeRenamedPair(stationId, input.oldPointId, input.newPointId, viewer.id);
+  // A point changed name, role and state: Analyze's catalogue is stale.
+  resetSchemaContextCache();
+  return result;
+}
+
+/** "Not the same point": never propose this pair again. */
+export async function dismissRenamedPoint(
+  viewer: Viewer,
+  stationIdText: string,
+  input: { oldPointId: string; newPointId: string },
+): Promise<RenameDismissResult> {
+  const { stationId } = await loadScopedStation(viewer, stationIdText);
+  return dismissRenamedPair(stationId, input.oldPointId, input.newPointId, viewer.id);
+}
+
+interface RoleFactRow {
+  point_role: string;
+  display_name: string;
+  typical_unit: string | null;
+}
+
+interface BuildingEquipmentRow {
+  equipment_id: bigint;
+  name: string;
+  equip_type: string | null;
+}
+
+/** What one point's suggestion is computed from - the list's row or the apply path's. */
+interface SuggestionRow {
+  point_id: bigint;
+  niagara_history_name: string;
+  display_name: string | null;
+  unit: string | null;
+  data_type: string;
+  point_role: string | null;
+  equipment_id: bigint | null;
+  equipment_type: string | null;
+  is_active: boolean;
+}
+
+function loadRoleFacts(): Promise<RoleFactRow[]> {
+  return prisma.$queryRaw<RoleFactRow[]>`
+    SELECT point_role, display_name, typical_unit FROM bas_point_roles`;
+}
+
+function loadBuildingEquipment(siteId: bigint): Promise<BuildingEquipmentRow[]> {
+  return prisma.$queryRaw<BuildingEquipmentRow[]>`
+    SELECT equipment_id, name, equip_type FROM bas_equipment WHERE site_id = ${siteId}`;
+}
+
+function toRoleFacts(rows: readonly RoleFactRow[]): Map<string, RoleFacts> {
+  return new Map<string, RoleFacts>(
+    rows.map((r) => [
+      r.point_role,
+      { pointRole: r.point_role, displayName: r.display_name, typicalUnit: r.typical_unit },
+    ]),
+  );
+}
+
+function toEquipmentFacts(rows: readonly BuildingEquipmentRow[]): EquipmentFacts[] {
+  return rows.map((e) => ({ equipmentId: e.equipment_id.toString(), name: e.name }));
+}
+
+function toPrefixEquipmentFacts(rows: readonly BuildingEquipmentRow[]): PrefixEquipmentFacts[] {
+  return rows.map((e) => ({
+    equipmentId: e.equipment_id.toString(),
+    name: e.name,
+    equipType: e.equip_type,
+  }));
+}
+
+/** THE one call into the engine, so the list and the apply path cannot disagree. */
+function suggestionFor(
+  row: SuggestionRow,
+  roles: ReadonlyMap<string, RoleFacts>,
+  equipment: readonly EquipmentFacts[],
+): PointSuggestion | null {
+  return suggestClassification(
+    {
+      niagaraHistoryName: row.niagara_history_name,
+      niagaraDisplayName: row.display_name,
+      unit: row.unit,
+      pointRole: row.point_role,
+      equipmentId: row.equipment_id?.toString() ?? null,
+      collected: row.is_active,
+      dataType: row.data_type,
+      equipmentType: row.equipment_type,
+    },
+    roles,
+    equipment,
+  );
+}
+
+/** THE one call into the grouping, for the same reason. */
+function prefixGroupsFor(
+  rows: readonly SuggestionRow[],
+  equipment: readonly PrefixEquipmentFacts[],
+): NamePrefixGroup[] {
+  return groupEquipmentPrefixes(
+    rows.map((row) => ({
+      pointId: row.point_id.toString(),
+      name: readableName({
+        niagaraHistoryName: row.niagara_history_name,
+        niagaraDisplayName: row.display_name,
+      }),
+      collected: row.is_active,
+      equipmentId: row.equipment_id?.toString() ?? null,
+    })),
+    equipment,
+  );
 }
 
 /**
@@ -805,7 +1076,10 @@ export async function setBasPointVisibility(
   await prisma.$transaction(async (tx) => {
     await tx.basPoint.update({
       where: { pointId },
-      data: { isVisible: input.visible },
+      // A person's change is 'manual' (2026-11-23): the duplicate step never
+      // writes it again, hidden or shown. Unhiding a copy the platform hid
+      // clears why it was hidden, which the CHECK requires.
+      data: { isVisible: input.visible, hiddenSource: "manual", hiddenReason: null, duplicateOfId: null },
     });
 
     await writeAuditEvent(tx, {
@@ -820,11 +1094,99 @@ export async function setBasPointVisibility(
         visible: input.visible,
         // So the row can never be read as "and stopped collecting it".
         collected: point.is_active,
+        // Unhiding a dead copy the platform hid (2026-11-23) says so.
+        ...(point.hidden_reason === "duplicate_copy" ? { wasDuplicateCopy: true } : {}),
       },
     });
   });
 
   return { changed: true };
+}
+
+/**
+ * Hide or show a whole selection of points, in one transaction (2026-11-20).
+ *
+ * WHAT HIDING MEANS since that date. A hidden point is still COLLECTED and is
+ * still counted in every data-loss figure - roll risk, completeness, vanished
+ * points - exactly as B8.3 decided. What it leaves: the browsing screens (as
+ * before), and now also reports, the Analyze catalogue and the stuck-value
+ * check. The case it was built for is CEI_JCI_N2's AHU_7/* histories, the
+ * JACE's local copies of CEI_AHU_7's points, which log a constant 0 while the
+ * real data is collected on CEI_AHU_7 through the parent.
+ *
+ * ALL OR NOTHING, like bulkClassifyPoints: every point is loaded and scoped
+ * before the transaction opens, and one that is missing or out of scope
+ * refuses the whole selection with nothing written. `is_active` is never
+ * named. One `bas.point_visibility_changed` audit row per point that changed,
+ * the same action the single-point checkbox writes, with `viaBulk` and the
+ * selection size; a point that already held the value writes nothing.
+ */
+export async function bulkSetPointVisibility(
+  viewer: Viewer,
+  input: BulkVisibilityInput,
+): Promise<{ points: number; changed: number; unchanged: number }> {
+  const pointIds = input.pointIds.map((id) => BigInt(id));
+  const { entitled } = await basSiteScope(viewer);
+  const rows = await prisma.$queryRaw<
+    Array<{
+      point_id: bigint;
+      station_id: bigint;
+      niagara_history_name: string;
+      label: string | null;
+      is_visible: boolean;
+      is_active: boolean;
+      hidden_reason: string | null;
+    }>
+  >`
+    SELECT p.point_id, p.station_id, p.niagara_history_name, p.label, p.is_visible, p.is_active,
+           p.hidden_reason
+      FROM bas_points p
+      JOIN bas_stations st ON st.station_id = p.station_id
+     WHERE p.point_id IN (${Prisma.join(pointIds)})
+       AND (${entitlementSql(entitled, Prisma.sql`st.site_id`)} OR st.site_id IS NULL)
+     ORDER BY p.point_id`;
+  if (rows.length !== pointIds.length) {
+    throw new BasError(
+      "point_not_found",
+      `${pointIds.length - rows.length} of the ${pointIds.length} selected points ` +
+        `do not exist or are not available to you. Nothing was changed.`,
+    );
+  }
+
+  const toChange = rows.filter((row) => row.is_visible !== input.visible);
+  if (toChange.length > 0) {
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.basPoint.updateMany({
+          where: { pointId: { in: toChange.map((row) => row.point_id) } },
+          // Never isActive: hiding does not stop collection. A person's
+          // change is 'manual' (2026-11-23), and clears why the platform hid it.
+          data: { isVisible: input.visible, hiddenSource: "manual", hiddenReason: null, duplicateOfId: null },
+        });
+        for (const row of toChange) {
+          await writeAuditEvent(tx, {
+            action: "bas.point_visibility_changed",
+            actorEmployeeId: viewer.id,
+            moduleKey: BAS_MODULE_KEY,
+            metadata: {
+              pointId: row.point_id.toString(),
+              stationId: row.station_id.toString(),
+              niagaraHistoryName: row.niagara_history_name,
+              label: row.label,
+              visible: input.visible,
+              collected: row.is_active,
+              ...(row.hidden_reason === "duplicate_copy" ? { wasDuplicateCopy: true } : {}),
+              viaBulk: true,
+              selectionSize: rows.length,
+            },
+          });
+        }
+      },
+      { timeout: 60_000, maxWait: 10_000 },
+    );
+  }
+
+  return { points: rows.length, changed: toChange.length, unchanged: rows.length - toChange.length };
 }
 
 /**
@@ -888,6 +1250,7 @@ interface ScopedPointRow {
   label: string | null;
   is_visible: boolean;
   is_active: boolean;
+  hidden_reason: string | null;
 }
 
 /**
@@ -911,7 +1274,7 @@ async function loadScopedPoint(
 
   const rows = await prisma.$queryRaw<ScopedPointRow[]>`
     SELECT p.station_id, p.niagara_history_name, p.display_name, p.label,
-           p.is_visible, p.is_active
+           p.is_visible, p.is_active, p.hidden_reason
       FROM bas_points p
       JOIN bas_stations st ON st.station_id = p.station_id
      WHERE p.point_id = ${pointId}
@@ -1059,6 +1422,29 @@ interface ClassificationChange {
   equipment?: AssignableEquipment | null;
 }
 
+interface ClassificationOptions {
+  viaBulk: boolean;
+  /**
+   * The size of the whole action, when one action is several calls - "Apply
+   * all high-confidence suggestions" applies one batch per (role, equipment)
+   * and every row should say how big the action was. Defaults to the points
+   * passed.
+   */
+  selectionSize?: number;
+  /**
+   * FILL, NEVER OVERWRITE (2026-11-19). Each half is written only where the
+   * point holds NULL for it - in the snapshot AND at the moment of the
+   * update, which is a conditional `updateMany` inside the transaction - so
+   * a point somebody classified since the preview is left exactly as they
+   * left it and counted unchanged. The two name-derived actions run with
+   * this on; a person's own picker and bulk form, which may deliberately
+   * change a value, run without it.
+   */
+  fillOnly?: boolean;
+  /** Which action wrote the row, on the audit metadata: "name_prefixes" or "suggestions". */
+  source?: string;
+}
+
 /**
  * THE ONE WRITE PATH for roles and equipment. The single-point functions and
  * the bulk endpoint all come through here, so the audit shape, the
@@ -1080,30 +1466,62 @@ async function applyClassification(
   viewer: Viewer,
   points: readonly ClassifiablePoint[],
   change: ClassificationChange,
-  options: { viaBulk: boolean },
+  options: ClassificationOptions,
+): Promise<BulkClassifyResult> {
+  const result = await prisma.$transaction((tx) =>
+    applyClassificationIn(tx, viewer, points, change, options),
+  );
+  if (result.roleChanged + result.equipmentChanged > 0) resetSchemaContextCache();
+  return result;
+}
+
+/**
+ * The body of applyClassification, inside a transaction the caller owns -
+ * so the two name-derived actions can create equipment and attach points
+ * in ONE transaction and still write through this one path. The caller
+ * drops the Analyze catalogue cache after its commit.
+ */
+async function applyClassificationIn(
+  tx: Prisma.TransactionClient,
+  viewer: Viewer,
+  points: readonly ClassifiablePoint[],
+  change: ClassificationChange,
+  options: ClassificationOptions,
 ): Promise<BulkClassifyResult> {
   let roleChanged = 0;
   let equipmentChanged = 0;
   let unchanged = 0;
 
-  await prisma.$transaction(async (tx) => {
-    for (const point of points) {
-      let touched = false;
-      const identity = {
-        pointId: point.point_id.toString(),
-        stationId: point.station_id.toString(),
-        niagaraHistoryName: point.niagara_history_name,
-        niagaraDisplayName: point.display_name,
-        label: point.label,
-        viaBulk: options.viaBulk,
-        selectionSize: points.length,
-      };
+  for (const point of points) {
+    let touched = false;
+    const identity = {
+      pointId: point.point_id.toString(),
+      stationId: point.station_id.toString(),
+      niagaraHistoryName: point.niagara_history_name,
+      niagaraDisplayName: point.display_name,
+      label: point.label,
+      viaBulk: options.viaBulk,
+      selectionSize: options.selectionSize ?? points.length,
+      ...(options.source !== undefined ? { source: options.source } : {}),
+    };
 
-      if (change.role !== undefined && change.role !== point.point_role) {
-        await tx.basPoint.update({
-          where: { pointId: point.point_id },
-          data: { pointRole: change.role },
-        });
+    const writeRole =
+      change.role !== undefined &&
+      change.role !== point.point_role &&
+      (options.fillOnly !== true || point.point_role === null);
+    if (writeRole) {
+      const moved = await tx.basPoint.updateMany({
+        where:
+          options.fillOnly === true
+            ? { pointId: point.point_id, pointRole: null }
+            : { pointId: point.point_id },
+        // Every caller of this path is a person's action - the pickers, the
+        // bulk form, a suggestion's own Apply, the two previews - so the
+        // point becomes theirs and the automatic pass never writes it again
+        // (2026-11-19, lib/modules/bas/auto-assign.ts).
+        data: { pointRole: change.role, assignmentSource: "manual" },
+      });
+      if (moved.count === 1) {
         await writeAuditEvent(tx, {
           action: "bas.point_role_changed",
           actorEmployeeId: viewer.id,
@@ -1113,36 +1531,42 @@ async function applyClassification(
         roleChanged += 1;
         touched = true;
       }
-
-      if (change.equipment !== undefined) {
-        const nextId = change.equipment === null ? null : change.equipment.equipment_id;
-        if (nextId !== point.equipment_id) {
-          await tx.basPoint.update({
-            where: { pointId: point.point_id },
-            data: { equipmentId: nextId },
-          });
-          await writeAuditEvent(tx, {
-            action: "bas.point_equipment_changed",
-            actorEmployeeId: viewer.id,
-            moduleKey: BAS_MODULE_KEY,
-            metadata: {
-              ...identity,
-              previousEquipmentId: point.equipment_id?.toString() ?? null,
-              previousEquipmentName: point.equipment_name,
-              equipmentId: nextId?.toString() ?? null,
-              equipmentName: change.equipment?.name ?? null,
-            },
-          });
-          equipmentChanged += 1;
-          touched = true;
-        }
-      }
-
-      if (!touched) unchanged += 1;
     }
-  });
 
-  if (roleChanged + equipmentChanged > 0) resetSchemaContextCache();
+    if (change.equipment !== undefined) {
+      const nextId = change.equipment === null ? null : change.equipment.equipment_id;
+      const writeEquipment =
+        nextId !== point.equipment_id &&
+        (options.fillOnly !== true || point.equipment_id === null);
+      const moved = !writeEquipment
+        ? { count: 0 }
+        : await tx.basPoint.updateMany({
+            where:
+              options.fillOnly === true
+                ? { pointId: point.point_id, equipmentId: null }
+                : { pointId: point.point_id },
+            data: { equipmentId: nextId, assignmentSource: "manual" },
+          });
+      if (moved.count === 1) {
+        await writeAuditEvent(tx, {
+          action: "bas.point_equipment_changed",
+          actorEmployeeId: viewer.id,
+          moduleKey: BAS_MODULE_KEY,
+          metadata: {
+            ...identity,
+            previousEquipmentId: point.equipment_id?.toString() ?? null,
+            previousEquipmentName: point.equipment_name,
+            equipmentId: nextId?.toString() ?? null,
+            equipmentName: change.equipment?.name ?? null,
+          },
+        });
+        equipmentChanged += 1;
+        touched = true;
+      }
+    }
+
+    if (!touched) unchanged += 1;
+  }
 
   return { points: points.length, roleChanged, equipmentChanged, unchanged };
 }
@@ -1233,6 +1657,380 @@ export async function bulkClassifyPoints(
   }
 
   return applyClassification(viewer, points, change, { viaBulk: true });
+}
+
+// ---------------------------------------------------------------------------
+// From the names: equipment from prefixes, and every high-confidence
+// suggestion at once (2026-11-19)
+// ---------------------------------------------------------------------------
+
+/**
+ * Both name-derived actions write a few hundred rows on a customer building
+ * (CEI: 334 points, each an update and an audit row, plus the equipment). The
+ * interactive transaction's default of five seconds is tight for that over
+ * the network to Azure; one minute is not a risk to anything else, because
+ * every row it locks is on one station.
+ */
+const NAME_ACTION_TRANSACTION = { timeout: 60_000, maxWait: 10_000 } as const;
+
+type StationNameRow = SuggestionRow & ClassifiablePoint;
+
+/** Every point on one station, as both the engine and the write path read it. */
+function loadStationNameRows(stationId: bigint): Promise<StationNameRow[]> {
+  return prisma.$queryRaw<StationNameRow[]>`
+    SELECT p.point_id, p.station_id, st.site_id, p.niagara_history_name, p.display_name,
+           p.label, p.point_role, p.equipment_id, e.name AS equipment_name,
+           e.equip_type AS equipment_type, p.unit, p.data_type, p.is_active
+      FROM bas_points p
+      JOIN bas_stations st ON st.station_id = p.station_id
+      LEFT JOIN bas_equipment e ON e.equipment_id = p.equipment_id
+     WHERE p.station_id = ${stationId}
+     ORDER BY p.niagara_history_name`;
+}
+
+/**
+ * "Create N pieces of equipment from name prefixes", confirmed (2026-11-19).
+ *
+ * THE PREVIEW IS RECOMPUTED, NOT TRUSTED. The browser sends which rows a
+ * person kept, by key, with the name and type they settled on - never point
+ * ids. The rows and their points are derived again here, from the station's
+ * names as the database holds them now, with the same function the preview
+ * used (groupEquipmentPrefixes). A key that no longer derives a row - the
+ * station was rediscovered, somebody attached the points by hand - refuses
+ * the whole request with `preview_stale` and writes nothing.
+ *
+ * WHAT IS WRITTEN, in one transaction:
+ *   - each row whose name matches existing equipment on the building (by
+ *     equipmentKey, so `AHU-7` matches `AHU_7`) attaches to it, and the type
+ *     sent is not read: the existing equipment keeps its own;
+ *   - each other row creates its equipment, with the type chosen - a row the
+ *     preview asked about must have had one chosen, or the request is
+ *     refused naming the row;
+ *   - then every point in every row is attached, FILL ONLY: a point that has
+ *     equipment by the time the transaction runs is left exactly as it is.
+ *
+ * A piece of equipment is one `bas.equipment_created` row carrying
+ * `source: "name_prefixes"` and the spellings it came from; a point is one
+ * `bas.point_equipment_changed` row as every bulk change writes it; and the
+ * action is one `bas.equipment_from_names` summary row, so the audit log can
+ * say what was done in one sentence and still hold each point's history.
+ */
+export async function createEquipmentFromNames(
+  viewer: Viewer,
+  stationIdText: string,
+  input: EquipmentFromNamesInput,
+): Promise<EquipmentFromNamesResult> {
+  const { stationId, siteId } = await loadScopedStation(viewer, stationIdText);
+  if (siteId === null) {
+    throw new BasError(
+      "station_unassigned",
+      "This station is attached to no building, so it has nowhere to put equipment. " +
+        "Attach the station to a building first.",
+    );
+  }
+
+  const [rows, buildingEquipment] = await Promise.all([
+    loadStationNameRows(stationId),
+    loadBuildingEquipment(siteId),
+  ]);
+  const groups = new Map(
+    prefixGroupsFor(rows, toPrefixEquipmentFacts(buildingEquipment)).map((g) => [g.key, g]),
+  );
+  const existingByKey = new Map<string, BuildingEquipmentRow>();
+  for (const e of buildingEquipment) {
+    if (!existingByKey.has(equipmentKey(e.name))) existingByKey.set(equipmentKey(e.name), e);
+  }
+
+  const stale = input.rows.filter((r) => !groups.has(r.key));
+  if (stale.length > 0) {
+    throw new BasError(
+      "preview_stale",
+      `${stale.length} of the ${input.rows.length} rows no longer match this station's ` +
+        `points - names changed, or the points were given equipment since the preview. ` +
+        `Nothing was changed; reload the list and review it again.`,
+    );
+  }
+
+  // Two rows that would be the same piece of equipment.
+  const seen = new Map<string, string>();
+  for (const row of input.rows) {
+    const key = equipmentKey(row.name);
+    const other = seen.get(key);
+    if (other !== undefined) {
+      throw new BasError(
+        "name_taken",
+        `"${other}" and "${row.name}" would be the same piece of equipment. ` +
+          `Rename one, or leave one out. Nothing was changed.`,
+      );
+    }
+    seen.set(key, row.name);
+  }
+
+  const plan = input.rows.map((row) => {
+    const group = groups.get(row.key)!;
+    const existing = existingByKey.get(equipmentKey(row.name)) ?? null;
+    return { row, group, existing };
+  });
+  for (const { row, existing } of plan) {
+    if (existing === null && (row.equipType === undefined || row.equipType === null)) {
+      throw new BasError(
+        "equipment_type_not_found",
+        `Choose a type for ${row.name}, or leave it out. Nothing was changed.`,
+      );
+    }
+  }
+  const types = new Set(
+    plan.filter((p) => p.existing === null).map((p) => p.row.equipType as string),
+  );
+  for (const type of types) await assertEquipmentTypeExists(type);
+
+  const rowsById = new Map(rows.map((r) => [r.point_id.toString(), r]));
+  const selectionSize = plan.reduce((n, p) => n + p.group.pointIds.length, 0);
+
+  const outcome = await prisma.$transaction(async (tx) => {
+    const created: Array<{ equipmentId: string; name: string; equipType: string; points: number }> = [];
+    const matched: Array<{ equipmentId: string; name: string; points: number }> = [];
+    let attached = 0;
+    let unchanged = 0;
+
+    for (const { row, group, existing } of plan) {
+      let target: AssignableEquipment;
+      if (existing !== null) {
+        target = { equipment_id: existing.equipment_id, site_id: siteId, name: existing.name };
+      } else {
+        const equipmentId = await insertEquipment(tx, viewer, {
+          siteId,
+          name: row.name,
+          equipType: row.equipType as string,
+          parentId: null,
+          parentName: null,
+          notes: null,
+          source: "name_prefixes",
+          spellings: group.spellings,
+        });
+        target = { equipment_id: equipmentId, site_id: siteId, name: row.name };
+      }
+
+      const points = group.pointIds.map((id) => rowsById.get(id)!);
+      const result = await applyClassificationIn(
+        tx,
+        viewer,
+        points,
+        { equipment: target },
+        { viaBulk: true, selectionSize, fillOnly: true, source: "name_prefixes" },
+      );
+      attached += result.equipmentChanged;
+      unchanged += result.unchanged;
+      if (existing !== null) {
+        matched.push({ equipmentId: target.equipment_id.toString(), name: target.name, points: result.equipmentChanged });
+      } else {
+        created.push({
+          equipmentId: target.equipment_id.toString(),
+          name: target.name,
+          equipType: row.equipType as string,
+          points: result.equipmentChanged,
+        });
+      }
+    }
+
+    await writeAuditEvent(tx, {
+      action: "bas.equipment_from_names",
+      actorEmployeeId: viewer.id,
+      moduleKey: BAS_MODULE_KEY,
+      metadata: {
+        stationId: stationId.toString(),
+        siteId: siteId.toString(),
+        created,
+        matched,
+        pointsAttached: attached,
+        pointsUnchanged: unchanged,
+      },
+    });
+
+    return { created: created.length, matched: matched.length, pointsAttached: attached, pointsUnchanged: unchanged };
+  }, NAME_ACTION_TRANSACTION);
+
+  resetSchemaContextCache();
+  return outcome;
+}
+
+/**
+ * "Apply all high-confidence suggestions", confirmed (2026-11-19).
+ *
+ * The browser sends the point ids the preview showed and the person kept.
+ * Each one's suggestion is computed AGAIN here, by the same call the list
+ * makes (suggestionFor), and must still be `high`: a point that is not on
+ * this station is `point_not_found`, and one whose suggestion is gone or is
+ * now `medium` refuses the whole request with `preview_stale`. Nothing is
+ * taken from the browser but the selection - not the role, not the
+ * equipment - so this route cannot be used to write a role the engine did
+ * not suggest.
+ *
+ * Then the B8.5 plan (planSuggestionBatches), in ONE transaction: each
+ * piece of equipment a suggestion names is created once - or matched, by
+ * equipmentKey, if it appeared since - and each (role, equipment) batch is
+ * written FILL ONLY, so no point that has a role or equipment by then is
+ * changed. One audit row per point per half, `source: "suggestions"`, and
+ * one `bas.suggestions_applied` summary.
+ *
+ * A station on no building still takes the role half: equipment needs a
+ * building, so the equipment half of a suggestion is dropped there, as the
+ * row's own Apply button has always done.
+ */
+export async function applyHighConfidenceSuggestions(
+  viewer: Viewer,
+  stationIdText: string,
+  input: ApplySuggestionsInput,
+): Promise<ApplySuggestionsResult> {
+  const { stationId, siteId } = await loadScopedStation(viewer, stationIdText);
+  const [rows, roleFacts, buildingEquipment] = await Promise.all([
+    loadStationNameRows(stationId),
+    loadRoleFacts(),
+    siteId === null ? Promise.resolve([] as BuildingEquipmentRow[]) : loadBuildingEquipment(siteId),
+  ]);
+  const roles = toRoleFacts(roleFacts);
+  const equipmentFacts = toEquipmentFacts(buildingEquipment);
+  const rowsById = new Map(rows.map((r) => [r.point_id.toString(), r]));
+
+  const missing = input.pointIds.filter((id) => !rowsById.has(id));
+  if (missing.length > 0) {
+    throw new BasError(
+      "point_not_found",
+      `${missing.length} of the ${input.pointIds.length} selected points are not on this ` +
+        `station. Nothing was changed.`,
+    );
+  }
+
+  const selected = input.pointIds.map((id) => {
+    const row = rowsById.get(id)!;
+    return { pointId: id, row, suggestion: suggestionFor(row, roles, equipmentFacts) };
+  });
+  const notHigh = selected.filter((s) => s.suggestion === null || s.suggestion.level !== "high");
+  if (notHigh.length > 0) {
+    throw new BasError(
+      "preview_stale",
+      `${notHigh.length} of the ${selected.length} selected points no longer have a ` +
+        `high-confidence suggestion - somebody classified them, or what they are on ` +
+        `changed. Nothing was changed; reload the list and review it again.`,
+    );
+  }
+
+  const plan = planSuggestionBatches(
+    selected.map((s) => ({
+      pointId: s.pointId,
+      // No building, no equipment half.
+      suggestion:
+        siteId === null
+          ? { ...s.suggestion!, equipmentName: null, equipmentId: null, equipType: null }
+          : s.suggestion,
+    })),
+  );
+  for (const item of plan.create) await assertEquipmentTypeExists(item.equipType);
+
+  const existingByKey = new Map<string, BuildingEquipmentRow>();
+  for (const e of buildingEquipment) {
+    if (!existingByKey.has(equipmentKey(e.name))) existingByKey.set(equipmentKey(e.name), e);
+  }
+  const existingById = new Map(buildingEquipment.map((e) => [e.equipment_id.toString(), e]));
+
+  const outcome = await prisma.$transaction(async (tx) => {
+    const created = new Map<string, AssignableEquipment>();
+    for (const item of plan.create) {
+      const key = equipmentKey(item.name);
+      const already = existingByKey.get(key);
+      if (already !== undefined) {
+        created.set(key, { equipment_id: already.equipment_id, site_id: siteId!, name: already.name });
+        continue;
+      }
+      const equipmentId = await insertEquipment(tx, viewer, {
+        siteId: siteId!,
+        name: item.name,
+        equipType: item.equipType,
+        parentId: null,
+        parentName: null,
+        notes: null,
+        source: "suggestions",
+      });
+      created.set(key, { equipment_id: equipmentId, site_id: siteId!, name: item.name });
+    }
+
+    const totals = { points: 0, roleChanged: 0, equipmentChanged: 0, unchanged: 0 };
+    const byRole: Record<string, number> = {};
+    for (const batch of plan.batches) {
+      let equipment: AssignableEquipment | undefined;
+      if (batch.equipmentId !== null) {
+        const row = existingById.get(batch.equipmentId);
+        if (row !== undefined) {
+          equipment = { equipment_id: row.equipment_id, site_id: siteId!, name: row.name };
+        }
+      } else if (batch.equipmentName !== null) {
+        equipment = created.get(equipmentKey(batch.equipmentName));
+      }
+      const change: ClassificationChange = {};
+      if (batch.role !== null) change.role = batch.role;
+      if (equipment !== undefined) change.equipment = equipment;
+      if (change.role === undefined && change.equipment === undefined) continue;
+
+      const points = batch.pointIds.map((id) => rowsById.get(id)!);
+      const result = await applyClassificationIn(tx, viewer, points, change, {
+        viaBulk: true,
+        selectionSize: selected.length,
+        fillOnly: true,
+        source: "suggestions",
+      });
+      totals.points += result.points;
+      totals.roleChanged += result.roleChanged;
+      totals.equipmentChanged += result.equipmentChanged;
+      totals.unchanged += result.unchanged;
+      if (batch.role !== null && result.roleChanged > 0) {
+        byRole[batch.role] = (byRole[batch.role] ?? 0) + result.roleChanged;
+      }
+    }
+
+    const equipmentCreated = [...created.values()]
+      .filter((e) => !existingById.has(e.equipment_id.toString()))
+      .map((e) => e.name);
+
+    await writeAuditEvent(tx, {
+      action: "bas.suggestions_applied",
+      actorEmployeeId: viewer.id,
+      moduleKey: BAS_MODULE_KEY,
+      metadata: {
+        stationId: stationId.toString(),
+        siteId: siteId?.toString() ?? null,
+        level: "high",
+        selected: selected.length,
+        roleChanged: totals.roleChanged,
+        equipmentChanged: totals.equipmentChanged,
+        unchanged: totals.unchanged,
+        byRole,
+        equipmentCreated,
+      },
+    });
+
+    return { ...totals, equipmentCreated: equipmentCreated.length };
+  }, NAME_ACTION_TRANSACTION);
+
+  resetSchemaContextCache();
+  return outcome;
+}
+
+/**
+ * "Run assignment now" (2026-11-19): the scheduler's automatic assignment
+ * pass, for one station, now - the SAME function the job calls
+ * (lib/modules/bas/auto-assign.ts), so the button cannot do anything the
+ * pass would not. Scoped like every station action here. The press is one
+ * `bas.auto_assignment_ran` row with the viewer as actor whether or not it
+ * found anything, beside a `bas.point_auto_assigned` row per point it wrote.
+ * The points it writes are 'auto', exactly as the scheduler's are: a person
+ * asked for the pass to run, not for these values.
+ */
+export async function runAssignmentNow(viewer: Viewer, stationIdText: string): Promise<StationAssignment> {
+  const { stationId } = await loadScopedStation(viewer, stationIdText);
+  const result = await autoAssignStation(stationId, { kind: "run_now", actorEmployeeId: viewer.id });
+  // A role and a hidden point both change the Analyze catalogue.
+  if (result.pointsAssigned + result.duplicatesHidden + result.duplicatesShown > 0) resetSchemaContextCache();
+  return result;
 }
 
 function parsePointId(pointIdText: string): bigint {
@@ -1439,36 +2237,68 @@ export async function createBasEquipment(
       : BigInt(input.parentEquipmentId);
   const parent = parentId === null ? null : await assertEquipmentParent(null, parentId, siteId);
 
-  const equipmentId = await prisma.$transaction(async (tx) => {
-    const created = await tx.basEquipment.create({
-      data: {
-        siteId,
-        name: input.name,
-        equipType: input.equipType,
-        parentEquipmentId: parentId,
-        notes: input.notes ?? null,
-      },
-      select: { equipmentId: true },
-    });
-    await writeAuditEvent(tx, {
-      action: "bas.equipment_created",
-      actorEmployeeId: viewer.id,
-      moduleKey: BAS_MODULE_KEY,
-      metadata: {
-        equipmentId: created.equipmentId.toString(),
-        siteId: input.siteId,
-        name: input.name,
-        equipType: input.equipType,
-        parentEquipmentId: parentId?.toString() ?? null,
-        parentName: parent?.name ?? null,
-        notes: input.notes ?? null,
-      },
-    });
-    return created.equipmentId;
-  });
+  const equipmentId = await prisma.$transaction((tx) =>
+    insertEquipment(tx, viewer, {
+      siteId,
+      name: input.name,
+      equipType: input.equipType,
+      parentId,
+      parentName: parent?.name ?? null,
+      notes: input.notes ?? null,
+    }),
+  );
 
   resetSchemaContextCache();
   return { equipmentId: equipmentId.toString() };
+}
+
+/**
+ * THE one insert of a piece of equipment, and its audit row. The form and
+ * both name-derived actions come through here, so the row says the same
+ * thing whichever way the equipment arrived; `source` says which.
+ */
+async function insertEquipment(
+  tx: Prisma.TransactionClient,
+  viewer: Viewer,
+  input: {
+    siteId: bigint;
+    name: string;
+    equipType: string;
+    parentId: bigint | null;
+    parentName: string | null;
+    notes: string | null;
+    source?: string;
+    /** For a name-derived unit: the prefix spellings it came from. */
+    spellings?: string[];
+  },
+): Promise<bigint> {
+  const created = await tx.basEquipment.create({
+    data: {
+      siteId: input.siteId,
+      name: input.name,
+      equipType: input.equipType,
+      parentEquipmentId: input.parentId,
+      notes: input.notes,
+    },
+    select: { equipmentId: true },
+  });
+  await writeAuditEvent(tx, {
+    action: "bas.equipment_created",
+    actorEmployeeId: viewer.id,
+    moduleKey: BAS_MODULE_KEY,
+    metadata: {
+      equipmentId: created.equipmentId.toString(),
+      siteId: input.siteId.toString(),
+      name: input.name,
+      equipType: input.equipType,
+      parentEquipmentId: input.parentId?.toString() ?? null,
+      parentName: input.parentName,
+      notes: input.notes,
+      ...(input.source !== undefined ? { source: input.source } : {}),
+      ...(input.spellings !== undefined ? { spellings: input.spellings } : {}),
+    },
+  });
+  return created.equipmentId;
 }
 
 /**
@@ -2253,6 +3083,7 @@ export async function updateBasStation(
       tlsSha256: true,
       notes: true,
       isActive: true,
+      assumedCapacity: true,
     },
   });
   if (station === null) {
@@ -2260,6 +3091,7 @@ export async function updateBasStation(
   }
 
   const name = input.niagaraStationName ?? station.niagaraStationName;
+  const assumedCapacity = input.assumedCapacity ?? station.assumedCapacity;
   const mode = input.connectionMode ?? station.connectionMode;
   const displayName =
     input.displayName === undefined ? station.displayName : input.displayName;
@@ -2289,7 +3121,8 @@ export async function updateBasStation(
     parentId === station.parentStationId &&
     tls === station.tlsSha256 &&
     notes === station.notes &&
-    isActive === station.isActive;
+    isActive === station.isActive &&
+    assumedCapacity === station.assumedCapacity;
 
   if (unchanged) return { changed: false };
 
@@ -2305,6 +3138,7 @@ export async function updateBasStation(
         tlsSha256: tls,
         notes,
         isActive,
+        assumedCapacity,
       },
     });
 
@@ -2320,6 +3154,11 @@ export async function updateBasStation(
         previousNiagaraStationName: station.niagaraStationName,
         connectionMode: mode,
         previousConnectionMode: station.connectionMode,
+        // Every point without an entered capacity is judged against it, so
+        // a change moves horizons and risk figures; the old value is kept.
+        ...(assumedCapacity !== station.assumedCapacity
+          ? { assumedCapacity, previousAssumedCapacity: station.assumedCapacity }
+          : {}),
       },
     });
   });
@@ -2523,4 +3362,74 @@ export function basCredentialAvailability(): {
   return state.available
     ? { available: true, message: null }
     : { available: false, message: new CredentialError(state.reason).message };
+}
+
+// ---------------------------------------------------------------------------
+// Occupied hours (Reports, Phase 2)
+// ---------------------------------------------------------------------------
+
+const WEEKDAY_WORDS = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function minuteText(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+}
+
+function minuteOf(text: string): number {
+  const [h, m] = text.split(":").map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+}
+
+/** "Mon-Fri 08:00-18:00" style words for the audit row and the screen. */
+export function describeOccupancy(days: ReadonlyArray<OccupancyDay>): string {
+  if (days.length === 0) return "none";
+  return [...days]
+    .sort((a, b) => a.weekday - b.weekday)
+    .map((d) => `${WEEKDAY_WORDS[d.weekday]} ${d.start}-${d.end}`)
+    .join(", ");
+}
+
+/**
+ * Replace a building's occupied hours. The whole week at once: what is sent
+ * is what is stored, and a weekday left out is unoccupied. A report of the
+ * building reads these only when no station in its scope trends an
+ * occupancy point, and says which source it used.
+ */
+export async function setBasSiteOccupancy(
+  viewer: Viewer,
+  siteIdText: string,
+  input: SiteOccupancyInput,
+): Promise<{ days: OccupancyDay[] }> {
+  if (!/^\d{1,18}$/.test(siteIdText)) {
+    throw new BasError("building_not_found", "That building does not exist.");
+  }
+  const siteId = BigInt(siteIdText);
+  const site = await prisma.basSite.findUnique({ where: { siteId }, select: { siteId: true, name: true } });
+  if (site === null) throw new BasError("building_not_found", "That building does not exist.");
+
+  const before = await prisma.basSiteOccupancy.findMany({ where: { siteId }, orderBy: { weekday: "asc" } });
+  const previous = before.map((o) => ({ weekday: o.weekday, start: minuteText(o.startMinute), end: minuteText(o.endMinute) }));
+  const next = [...input.days].sort((a, b) => a.weekday - b.weekday);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.basSiteOccupancy.deleteMany({ where: { siteId } });
+    if (next.length > 0) {
+      await tx.basSiteOccupancy.createMany({
+        data: next.map((d) => ({ siteId, weekday: d.weekday, startMinute: minuteOf(d.start), endMinute: minuteOf(d.end) })),
+      });
+    }
+    await writeAuditEvent(tx, {
+      action: "bas.building_occupancy_updated",
+      actorEmployeeId: viewer.id,
+      moduleKey: BAS_MODULE_KEY,
+      metadata: {
+        siteId: siteIdText,
+        name: site.name,
+        hours: describeOccupancy(next),
+        previousHours: describeOccupancy(previous),
+        days: next,
+      },
+    });
+  });
+
+  return { days: next };
 }

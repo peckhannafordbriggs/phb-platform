@@ -22,7 +22,12 @@ import { BAS_MODULE_KEY } from "./constants";
  */
 export type ParsedInput<T> =
   | { ok: true; data: T }
-  | { ok: false; message?: string };
+  /**
+   * A refused body. 422 `validation_failed` unless the hook names another
+   * status and code: the Reports routes answer 400 `limits_removed` to a
+   * key the API no longer has (2026-11-12), so an old client fails loudly.
+   */
+  | { ok: false; message?: string; status?: number; code?: string };
 
 /**
  * Why the platform can be "connected" to Postgres and still have no BAS data.
@@ -139,6 +144,12 @@ export async function withBas<T = undefined>(
  * something a route can forget. `tests/bas-settings.test.ts` walks
  * app/api/modules/bas/settings/** and fails any handler that does not use this.
  *
+ * Also the wrapper of the one route behind Collection Health
+ * (/api/modules/bas/collection-health, 2026-12-07): that screen is the module
+ * admins' alone and takes the Settings check as it is, rather than a second
+ * wrapper that would be this one under another name.
+ * `tests/bas-collection-health-admin-only.test.tsx` holds it there.
+ *
  * The denial is 404, not 403 - see requireModuleAdmin. Everything after the
  * guard is shared with withBas, including the schema-availability check, so the
  * two cannot drift on how they report an unmigrated database.
@@ -163,7 +174,11 @@ async function guarded<T>(
   let input = undefined as T;
   if (parse !== undefined) {
     const parsed = await parse();
-    if (!parsed.ok) return validationFailed(parsed.message);
+    if (!parsed.ok) {
+      return parsed.status !== undefined && parsed.code !== undefined
+        ? fail(parsed.status, parsed.code, parsed.message ?? "The submitted values are not valid.")
+        : validationFailed(parsed.message);
+    }
     input = parsed.data;
   }
 

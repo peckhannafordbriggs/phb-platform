@@ -79,8 +79,18 @@ looks correct but the flow silently stops resolving the table. This has happened
 production.
 
 - Never write it from code.
-- Read only via the Graph workbook API.
-- Its list operations have no pagination and cap around 256 rows.
+- Read it only by downloading its bytes and reading its tables in memory (openpyxl
+  on the bytes, never a file, nothing saved; `tables_from_xlsx` in `phb-co-engine`).
+  **Changed 2026-11-30**, by the owner's decision, from "Read only via the Graph
+  workbook API": the first deliberate read of the live trackers, as the read-only
+  reader app from inside Azure, was refused on its first workbook-API call - `403
+  AccessDenied`, *Could not obtain a WAC access token*, on both workbooks: Excel for
+  the web, which serves that API, would not act on the reader's folder-scoped
+  app-only grant, while a plain download under the same grant works. A download writes nothing and opens no
+  workbook session; the hazard above is a write, and reading the bytes cannot cause
+  it. `docs/phase-12-part-e-plan.md` § 2c step 3 has the decision.
+- Its list operations have no pagination and cap around 256 rows (the flows' Excel
+  connector and the workbook API; a download has no such cap).
 
 **`CO Status Tracker.xlsx`** — a generated read-only report, rebuilt from the JSON
 state on every scrub. Never hand-edit; edits are overwritten.

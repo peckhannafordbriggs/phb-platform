@@ -560,6 +560,10 @@ filtered by name, so they'd grant access to whatever table Prisma creates next �
 `employees`. The cost is that a new `bas_*` table is invisible until granted, which fails
 loudly rather than silently. That's the right direction for this trade.
 
+**Amended 2026-11-19, for sequences only (§ 90).** Tables are still granted by name. Sequences
+the administrator creates are now granted to `bas_collector` by default, because a withheld
+sequence grant stopped every collector pass for thirteen days and a sequence grant reaches no row.
+
 **Every refusal was tested, not assumed.** A grant that lets the right thing through proves
 nothing on its own.
 
@@ -1748,6 +1752,11 @@ person misreading a **number**, or does it explain the **UI**? The first stays
 real misreading by a real user; *reads as a stuck sensor, not a stable room*
 is the product working. The second goes.
 
+*Amended 2026-12-07 (§ 104):* the gap sentence was removed too, by the
+owner's decision, under a wider rule - any sentence under a heading that is
+the same for every person and every record. The two gap tables' headings
+still say *periods we did not collect*.
+
 The check cards are the case worth writing down. They were always rendered,
 green included, because a card that appears only when something is wrong
 cannot be told apart from a check that stopped running (§ 43's lesson, again).
@@ -1926,6 +1935,11 @@ every read and writes never. The feature was accepted against one test:
 the office JACE's 26 active points, classified by hand in SQL on 17
 September, reproduced through the routes the UI calls and compared row for
 row with a fixture read from the live database.
+
+*(Amended 2026-11-19: § 89 reverses "never auto-apply" for `high`
+suggestions only. The automatic assignment pass applies them to points no
+person has set; `medium` is still a click, and `Temp1`-`Temp3` still get
+nothing.)*
 
 **Why suggestions never auto-apply.** The standing rule from B7: `Temp1`-
 `Temp3` on the lab are deliberately unclassified because nobody knows what
@@ -2290,6 +2304,97 @@ Route the earlier SQL anywhere but the planner's data block and the
 obedient-model test fails on `bas_orgs`. `tests/bas-analyze-prompt.test.ts`,
 `tests/bas-analyze-service.test.ts`, `tests/bas-analyze-route.test.ts`,
 `tests/bas-analyze-thread.test.tsx`, `tests/bas-analyze-ui.test.tsx`.
+
+### Amended 2026-12-07 - the server keeps the chat, and the browser sends only its id
+
+**Decision.** Everything above about WHERE the context comes from is
+reversed; everything about what an earlier turn may DO stands. Each answer
+is saved as a turn of a chat in two tables, `bas_analyze_chats` and
+`bas_analyze_messages`, private to the person who asked. A follow-up names
+its chat and nothing else; the server reads that chat's newest turns, cuts
+them to a window - at most 8 turns and 12,000 bytes, each turn its
+question, its answer text and its query, **never the rows** - and gives
+them to the planner. The `sessionStorage` thread, the `priorTurns` request
+field and the twenty-row sample are gone. One mechanism.
+
+**Why the reasoning above reversed.** "A server-side copy would be a second
+store of the same thing" was true while a conversation lasted one day in
+one tab. The thing asked for - find last week's chat and carry on - makes
+the server's copy the only store. And once the server holds the turns,
+accepting them from the browser as well would be a second source it had to
+trust: the route's caps existed to bound a hand-made body, and with no body
+there is nothing to bound. The route refuses a `priorTurns` key outright,
+with a sentence that tells a tab from before the change to reload.
+
+**Why no rows, and what it costs.** An earlier answer's rows are the bulk
+of a turn and the part that grows without limit; the question, the answer
+text and the query are what "those" and "the same for last week" refer to.
+Without rows the window's size does not depend on how big a table was, and
+a follow-up that needs a figure writes a query for it - which is also the
+only way the figure can be checked. The price is the cheapest thing the tab
+used to do: a `from_prior` answer can no longer read "which of those rows
+was the worst" off a table. It still exists, as an answer from an earlier
+answer's WORDS, and its panel always says *Not read again* in amber.
+
+**Why 8 turns and 12,000 bytes.** The bar was that a follow-up with a full
+window costs no more than about twice a first question. The window is
+input tokens on the plan call and nothing else, so the bar is set by the
+cheapest first question - one that ends at the plan call, $0.025 to $0.039
+- not by a typical one. Measured live at 16,000 bytes: 1.95x to 2.01x that
+case, at 2.54 bytes a token. At 12,000 a full window is about 5,000 tokens,
+$0.025: at most about 2x the cheapest question and 1.2x to 1.4x one that
+runs a query. Measured on 2026-12-07: first question $0.0678, second
+$0.0610, with the window 98% full $0.0802
+(`docs/bas-analyze-chats-verification.md` has the runs verbatim). Real
+turns are about 2,000 bytes, so bytes bind before turns do; eight is for
+runs of short clarifying exchanges.
+
+**Why the window never has a hole.** It stops at the first turn that does
+not fit instead of skipping it for an older, smaller one. A window with a
+turn missing from its middle reads as a complete conversation and is not;
+one that is short at the old end can be described in one sentence, and is:
+the planner is told how many earlier turns exist that it was not given,
+and told to ask when a question leans on one. No model call summarises the
+dropped turns - a summary is a second answer nobody checked.
+
+**Why private even from module admins.** A chat is somebody's working
+notes: half-formed questions, a wrong guess, a name typed in passing. The
+accountable record - who asked what, and the SQL that ran - is the audit
+row, which no chat setting touches and which survives a deleted chat.
+Privacy is in the statements, not in a check before them: every query in
+`chats.ts` names the session's employee, somebody else's chat answers the
+same 404 as one that does not exist, and no function takes a person as a
+parameter. The two database roles that have no business there
+(`bas_analyze`, whose SQL the model writes, and `bas_collector`) are
+withheld both tables by name, revoked by the migration, and the tables are
+left out of the dictionary: a model that could read its own earlier prose
+back as data would treat it as evidence.
+
+**Why the result is stored as one document.** "Reopens exactly as it was,
+at no cost" means storing what the renderer was given. A normalised copy
+would be a second contract with the renderer, and every later change to a
+result's shape would need a migration of old chats. The rows are capped
+(200 rows, 256,000 bytes) and the reopened turn says when fewer were kept.
+Reopening imports the store and nothing else: `chats.ts` cannot reach the
+model or the Analyze pool, and only `ask.ts` can, for a new question.
+
+**Why saving cannot fail an answer.** The save happens after the answer
+exists, and an answer that was paid for is returned whether or not the
+write succeeds - marked unsaved, with a sentence saying it will be gone
+when the page is left.
+
+**What breaks if you undo it.** Twenty-four mutations were run and each
+fails a named test (`docs/bas-analyze-chats-verification.md` § 5). The
+ones that matter most: drop the owner from any one statement in `chats.ts`
+and the stranger and admin tests fail; let the window exceed its bytes,
+walk oldest-first or skip a large turn and the 400-chat property fails;
+skip the guard for a follow-up and the crafted-turn tests fail; move a chat
+table onto the role's allowlist and the role tests fail; ask anything on
+reopen and nine screen tests fail. `tests/bas-analyze-chats.test.ts`,
+`tests/bas-analyze-history.test.ts`, `tests/bas-analyze-chats-ui.test.tsx`;
+`tests/bas-analyze-thread.test.tsx` is gone with the file it tested.
+`runbook.md` → *An Analyze chat is missing, will not open, or a follow-up
+does not remember*.
 
 ---
 
@@ -2690,12 +2795,47 @@ believed to be 35 days and reads 7 on the live server, and the template said
 silently - the same drift as § 66, in another property. It is a parameter
 now, defaulting to the live value.
 
+**Amendment, 2026-12-04: the dump is never held in memory, and the check
+that would have said so runs in CI.** The job was turned on on 23 November
+and all thirteen executions to 4 December were OOM-killed at the upload.
+`curl --data-binary @file` reads the file into memory and then copies it:
+1,025 MiB for the first night's 510 MiB dump, measured in the job's image, in
+a container that has 1,024. A kill prints nothing, so the log stopped after
+`archive readable` with no `FAILED:` line, and nothing alerts on the job, so
+nobody was told. The upload is `--upload-file` now - 5 MiB at any size,
+measured with the 803 MB of the 4 December dump - every step logs that it is
+starting, so a log that stops says where, and a dump under `dbBackupMinBytes`
+(10 MB: an empty migrated database dumps to 0.4 MB, the smallest real dump
+was 534 MB) is refused rather than uploaded. The floor is deliberately loose.
+A refused dump is a night with no backup, so it catches only a dump that
+cannot be this database; "smaller than last night" is a person's judgment
+and stays one.
+
+It reached production because the end-to-end check, `npm run
+db:backup:verify`, had been run once, by hand, against a database whose dump
+was kilobytes - and from 27 October could not run at all, its throwaway
+database having no pgvector. It now holds the backup container to less
+memory than the dump it sends, restores the uploaded bytes with the
+runbook's command, needs nothing but Docker, and runs in CI on every pull
+request. A property nobody runs is not held.
+
+**"Built by hand" also means a merge does not rebuild it.** The fix reached
+the job only when a person rebuilt the image. That is the price of the fixed
+tag and it is accepted: the alternative is a workflow that re-pushes the
+tag on every merge, pulling whatever `postgres:17-alpine` is that day under a
+job nobody watches. It is written at the top of the Dockerfile and in
+`runbook.md` → *After a change to the script or the image*.
+
 **What breaks if you undo it.** Dumping as a per-table-granted role brings
 back the silent three weeks. Putting the URL on `pg_dump`'s command line
 puts the password in `ps` and, the first time somebody adds `set -x` to
 debug, in the execution log. Giving the storage account a key gives the
 platform its first credential that can leak and never expires. Turning the
 flag on before the image is built fails the whole deployment at the job.
+Sending the dump with `--data-binary`, or any other `@file` form, brings back
+a kill with no message on the night the dump passes half the job's memory.
+Tightening the floor to "about last night's size" turns a legitimate shrink
+into backups that stop.
 
 ## 73 · The audit screen shows account and access events; the table records everything
 
@@ -2892,7 +3032,12 @@ clear is not a stop: a person reads the reason, records the finding, and
 deletes the file.
 
 **Two smaller decisions that ride with it.** The live tracker workbooks are
-read through the Graph workbook API, as prohibition 4 reads, and their names
+downloaded and their tables read in memory, as prohibition 4 reads since
+2026-11-30 - the design was the Graph workbook API until it refused the
+reader's folder-scoped, app-only read on the first call (*Could not obtain
+a WAC access token*), and a download writes nothing and opens no workbook
+session, so it cannot reach the table binding the prohibition protects;
+undo it and every snapshot fails - and their names
 are configuration on the job — the packages spell neither, and the Bid
 Tracker guard would refuse them if they did. And the state-prefix rule in
 the differ is off by default: the Part B and Part C differentials compare a
@@ -2909,12 +3054,2319 @@ inverted row becomes a line in a report nobody read that morning.
 change-order shadow run*; `phb-co-engine` → `tests/test_shadow_reader.py`,
 `tests/test_shadow_feed.py`, `tests/test_shadow_collect.py`.
 
-## 77 · Silence is the absence of a completed execution, and the collector's alert is a job that fails
 
-**Decision (2026-11-02, Phase 13 Part B, built on a held branch).** Every
-Container Apps job in the template has a failure rule and every scheduled
-one a silence rule, both scheduled queries over the environment's system
-log; the BAS collector - which runs on the office PC and writes a table -
+## 77 · The report owner is never a recipient row, and five `bas_` tables the model is never told about
+
+**What I did.** Reports (Phase 1, 2026-11-10) stores who receives a report in
+`bas_report_recipients` - **additional** recipients only. The owner is not a
+row. The sender adds the owner's address from the employee record at send
+time, and the recipients API refuses the owner's address whether you try to
+add it or remove it (`owner_is_recipient`). The owner always receives the
+report, and there is no row whose deletion could change that.
+
+Five of the phase's six tables - definitions, questions, recipients, the
+shared library, personal questions - match the `bas_` prefix and hold no
+building data: configuration people typed, email addresses, an employee's own
+words. They are excluded from `bas_v_data_dictionary` by name, withheld from
+`bas_analyze` and `bas_collector` by name, and listed as not moving in the
+Azure migration script. `bas_site_occupancy`, the sixth, is building data and
+visible to all three.
+
+**Why.** A row-based "owner recipient" is exactly the thing a bulk delete, a
+reassign or a careless edit removes, and a report nobody asked for receiving
+is a report nobody reads when it says *Action Needed*. The plan asked for the
+owner to be "enforced server-side"; a fact derived at send time cannot be
+un-enforced by any client, because no client holds it.
+
+The exclusion is the credentials-table lesson applied a fourth time: the
+dictionary view is pasted into a prompt, the role scripts refuse an object
+they have not been told about, and every `bas_` table is therefore a decision
+to make rather than a pattern to match. A model told about a table it is then
+refused writes a query that fails and reports it could not answer; telling it
+nothing is the honest schema.
+
+**What breaks if you undo it.** Make the owner a row and the first "clear
+recipients" removes them. Drop a table from any one of the lists and that
+script refuses to run - which is the point, and the reason `phb-bas`'s own
+read-only role script will stop at its gate until it learns the six names
+(`runbook.md` → *Reports (Phase 1)*).
+
+`docs/bas-reports-tab-plan.md` §A, §D1, §D7; `lib/modules/bas/reports/`;
+`tests/bas-reports-routes.test.ts`, `tests/bas-schema.test.ts`.
+
+## 78 · One UI kit for every module, and the kit knows no colour
+
+**What I did.** Cost Intelligence arrived (PR #64) with a component kit of its
+own under `app/(modules)/cost-intelligence/ui/`, and Freeze Protection (#78,
+#108) copied most of it and added form fields, an empty state and a callout.
+On 2026-11-10 the two became one kit at `components/ui/` - the Cost
+Intelligence components verbatim, Freeze Protection's additions folded in -
+and the module paths became re-exports, so neither module's views moved and
+both render what they rendered before. `tests/ui-kit.test.tsx` pins that at
+the markup: the module path IS the kit's function, not a copy; the class sets
+of every default are the strings the module shipped with; Freeze Protection's
+five tone words render the kit's five tones byte for byte.
+
+Change Orders' chrome was then moved onto it: the tab bar, the pane headers,
+every button, the Draft pill, the Conversations / All messages control, the
+three dialogs, the review list. Its reading pane, the draft editor, the body
+renderer and the attachment flow were not touched - the same test refuses the
+kit in those four files - and neither was any of its colours.
+
+The kit has two properties, both enforced by that test. It carries no
+behaviour: a component takes values and callbacks, and the view owns the
+handlers. And it carries no colour: every value is a platform token or
+`--module-accent`; no kit file holds a hex value, a Tailwind palette colour,
+a module key or an import from `lib/modules`. The one exception is
+deliberate and small: the three fills a button may take (the platform's button
+red, white, the danger ink) and the five tones a state may take (ok, warn, bad,
+draft, muted) are platform decisions, recorded once, in the kit.
+
+**Why.** Three modules had three buttons, two pills and two eyebrows, each a
+little different, and the next module was about to add a fourth set. A
+module-local kit is right for a module's own vocabulary - Freeze Protection's
+funnel, the Change Orders folder tree - and wrong for a button, because a
+button that differs between modules says nothing except that two people wrote
+it. The two-register rule (§ 39) is about *content*: the reading pane stays
+quiet because a vendor's email competes with it. It was never a reason for the
+module's own furniture to differ from the next module's.
+
+Colour stays out of the kit for the reason the module header exists
+(`components/module-header.tsx`): a control reads `--module-accent` and never
+learns which module it is in. The moment a kit component took a `module` prop,
+every colour decision would be made twice, and § 38's separation of decorative
+from semantic colour would have a second place to go wrong.
+
+Change Orders kept its colours because the request was a physical restyle, and
+because the one place the kit's palette and the module's disagree is a
+distinction worth keeping: the confirm in its three dialogs is the platform
+accent, or maroon for a delete, never the red of the Send button. Nothing in
+that module that is not Send may look like Send, so those three buttons take
+the kit's shape by hand and keep their own fill.
+
+**What breaks if you undo it.** Write a button in a view and it drifts the
+first time the kit changes. Name a colour in a kit file and the build fails.
+Delete a module's `ui/` re-exports and its views stop compiling - the path is
+a courtesy, not a second kit. Put a `module` prop on a kit component and the
+module header's rule is gone.
+
+`components/ui/`; `docs/07-conventions.md` → *UI*; `tests/ui-kit.test.tsx`;
+the before/after screenshots in `docs/design/shared-ui-kit/`.
+## 78 · Code computes, the model narrates: every number on a report page is read from a finding, and a flagged sensor is a Data Health row and nothing else
+
+**What I did.** Reports (Phase 2, 2026-11-10) splits a report's work in
+two. The engine - TypeScript, deterministic, tested with synthetic series
+whose answers are known - resolves the scope, measures coverage, decides
+what applies and what is monitored, runs the analyses, compares with the
+previous run and rolls the status up. Every finding it produces carries its
+evidence: the actual value, the expected one, the duration or the percent,
+and when. The model is called once per rendered section, is handed those
+findings as a data block, and returns a status sentence and, per finding by
+index, a likely cause worded as likely and a next check. Its answer is
+validated against a closed schema and matched to the findings by index; it
+cannot add a finding, drop one or change a number, because the renderer
+(`render.tsx`) reads every number from the finding's evidence and never
+from the prose. The call is estimated before it is made and the run stops
+at the budget, partial and saying so; a declined call leaves the section's
+evidence standing.
+
+Before any equipment question runs, Data Health runs, and every point it
+flags - offline, stale, flat, outside its physical range - is withheld from
+every other question. A flat sensor is one row under Data Health, not a
+zone that was in band all week.
+
+**Why.** A report is read by someone who may send a truck. The spec's whole
+structure is numbers under persistence rules and thresholds, and numbers
+are the thing a language model is worst at keeping straight across a page:
+a model asked to write the report would, sooner or later, state a percent
+that is not in the data, and nobody would know which one. Giving it only
+the wording of a finding the code already made bounds the damage to a
+wrong *cause* - which the page labels as likely and the reader checks - and
+never a wrong *fact*. It also makes the model optional: the run with no key
+is the same report without sentences, and the suite proves the engine with
+a fixed narrator and no model at all.
+
+The exclusion is the plausibility lesson applied to a second consumer. On
+the office, VAV-8's zone temperature has read exactly 70.5 °F for weeks.
+Offered to the comfort question it is a perfect zone; it is a dead sensor,
+and the comfort question was built never to see it. Data Health first is
+the ordering that makes every later "in band" a claim about a live reading.
+
+**What breaks if you undo it.** Let the renderer take a number from the
+narrative and the first transposed digit is on a page with the company's
+name on it. Let a flagged point through to the equipment questions and a
+dead sensor becomes the best-behaved zone in the building. Call the model
+per finding instead of per section and a weekly report at nine sections
+costs many times more for the same words. Drop the estimate before the
+call and a mis-set budget is discovered by the bill.
+
+`lib/modules/bas/reports/engine/` (`run.ts`, `narrative.ts`, `render.tsx`,
+`analysis/data-health.ts`); `tests/bas-reports-render.test.tsx` (*takes
+every number from the evidence*), `tests/bas-reports-engine.test.ts`
+(*keeps the flat point out of the comfort section*);
+`docs/bas-reports-phase-2-verification.md`.
+
+## 79 · Not Applicable is what the building has; Not Monitored is what it trends
+
+**What I did.** The plan's wording was "classify equipment from roles
+present: hydronic if `*_valve_cmd`, DX if `compressor_*`". The engine
+decides *applicability* from equipment type first - a boiler, chiller or
+plant row makes the hydronic questions apply; an RTU, split system, CRAC or
+VRF row makes the DX questions apply - and from roles only as a second way
+in. Whether an applicable question is *monitored* is then decided from
+roles and coverage, the missing groups named, a present but short one
+labelled *(coverage N %)*. Both outcomes are on the run page; neither
+touches the status.
+
+**Why.** The office has a rooftop unit with no compressor point trended.
+By roles alone the DX questions would be Not Applicable there, which reads
+as "this building has no DX cooling" - false, and the kind of false that
+hides an unmonitored unit forever, because Not Applicable is the one
+outcome nobody is asked to fix. Not Monitored with *compressor status or
+stage command* named is a work order.
+
+**What breaks if you undo it.** Classify by roles alone and every
+unmonitored unit leaves the report as Not Applicable, which is the opposite
+of what Jim's checklist asks the first remote building to show. Fold a
+coverage shortfall into "missing" and the next person trends a point that
+is already trended.
+
+`lib/modules/bas/reports/engine/inventory.ts`;
+`tests/bas-reports-analysis.test.ts` (*applies the hydronic questions to
+nothing on a DX-only building*, *a coverage shortfall is a miss*).
+
+
+## 80 · The report worker runs under tsx, not a compiled build
+
+**The decision.** The two BAS Reports jobs (Phase 3) run their scripts the way
+the laptop runs `npm run bas:report:run`: `npx tsx scripts/bas-reports-worker.ts`
+and `npx tsx scripts/bas-reports-scheduler.ts`, from an image that copies the
+repository and compiles nothing (`Dockerfile.bas-reports`). The Cost
+Intelligence worker already runs this way; this entry says why it was kept
+when the alternative was weighed.
+
+**Why it was weighed at all.** Run 1 on the development database failed with
+*React is not defined* (PR #112): the report template is JSX, and tsx's
+esbuild reads this repository's `jsx: "preserve"` - Next's requirement - as
+the classic transform, with no React in scope. Next and vitest both use the
+automatic runtime, so no in-process test could see it. The fix is a
+`@jsxRuntime automatic` pragma on the template, and
+`tests/bas-reports-worker-render.test.ts` spawns tsx on the engine's own
+render and holds its HTML byte for byte to vitest's. A compiled build for the
+image would have been another way out: `tsc` or esbuild with `jsx:
+react-jsx`, and `node dist/...` in the container.
+
+**Why tsx won.** One loader, everywhere the engine runs: the laptop's dev
+script, the worker in Azure, and the test that proves the render. A compiled
+image is a fourth transform of the same source - a second tsconfig or a
+build flag that only the image uses - and the thing that went wrong in run 1
+was precisely a transform the tests did not exercise. The loader test is
+load-bearing only if production runs the loader it spawns. With tsx in the
+image, the test, the dev script and the job agree by construction, and
+`tests/bas-reports-jobs.test.ts` goes further: it runs both scripts as child
+processes under tsx against the test database, so the worker's entry point
+and its loader are exercised on every CI run. The cost is a second or so of
+startup per execution for esbuild to transform the sources, and an image
+that carries TypeScript rather than JavaScript; at one execution per run and
+a handful of runs a week, neither registers.
+
+**What breaks if you undo it.** Switching the image to a compiled build
+without extending the loader test to the compiled path brings back the one
+class of failure that cannot be seen from inside vitest: a transform
+production uses and no test does. If a compiled build is ever wanted - for
+startup time at hundreds of runs an hour, say - the user's own condition
+applies: extend `tests/bas-reports-worker-render.test.ts` to render through
+the compiled artefact too, in the same CI run, before the Dockerfile changes.
+
+## 82 · Inline images are served through a signed link, not a cookie
+
+(§ 81 is the Reports questions checklist, on its own branch at the time of
+writing.)
+
+**The decision.** A `cid:` image in a message body is rendered through
+`/api/modules/change-orders/messages/{id}/inline-images/{attachmentId}?exp=…&sig=…`:
+a link the grant-gated message route writes for each inline image it finds
+among the message's attachments, signed with HMAC-SHA256 under a key derived
+from `AUTH_SECRET`, good for an hour. The image route (`withInlineImageLink`)
+checks the signature and the expiry and consults no session. The bytes come
+through the same `downloadAttachment` the download link uses, the type is
+decided from the bytes (five raster formats; SVG and everything else refused),
+and the response is `inline`, `nosniff`, `no-store`, with a sandboxing CSP of
+its own. The sandboxed reading pane is unchanged, and its document's CSP names
+the platform's origin plus the message routes' path - the one same-origin
+destination a body can now reach - rather than `'self'`, which an opaque origin
+cannot satisfy.
+
+**Why not the obvious route.** The obvious design is an `<img>` pointing at a
+route behind `withMailbox`, same auth as everything else in the module. It
+cannot work, and the reason was measured rather than reasoned: the pane is a
+sandboxed iframe without `allow-same-origin`, so its origin is opaque, and in
+Chrome and Edge an `<img>` inside it goes out as `Sec-Fetch-Site: cross-site`
+with **no** `SameSite=Lax` cookie - which is what Auth.js sets. The same
+`<img>` in the top document, or in an unsandboxed frame, carries the cookie.
+The probe was sixty lines on 2026-11-12: a Node HTTP server that sets a Lax
+cookie on its one page, that page holding an `<img>` of its own, an
+unsandboxed srcdoc frame with one, and a frame with the pane's exact
+`sandbox` attribute with one, headless Chrome and then Edge opening it from a
+fresh profile, and the server logging which `/img` requests carried the
+cookie and what `Sec-Fetch-Site` they declared. A cookie-gated route would
+answer 401 to every image in every message.
+
+**Why not the other two.** `allow-same-origin` on the frame makes the cookie
+flow and removes one of the three layers between a vendor's markup and the
+platform's origin (message-body.tsx: sanitizer, sandbox, CSP). The sandbox
+would still forbid script, but a sanitizer bypass plus a browser bug would
+then land in the platform's origin rather than an opaque one, and the frame's
+own requests would carry the viewer's credentials wherever a body pointed
+them. Inlining the bytes as `data:` URLs keeps every layer and was the design
+the runbook had already declined: it puts every image into the message JSON,
+every time the message is read, on the one screen where vendor content meets
+a send button; a blob: URL fails for the same reason a cookie does - Blink
+checks a blob URL's origin against the requesting document's, and an opaque
+origin can request none.
+
+**What the link is and is not.** It is a capability to read one image of one
+message for an hour, minted only after the viewer passed the grant check,
+carried only inside a document that sends no referrer. The attachment id is
+part of what is signed, so a link cannot be pointed at another attachment, and
+the key is derived with a purpose label, so the session secret is never used
+as a MAC key directly. It is not a session: it cannot list, move, send or
+read anything else, and the route it reaches consults the session for nothing
+- a test holds that `auth()` is never called. Rotating `AUTH_SECRET` voids
+every link in every open pane at once, which is harmless.
+
+**Two Graph facts that shaped the service, both verified live.**
+`hasAttachments` is `false` on a message whose only attachments are inline
+images, so the attachments are read whenever the body contains `cid:` and not
+only when Exchange says so. `contentId` lives on the `fileAttachment` subtype
+and is selected as `microsoft.graph.fileAttachment/contentId`; a bare
+`contentId` fails the request with 400, and so does casting the collection.
+Exchange also gives ordinary attachments a Content-ID, so a reference is
+matched only against attachments whose declared type is an image - and the
+route still decides from the bytes, because the declared type is the
+vendor's.
+
+**What breaks if you undo it.** Put the image route behind `withMailbox` and
+every inline image is a 401 broken-image glyph, in every message, with no
+error in any pane - the request happens inside the frame. Add `'self'` to the
+document's CSP instead of the origin and nothing loads either. Serve the
+declared content type and an SVG attachment opened directly runs script in
+the platform's origin. Drop the `cid:` test on the body and the mail filter's
+banner icons go back to dashed boxes on every inbound message, because
+Exchange reports those messages as having no attachments.
+## 81 · A report's questions are a checklist, a preset is a label, and the only cap is the module's
+
+**What I did (2026-11-12).** The editor's Questions section keeps its
+segmented control - *Standard weekly*, *Daily critical-site*, *Custom* - and
+makes each tab a checklist over ONE selection. A preset's tab lists that
+preset's questions grouped by section, each with a box ticked from the
+shared set, with its own *Select all* and *Clear* that act on that tab's
+questions only; Daily is a subset of Standard, so a tick on one shows on the
+other, and switching tabs changes nothing. *Custom* lists My questions with
+boxes, the custom questions on this report with a *save for reuse* tick,
+and the box to type one. The count at the right of the tab row is the whole
+set and *Show selected* lists it in report order. The selection is saved
+whole with the report and stored in one order - shared in library order,
+then the owner's own, then typed. `preset_key` stays on the definition as a
+label of the preset whose *Select all* was last used, kept while the shared
+selection still matches that set and cleared by the service the moment it
+does not; it restricts nothing, and the `preset_locked` refusal and the
+per-question add / remove / reorder routes are gone. The per-report cost
+budget and time cap are gone too: one row, `bas_report_settings`, holds the
+module's safety ceiling - $10.00 and 25 minutes per run by default - edited
+by BAS module admins from the Usage page (Reports → Usage, or Settings →
+Usage, the same view at a second route under a Settings bar drawn like
+the Reports bar, both as data on one shared shape) and read by the engine
+for every run; the two definition columns are dropped and the create / update APIs
+refuse the keys with 400. The Usage page itself was a Phase 1 placeholder
+that said *There have been no runs* without asking; it now reads
+`bas_report_runs` on the same components as Cost Intelligence's *Usage &
+cost*, which moved to `components/ui/Usage.tsx` for both modules to share.
+
+**Why.** Phase 1 made the presets locks because the spec's twenty questions
+are meant to compare week to week and building to building, and a lock
+seemed the way to keep them whole. In use the lock was the obstacle: the
+first real request was "the standard weekly plus two questions of mine",
+and the only route to it was clearing the preset, losing the label, and
+adding questions one call at a time on a saved draft. A checklist gives the
+same twenty in the same order with one click, and the label survives
+exactly as long as it is true - the service judges the shared selection
+against the preset's set on every save, so the Scheduled list's *Standard
+weekly health report* under a report is a fact about its questions, not a
+memory of a button. Custom questions do not count against the match, on
+purpose: they are what the person added to the standard, not a departure
+from it. *Select all* is not a preset click and earns no label, for the
+same reason - the label says what was chosen, not what happens to coincide.
+
+The first cut that day was a flat list of all twenty with four buttons
+above it. It was reversed the same day for the three tabs, because the two
+named reports are things people talk about by name - "the standard weekly",
+"the daily" - and a tab shows each as the report it is, six or twenty
+questions under its own name, where a flat list shows one undifferentiated
+twenty and makes the presets into buttons. What survived the reversal is
+the part that matters: one selection behind every tab, so the tabs are
+views and never modes, and nothing is lost by looking.
+
+The per-report budget asked every author to decide a dollar figure they had
+no basis for, and a report's author is not the person who pays the bill.
+What the module needs is one ceiling no run may pass, set by the people who
+see the spend - which is why it lives on the Usage page, beside the figures
+it bounds, and nowhere else. The ceiling is read when a run executes, not
+when it was queued, and stamped on the run so the record says what applied.
+
+The placeholder was the honest page on 10 November and a false one by the
+12th; the lesson is the Projects-cards one again: a screen that reports a
+number must read it. The Usage service carries the same joinless count the
+other BAS lists do, and the page goes red when the tallies and the count
+disagree.
+
+**What breaks if you undo it.** Put the lock back and the first mixed
+report is impossible again. Let the client set `preset_key` and the label
+becomes a memory. Move the ceiling back onto the definition and every
+author decides a number for the company's bill; drop the 400 and an old
+editor believes it set a cap it did not. Read the ceiling at queue time and
+an admin's change waits an unknown time to apply. Replace the Usage query
+with a placeholder and the page lies within a day.
+
+`lib/modules/bas/reports/service.ts` (`resolveSelection`, `setSafetyCeiling`),
+`lib/modules/bas/reports/ceiling.ts`, `lib/modules/bas/reports/usage.ts`,
+`prisma/migrations/20261112150000_bas_reports_safety_ceiling/`;
+`tests/bas-reports-routes.test.ts`, `tests/bas-reports-usage.test.ts`,
+`tests/bas-reports-ui.test.tsx`; `runbook.md` → *Reports: the safety
+ceiling*, *The editor's Questions section is a checklist*.
+
+## 82 · Ten points that stop at the same minute are one finding, and a data problem is Watch until Jim says otherwise
+
+**What I did (2026-11-12).** The first production run of the office
+report listed ten points as *No readings* since the same minute on the
+same station, one row each, and the page read as ten faults. Data Health
+now clusters the points on one station whose last readings fall within
+fifteen minutes of each other and, at three or more, carries them inside
+ONE `collection_stopped` finding: the rows stay in the table, under a block
+that says how many stopped, when, and that they count once; the subject is
+`station:<id>@<minute>`, so the fingerprint keys on the station and the
+minute the first point stopped; and the narrative is told it is one event
+and asked to name the causes in order - the device network trunk from the
+JACE to its controllers, the histories stopped on the station, the
+collector. A point that never reported, or that stopped alone, stays a row
+of its own. Every member is still excluded from the equipment questions.
+
+The same run rolled the building up to *Watch* with ten of twenty-six
+points out, and that stays. Jim's spec gives Data Health no status line in
+its template and no share-of-points or duration rule; its three status
+words are about equipment. A test pins Watch so that the first change to it
+is a decision, not a drift.
+
+The page changed around it: *Equipment types found* now lists the
+equipment types by count and a *Classification* line carries Step 1 per
+unit; every Data Health row and every Summary finding shows the model's
+likely cause and recommended action; a Not Monitored section is its badge
+and one line pointing at the inventory; the footer is the spend and the
+duration, with no limit.
+
+**Why.** A reader who sends a truck reads a table of ten identical rows as
+ten jobs. The signature of one stop - one station, one minute - is in the
+data and the code can see it; the model cannot be trusted to merge ten
+findings into one (it may not add or drop a finding, by § 78), so the
+merging had to be the engine's, before the narrative, with the status and
+the counts following the one finding rather than the ten. Fingerprinting
+on the station and the minute is what makes the same stop *Still open*
+next week and a second stop on the same station *New*: a fingerprint on
+the station alone would make every later outage the same open item
+forever.
+
+Keeping Watch is the same discipline as § 79: a severity rule the spec
+does not state is a rule I would be inventing, and it would decide whether
+somebody drives to a building. The honest state is Watch with the question
+on record.
+
+The rest is the difference between a label and what it labels. "Equipment
+types found: economizer" was a true sentence about the wrong thing; "0 of
+70" counted checks under a word that means points. A report that will be
+compared week to week by people who did not build it cannot carry a line
+that means something other than it says.
+
+**What breaks if you undo it.** Flatten the incident back into rows and the
+status counts the same outage ten times, the summary's three findings are
+three of its rows, and the narrative writes ten likely causes for one
+event. Fingerprint it on the station alone and outages never clear.
+Decide a severity threshold here and the next person reads it as Jim's.
+Print the limit beside the spend and the page claims a per-report budget
+the editor no longer has.
+
+`lib/modules/bas/reports/engine/analysis/data-health.ts`
+(`INCIDENT_WINDOW_MS`, `INCIDENT_MIN_POINTS`, `INCIDENT_CAUSES`),
+`inventory.ts` (`equipmentTypesFound`, `classificationText`),
+`wording.ts`, `render.tsx`, `narrative.ts`;
+`prisma/migrations/20261112200000_bas_report_findings_station_incident/`;
+`tests/bas-reports-analysis.test.ts` (*groups points on one station that
+stopped together*, *rolls ten of fourteen interval points offline ... up
+to Watch*), `tests/bas-reports-engine.test.ts` (*a period after the data
+stopped*), `tests/bas-reports-render.test.tsx`; `runbook.md` → *Data
+Health lists ten identical "No readings" rows*, *Data Health rolled up to
+Watch with half the building offline*.
+
+## 83 · The PDF is the page printed, Chromium lives in the job image, and a render claims by writing its failure first
+
+**What I did (2026-11-13).** Reports' Phase 4, the PDF half. After the
+engine stores a run's page, the worker prints that same `report_html` with
+headless Chromium - Playwright's, installed into `Dockerfile.bas-reports`
+at the version the lockfile pins, with a launch-and-print check as the
+image's unprivileged user so a browser that cannot start fails the build -
+to a Letter PDF with the report's name and period in the header, page
+numbers in the footer and Figtree embedded from `app/fonts`, and stores the
+bytes on the run as bytea with five columns beside them, each held to
+`pdf_status` by a CHECK. A render is queued the moment the page is stored
+and by *Retry PDF* on a failed one; the worker job's scaler counts queued
+renders; a worker takes one by setting it to `failed` with a sentence
+saying a render started at this time and has not finished, and overwrites
+that with `ready`. A failed render never touches the run. The run page
+carries *Print* and a red *Download* in the bar's actions slot, the
+Freeze Protection pair; the list carries a *PDF* column. Every
+`basReportRun` read in the app is a `select` that leaves the bytes out,
+and the web app's import graph never reaches the module that launches a
+browser.
+
+In the same change, the spin guard: the scheduler's pass fails a run
+queued for an hour and never claimed, a run lost twice, and a render
+queued for an hour, each with an error naming what happened and what to
+do, so the scaler's count returns to zero.
+
+**Why.** One rendering: the plan's decision, because a screen and a PDF
+that disagree are two reports, and the model's prose is already held to
+the findings by § 78 - a second renderer would be a second place for a
+number to come from. The browser in the job image and nowhere else,
+because the web app never prints, and 400 MB of Chromium in the image that
+serves pages is 400 MB of attack surface and cold start for nothing; the
+graph test is there because "never" has to be checked, not remembered.
+
+The claim that writes its failure first is the honest shape for a step
+that can die without a word. A `rendering` state needs a heartbeat and a
+reaper to be true, and a worker killed by memory under Chromium would
+leave it forever. Writing "started and has not finished" and overwriting
+it on success means the row is true at every instant a person can read it,
+and *Retry PDF* is the only recovery there is, offered exactly when it is
+needed. A failed render never failing the run follows from what a PDF is
+here: a copy of the page, for sending; the page and the findings are the
+record.
+
+The `select` rule is arithmetic: a few hundred KB a row, two hundred rows,
+every ten seconds, per open tab. A global `omit` on the Prisma client was
+tried first and retyped every `PrismaClient` parameter in the codebase; a
+select per read, with a test walking every read, costs nothing at runtime
+and nothing in types.
+
+The spin guard sits in the scheduler because the worker is the thing that
+is broken when it is needed. On 2026-11-12 the scaler restarted a worker
+that could not boot every 45 seconds all night against one queued run: the
+count the scaler reads never fell, because only a worker reduces it. The
+scheduler is the job still running in that state, so it is the job that
+takes abandoned work out of the count - and the test runs the template's
+own scaler query, read from `infra/main.bicep`, so "returns to zero" is
+the real predicate and not a copy of it.
+
+**What breaks if you undo it.** Render the PDF from a second template and
+the two drift on the first change to one of them. Put Chromium in the web
+image and every revision carries a browser it never uses, with the graph
+test failing to say so. Replace the claim-writes-failure with a `rendering`
+state and a worker killed mid-render leaves a render that reads "in
+progress" forever, with no Retry. Let a failed render fail the run and a
+browser crash deletes a week's findings from the Reports list. Read runs
+with `include` and the list pulls every PDF on every poll. Move the spin
+guard into the worker and the night of 2026-11-12 happens again.
+
+`lib/modules/bas/reports/pdf/` (`render.ts`, `jobs.ts`, `naming.ts`),
+`queue-guards.ts`, `worker.ts`, `scheduler.ts`, `runs-service.ts`
+(`loadRunPdf`, `retryRunPdf`), the two routes under
+`app/api/modules/bas/reports/runs/[runId]/pdf/`,
+`app/(modules)/bas/reports-run-actions.tsx`, `Dockerfile.bas-reports`,
+`infra/main.bicep` (the worker's scaler query),
+`prisma/migrations/20261113090000_bas_report_runs_pdf/`;
+`tests/bas-reports-pdf.test.ts`, `tests/bas-reports-queue-guards.test.ts`,
+`tests/deploy-guards.test.ts`; `runbook.md` → *Reports: the PDF*, *Reports:
+a run is stuck or failed*.
+
+## 84 · Every question is on the report in its own words, and a question that found nothing says what it checked
+
+**What I did (2026-11-13).** The rendered report lists each question a
+report carries as a sub-heading in the spec's words inside its section -
+*Q3. What percent of occupied hours did each zone hold within ±2°F of
+setpoint?* - with its answer directly beneath: the findings it raised, or
+one line from the analysis's own numbers when there were none, or the
+reason it did not run with the points it lacks. The inventory keeps its
+building lines and nothing per question - its bullets and its count went,
+because a thing said once under its heading need not be said again above
+it; the Summary heads its halves with the spec's first two questions; cleared findings are
+grouped under their question; a custom question is its text over its note.
+The analysis functions return the headline numbers the positive line needs
+(how many zones, the lowest share in band; how many units, the most hours
+outside schedule; how many points judged), and the engine stores them in
+the question's metrics beside what the question needed, so the page is
+derived from the document, and a document from before this change renders
+with the library's words for the same keys.
+
+**Why.** The first production run was read by someone who knew the spec by
+number, and the page assumed everyone would: *Q3 (Space Comfort): missing
+…*, *Q6 could run but has no analysis yet*, a Not Monitored section that
+said *see Point Inventory*. A PDF goes to people who have never seen the
+spec's table. A reader who has to look up what Q3 is does not look it up;
+they skim the chips. Putting the question on the page is what makes the
+thing under it an answer.
+
+The positive line is written from numbers rather than as a stock phrase
+for the reason every number on the page comes from a finding (§ 78).
+*Nothing found* is a claim about how hard the question looked, and *All 10
+zones judged held setpoint for at least 95% of occupied hours* is
+checkable - it names the count that would be wrong if a zone had been
+quietly skipped, and the skipped ones are listed beside it. A report that
+says *Good* without saying what it judged is the plausibility lesson
+again: a dead sensor is the best-behaved zone in the building until
+someone asks how many zones were judged.
+
+The library as the fallback for old documents, rather than a migration of
+stored JSON, because the document is the record of a run: the words a
+question had when it ran are stored from this change on, and a run from
+before is rendered with the words the library holds now - the spec's,
+verbatim, held to the migration by a test - which are the words it had.
+
+**What breaks if you undo it.** Drop the heading and the PDF is a list of
+chips keyed by numbers nobody has. Replace the positive line with a stock
+sentence and a question that judged nothing reads the same as one that
+judged everything. Number the heading without the Q and the two schemes -
+sections 0-9, questions 1-20 - collide on the page: *3. VAV* is a section
+and *Q3* is a question, and the prefix is what keeps them apart.
+
+`lib/modules/bas/reports/engine/render.tsx`, `wording.ts`, `run.ts`
+(`needs`, `summary.questions`, the headline metrics),
+`analysis/comfort.ts`, `analysis/schedules.ts`;
+`tests/bas-reports-render.test.tsx`;
+`docs/design/bas-report-question-layout/`; `runbook.md` → *Every question
+is a sub-heading on the report, and what the line under it means*.
+
+## 85 · Every number a question judges by is either the spec's or chosen in one file, and a function never guesses past what its points prove
+
+**What I did (2026-11-16).** Questions 6-18 are thirteen pure functions
+over the units the inventory already qualified, one shape for all of them
+(`analysis/common.ts`), each returning its findings, the units it skipped
+with the reason, and the headline numbers its one-line answer prints. Every
+threshold they apply is a named constant in `analysis/thresholds.ts`,
+marked SPEC (the library text's figure, used exactly) or CHOSEN (the spec
+leaves it open) with its reason, and `CHOSEN_THRESHOLDS` lists the chosen
+ones, held to the file by a test that reads the source. Three judgments
+went further than "pick a number":
+
+1. **Q12 judges only while the unit calls for cooling.** The library's
+   required points for Q12 are Jim's - OA damper, OAT, RAT - and they
+   cannot tell an economizer at minimum in its deadband (correct) from one
+   at minimum while compressors or a cooling valve run (the fault). So the
+   function needs a cooling point the row does not name, and a unit
+   without one is listed as not judged with that reason rather than judged
+   on a guess. The row was left as Jim wrote it.
+2. **The DX questions apply by Step 1, not by type alone.** The library's
+   type list for Q15-Q17 includes `ahu` (an air handler can be DX), so a
+   hydronic air handler made the whole DX section read Not Monitored on a
+   building with no compressors. Now a unit is DX when its points say so or
+   its type is a packaged DX type, and Q18's gas or electric heat likewise.
+3. **A fan's first 15 minutes are not judged** (Q9, Q10), and a compressor
+   trend coarser than five minutes is not judged for short cycling (Q15).
+
+**Why.** The spec's first rule is that a false alarm costs a truck roll,
+and each of the three is a place where the data looked like an answer and
+was not one. An economizer at minimum on a mild afternoon with no cooling
+call is the deadband working. A hydronic air handler "missing compressor
+status" tells the reader the building has DX it is not trending, which is
+false. Every morning's cold start misses a ±1.5 °F band for ten minutes,
+and the spec's own "two or more days" rule turns that into a recurring
+finding on every unit in the building. A 15-minute trend cannot show five
+starts an hour, so "no short cycling" from it would be a claim the data
+cannot support - not judging it, and saying why, is the honest answer.
+
+The numbers live in one file, split SPEC from CHOSEN, because the next
+argument about a finding will be about a number, and the person having it
+needs to know in one place whether it is Jim's or ours. A chosen number
+that drifts from what the runbook prints is a report nobody can audit; the
+test that reads the file's comments makes the list and the code one thing.
+
+**What breaks if you undo it.** Drop Q12's cooling-call rule and every
+economizer that rests at minimum between calls is a Watch, weekly, on
+every building. Apply DX by type alone and Phase 7's checklist item - the
+hydronic building leaves the DX section out - fails on any building with
+an `ahu`. Remove the settle time and Q9 and Q10 raise a finding on every
+unit that starts every morning. Inline a threshold in a function and the
+list in the runbook is wrong without anything failing.
+
+`lib/modules/bas/reports/engine/analysis/` (`common.ts`, `thresholds.ts`,
+`vav.ts`, `air-handlers.ts`, `hydronic.ts`, `dx.ts`), `inventory.ts`
+(`applicableUnits`); `tests/bas-reports-phase5.test.ts`,
+`tests/bas-reports-phase5-building.test.ts`; `runbook.md` → *Reports: a
+VAV, air handler, plant or DX finding looks wrong, or a unit reads "Not
+judged"*.
+
+---
+
+## 86 · A report's planner questions run on the Analyze tab's own path, after the narrative, shown and never tracked
+
+**What I did (2026-11-16).** Reports Phase 6 made planner questions run.
+Steps 4-9 of an Analyze question moved from `analyze/service.ts` into
+`analyze/core.ts`, unchanged, and both the tab and the report engine call
+that one function. A report's question gets the same guard, the same
+read-only role, the same provenance and the same no-data rule as a
+question typed on the tab; what differs is around it - no rate limit, no
+`bas.question_asked` row (the run stores the question, SQL and outcome),
+and a fixed context in the plan call's user turn.
+
+**Why a separate file and not an export of `service.ts`.** The report
+worker must not import `lib/env.ts` (§ 80's amendment: it parses the web
+app's boot schema on import, and the worker died on it), and `service.ts`
+reads the environment through `analyze/env.ts`. `core.ts` reads nothing but
+its arguments. `tests/bas-reports-jobs-env.test.ts` walks the worker's
+import graph and boots it with only the template's variables.
+
+**Why after the narrative.** The ceiling is shared. The computed findings
+are the report; a custom question is an addition. Run in D3's order, a
+report with ten planner questions could spend the ceiling and leave the
+findings without their likely cause and next check. Run last, the
+planner gets what is left and says by name what it skipped.
+
+**Why checked after, not only told before.** The plan call is told the
+building, stations and period, and that no one can answer a clarifying
+question. Prompts get ignored (the planner's own header says so), so the
+platform compares the provenance it computed with the context and prints
+an amber note for a point on another building or a different period. The
+`bas_analyze` role is still what stops a read of a report table; a test
+asks the planner for `bas_report_runs` and the database refuses it.
+
+**Why shown, never tracked.** A planner answer is model-written SQL and
+model-written prose. A fingerprint over that would say an issue "cleared"
+when the model phrased it differently. So the answers carry no marker, no
+finding row and no part in a status, and the section says so once.
+
+**Why the estimate is a history average.** The narrative estimates from
+prompt length; a planner question's cost is mostly the schema block and
+whatever the model writes, which prompt length does not predict. The
+counters on the run (`planner_asked`, `planner_cost_usd`) give the
+average over the last 20 runs that asked any, and a starting $0.25 before
+there is any (above the dearer of the two measured office questions). A
+CHECK holds the planner's cost within the run's, which is also what
+caught a mutation that dropped the planner's cost from the total.
+
+**Why the page shows only the answer (same day, twice).** The first
+version printed everything the Analyze tab shows; the second still
+printed a table and a provenance line; in the office's run both buried
+two answers. A report is read by somebody deciding what to do about a
+building, often from the PDF. So the page and the PDF carry the question
+and the planner's prose - which already names the numbers that matter -
+and two amber lines, each the platform's verdict that the answer may not
+mean what it reads as: the note for another building or period (it may be
+about the wrong thing), and the coverage shortfall (a number in it
+describes less of the period than it says). The shortfall was in the
+panel for one revision and came back to the page at the owner's direction
+the same day, which is where the Analyze tab has always kept it. The
+rest is behind a button on the web run view for whoever wants to check
+the planner's work. The summariser's own coverage paragraph is
+split off at display time by a conservative pattern rule, because the
+answer is stored as one string and the stored document is not rewritten.
+The button is a slot the web page fills rather than a flag on the
+template, so the static render the worker prints has no way to include
+it, and a print rule covers the web page's own Print.
+
+**What breaks if you undo it.** Duplicate steps 4-9 and the report and
+the tab drift on what "no data" means. Import `service.ts` from the
+engine and the worker boots the web app's environment. Run planner
+questions first and a large custom list can starve the narrative.
+Fingerprint planner answers and New / Cleared becomes a measure of the
+model's wording.
+
+## 87 · Report email: the worker is the only sender, one message per address, behind a gate of its own, on the Change Orders credential
+
+**What I did (2026-11-17).** The email half of Reports Phase 4. A ready
+PDF writes the run's delivery rows (owner first, from the employee
+record; then the recipient rows), unique on (run, email), and the worker
+sends one `sendMail` per row from `controlls@phb1899.com` as
+`phb-platform-bas-mail`. Three attempts on a 1- and 5-minute backoff,
+then *Failed* and Resend. `BAS_REPORTS_ALLOW_SEND` gates it.
+
+**Why this does not break prohibition 1.** Prohibition 1 is the
+change-order system's safety model: vendor mail from `changeorder@`, one
+human, one draft. This is a different mailbox, a different app whose
+Exchange policy refuses every other mailbox, and a decision the owner
+made in the plan (§A *Sender*, §D5) - a scheduled report to the people
+who asked for it. Nothing here can reach `changeorder@`: the mailbox is
+this module's configuration and the app's policy is the fence at Exchange.
+
+**Why the worker and never the web app.** One sender is one place to
+gate, log and test. Resend and Send to me write rows; the scaler counts
+due rows, so they still go within seconds. A test holds `sendMail` to one
+file and the mailer's importers to the worker's path.
+
+**Why a gate of its own, set explicitly.** `PHB_ALLOW_SEND` is the change
+orders' and has been `true` since 2026-10-14; reusing it would open report
+email the moment the code deployed. The new gate is written on every
+template deployment from a boolean, so it is never absent (which would
+read as shut, silently) and never hand-typed. Shut, the worker marks rows
+*Not sent* in one statement before any claim, and the mailer refuses again
+before any request.
+
+**Why `sendMail` and no message id.** Request 7 grants Mail.Send only: the
+app may send as the mailbox and may not read or write its items, so the
+draft-then-send the Change Orders module uses is not open to it, and
+`sendMail` answers 202 with no body. The row keeps Graph's request id; the
+message carries `X-PHB-Report-Delivery: <delivery id>` for a trace. The
+price: a worker that dies between the 202 and the database write sends
+that one message again after the lease. Asking for Mail.ReadWrite to close
+that window would widen the app's grant for a rare duplicate of a report
+email - not worth it.
+
+**Why the shared `lib/mail/`.** The worker's import graph must never reach
+`lib/env.ts` (§ 80), and the Change Orders credential imported it at the
+top. The mechanism - assertion in production, secret on a developer
+machine, a secret in production refused - moved to `lib/mail/credential.ts`
+with `production` passed in, and the middleware chain to
+`lib/mail/graph-client.ts`; Change Orders keeps its file names, its
+MailError vocabulary and every test unchanged. A second copy of the
+credential path would be two places for prohibition 7 to drift.
+
+**Why rows are written at PDF-ready and not at run end.** The plan sends
+after the PDF exists; writing rows earlier would mean a row waiting on a
+render that may fail. A failed render writes none, and Retry PDF's success
+writes them then.
+
+**What breaks if you undo it.** Send from the web app and the gate has two
+homes. Reuse `PHB_ALLOW_SEND` and production starts mailing reports the
+day this merges. Drop the unique key and a repeated worker mails everyone
+twice. Read the owner from a recipient row and a removed row silences the
+owner. Copy the credential instead of sharing it and the next
+prohibition-7 fix lands in one of the two.
+
+## 88 · A point's name proposes; a person confirms a preview; the server recomputes before it writes
+
+CEI's JACE carries the equipment in 334 point names (`V4_22/SpaceTemp`,
+`AHU_7/DA_T`). Settings -> Points now derives a unit per prefix and a role
+per suffix token, and applies either to a whole station in one action
+(2026-11-19). Six decisions hold it together.
+
+**The preview is recomputed, never trusted.** The equipment confirm sends
+rows by key with a name and a type, never point ids; the suggestions confirm
+sends point ids, never roles. The service derives the rows and suggestions
+again from the database with the same functions the list used, and refuses
+the whole request (`preview_stale`) when they no longer match. A route that
+took point ids and roles from the browser would be a second bulk endpoint
+without the bulk endpoint's checks.
+
+**Fill, never overwrite.** Both actions write a half only where it is NULL,
+in a conditional `updateMany` inside the transaction, through the one write
+path (`applyClassificationIn`). A point a person classified after the preview
+loaded is left as they left it. The bulk form and the pickers keep their
+overwrite: a person choosing a value means it.
+
+**The whole tail, not the last underscore.** The request said "the suffix
+after the slash or last underscore". `DA_T`, `OA_T`, `RA_HUM` and `DA_SAP`
+all contain an underscore, and their last segments are `T`, `T`, `HUM` and
+`SAP`. A token is the whole text after the prefix with its separators
+removed, compared exactly, so `RA_CO2` is not `CO2` and `OA_Humidity` is not
+a bare `Humidity`.
+
+**The equipment decides discharge air.** The vocabulary's
+`discharge_air_temp` is a terminal unit's and `supply_air_temp` an air
+handler's, and the reports read them that way. Mapping `DA_T` to discharge
+everywhere, as asked, would have put an AHU's supply air under the terminal
+role. The class comes from attached equipment first, then the name's prefix,
+and unknown is silence.
+
+**Two levels, and only `high` goes in bulk.** Abbreviations are shorter than
+phrases, and some (`SAP`, a bare `CO2` on an unknown unit) are probably
+right and worth a look. `medium` is shown and applied one row at a time; there
+is no `low`. Every B8.5 phrase pattern is `high`, and the office's 17
+suggestions are unchanged.
+
+**An I/O module is not equipment.** `XTM_109/AHU_7_FinalFilter` belongs to
+AHU_7; the module is offered only for points that name nothing else, unticked
+and untyped. Spellings that differ only in separators (`AHU_7`, `AHU-7`) are
+one unit by `equipmentKey`, and so is existing equipment, so the preview
+cannot create a near-duplicate of a unit the building already has.
+
+**What breaks if you undo it.** Trust the preview and a stale tab attaches
+points somebody re-filed a minute ago. Overwrite and the action erases hand
+work. Read the last underscore and every abbreviation in the request reads as
+`T`. Map discharge air without the equipment and the AHU questions in the
+reports find a terminal's role on an air handler. Bulk-apply `medium` and a
+return-air CO2 becomes a space CO2 on every unit at once.
+
+## 89 · High-confidence names are applied by the platform; a person's choice outranks it for good
+
+**Decision.** From 2026-11-19 the platform assigns roles and equipment by
+itself. Every pass of the BAS Reports scheduler job ends with an assignment
+step (`lib/modules/bas/auto-assign.ts`) that, for each collected point no
+person has set and that is missing a half, creates the equipment a
+high-confidence name prefix implies and applies every high-confidence
+suggestion; *Run assignment now* runs the same function for one station. A
+new column, `bas_points.assignment_source`, records who decided: `'auto'` for
+the pass, `'manual'` for any person's write through Settings, NULL for
+nobody. The pass never writes a `'manual'` point, fills only empty halves,
+and leaves `medium` for a person.
+
+**This reverses § 61, deliberately, and only for `high`.** § 61's reason was
+that a guess written silently makes the Analyze model and the reports answer
+confidently about something untrue. That still holds for a guess. What
+changed is that `high` stopped being one: after two rounds against real
+names, a `high` suggestion is a whole phrase or a token that names one role
+on the equipment it is on, and on CEI's 334 names and the office's 32 the
+pass writes nothing a person disagreed with - the office test runs the pass
+over the September names and requires every value it writes to equal the
+hand classification, and `Temp1`-`Temp3` to stay untouched. What it is NOT
+is silent: one audit row per point with the pattern and its sentence, an
+*Auto-assigned* filter, a count on the station row. And the cost of NOT
+assigning grew: CEI is 334 points, the report judges nothing without a role,
+and a person clicking through 327 obvious ones is how the other seven - the
+ones that need a decision - get missed.
+
+**Why `medium` stays a click.** A medium suggestion is the token's most
+likely meaning with a reason to look (a bare `CFM` on a unit of unknown
+type, a filter recorded as a number). Writing it would be § 61's silent
+guess. It stays on the row under *Needs a decision* as a one-click choice.
+
+**Why one column protects the whole point.** Two NULL halves look the same
+whether nobody has looked or a person cleared them, so the halves alone
+cannot tell the pass what it may fill. One column, not one per half: a
+person who touched a point is the person who finishes it, and the pass not
+filling the other half of a `'manual'` point costs one click, where filling
+it against their intent costs a wrong judgment nobody notices. Every write
+through `applyClassificationIn` - the pickers, the bulk form, a suggestion's
+*Apply*, and #133's two previews - stamps `'manual'`, because each is a
+person's action. The rule lives in the pass's `UPDATE`, not only in its
+plan, so a person's write that lands between the pass's read and its write
+wins.
+
+**Why "needs a decision" ignores who touched it.** The question a person
+asks is "which points does nothing judge?", and the answer is the collected
+points with no role. A deliberate "no role" already exists - the
+vocabulary's `unclassified`, "reviewed, not mappable" - and clearing a role
+means "nobody has looked". So Settings -> General, the Points filter and the
+report's Point Inventory all count `is_active AND point_role IS NULL`, one
+predicate (`pointNeedsDecision`).
+
+**Why another station's equipment is not attached to.** Equipment is
+matched by `equipmentKey`, and two JACEs in one building can each have a
+`V1_01` that is not the same box. Equipment already carrying another
+station's points is left to a person; the role half still applies.
+
+**Why in the scheduler job.** It already runs every fifteen minutes with
+nothing but `DATABASE_URL`, which is all the pass needs; a new job would be
+new infrastructure for a few hundred milliseconds of work. The pass is
+environment-free because the job's import graph must be
+(`tests/bas-reports-jobs-env.test.ts`), so it cannot drop the web app's
+Analyze cache: a scheduler-written role reaches Analyze within five minutes.
+The step runs after the reports and a failing station fails the execution
+without stopping the others.
+
+**Why the missing roles were mapped, not added.** The request named
+`damper_position`, `oa_damper_position`, `airflow` and `airflow_sp`, which
+the vocabulary does not hold. Its own descriptions cover them -
+`vav_damper_cmd` is "commanded terminal box damper position", the rule the
+B8.5 Outside Air Damper pattern already follows; `supply_air_flow` is the
+role the Reports VAV questions read - and a role is added to the vocabulary
+deliberately, not to fit a token.
+
+**What breaks if you undo it.** Drop the `'manual'` check and the pass puts
+back a role a person cleared, every fifteen minutes. Apply `medium` and a
+bare `CFM` on an air handler becomes a box's airflow. Attach to another
+station's unit and a zone on one JACE pairs with a setpoint on another. Run
+it from the web app instead of the job and a building nobody opens in
+Settings is never assigned. Remove the audit row and a role nobody chose is
+untraceable to the name that produced it.
+
+## 90 · The collector's role: tables by name, sequences by default, and a pass that a refused write cannot end
+
+**Decision.** From 2026-11-19 `scripts/setup-bas-collector-role.sql` grants
+USAGE and SELECT on every sequence the collector's tables own - including
+`bas_data_gaps_gap_id_seq`, which it had withheld - and sets `ALTER DEFAULT
+PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO
+bas_collector`, so a sequence the administrator creates later is granted
+without a re-run. Tables are still granted by name and never by default. The
+script lists the six tables the collector writes with the migration that
+created each, and `tests/bas-collector-grant-guard.test.ts` fails the build
+when a migration recreates one. Run without a password, the script re-asserts
+grants and leaves the password alone. In phb-bas the same day: the collector
+checks its grants before contacting any station, a refused write fails one
+point and never the pass, every run row it opens is closed, and the task
+exits 3 when the database refused anything. Collection Health warns when no
+pass has completed in two poll intervals, whatever the filter.
+
+**Why.** From 6 to 19 November 2026 every collector pass died on
+`permission denied for sequence bas_data_gaps_gap_id_seq`. The script had
+withheld that grant on the belief that the collector never inserts a gap; it
+does, whenever a station has overwritten records past a checkpoint. Because
+the belief was written into the script's proof - which failed if the grant
+existed - every run of the script removed it. Nothing failed until the first
+new loss, and then the collector's error handling turned one point's refused
+INSERT into thirteen days of skipped points and stations, with run rows left
+`running` and nothing on Collection Health saying so. No migration was
+involved; `runbook.md` → *The collector stops on "permission denied" for a
+bas_\* table or sequence* has the account.
+
+**Why the default privilege is for sequences only.** § 31's reason for naming
+every table still holds: a default table grant would hand the collector the
+next table Prisma creates, credentials or report recipients included. A sequence grant reaches no row: USAGE and SELECT
+let the role draw a number and read the last one. The exposure is that the
+collector could burn an id or learn a counter; the protection is that a
+migration which recreates a table the collector writes cannot strip the
+sequence its INSERTs need. Default privileges apply only to objects created by
+the role that set them, so the script must run as the login migrations run as
+- the administrator, in production - and its proof checks the entry exists.
+
+**Why the proof now checks what the collector does.** The old proof checked
+one INSERT and one sequence and asserted the gaps sequence was absent: it
+proved a boundary the collector could not work inside. Now it checks INSERT and
+UPDATE on all six written tables and USAGE on every sequence they own, read
+from the catalog, so the script cannot pass while the collector would fail.
+
+**Why the collector exits 3 rather than 0 on a `partial` pass with a refused
+write.** A refusal does not heal itself - a grant, a constraint, a dropped
+connection - and the scheduled task's last result is the one signal on the
+office PC a person might glance at. `partial` for an incomplete point or a
+short horizon still exits 0, as before; only refused writes change the code.
+
+**What breaks if you undo it.** Withhold a sequence the collector's INSERTs use
+and the first time it needs it every pass stops at that point. Drop the default
+privilege and a migration that recreates `bas_data_gaps` does the same until
+someone re-runs the script. Turn the proof back into a single spot check and a
+missing grant passes it. Let a database error escape `sync_point` again and one
+point ends the pass for every station behind it, leaving `running` rows and
+no record. Narrow the Collection Health banner by the filter and an outage
+disappears from the building someone happens to be looking at.
+
+## 91 · A point is judged against how often it actually reports, and an unknown history is a line of its own, never a risk figure
+
+**Decision (2026-11-20).** Point Explorer, Collection Health, the Projects card,
+the reports and the collector's roll guard judge every point against two
+numbers where nobody has entered them from Workbench, each labelled where it is
+used:
+
+- **The expected interval**: `collection_interval_s` when entered; else the
+  median gap between the readings, when the gaps are even (the collector's own
+  `spacing_kind` rule: ten gaps, four in five within a tenth of the median) -
+  over the range on screen, and stored nightly-ish by the scheduler's pass as
+  `bas_points.measured_interval_s`; else none. A **break** is a gap over twice
+  the expected interval, or over four hours with none. One summary line, the
+  five longest, *Show all*.
+- **The assumed capacity**: `bas_points.capacity` when entered; else
+  `bas_stations.assumed_capacity`, 500 by default (Niagara's standard), editable
+  per station in Settings. The horizon in `bas_v_collection_health` is the
+  measured full-buffer span, else capacity × interval as configured, else as
+  *estimated* (either half not entered); `capacity_source` and
+  `interval_source` say which.
+
+And the at-risk figure changes membership: `roll_horizon_unknown` leaves
+`AT_RISK_ROLL_RISKS` for a muted line of its own, *history size unknown*, and
+`short_horizon` - a horizon under four collector polls - joins it, red.
+
+**Why.** CEI_JCI_N2: 334 interval histories reporting every 30 minutes, nothing
+entered. The 15-minute break floor drew about 280 breaks a week per point, one
+line each; the absent capacity made every point `roll_horizon_unknown`, which
+the one predicate counted: *334 points at risk*, of which none was. A warning
+that is always on teaches people to stop reading it, which is how a real one is
+missed - the reason § 48 split `buffer_not_full` out of unknown in September.
+
+**Why the measured interval is its own column and never
+`collection_interval_s`.** The 2026-09-18 rule (`add_bas_shortest_full_span`):
+a derived guess must not look like a fact read from Workbench. The measurement
+is NULL for exactly the change-of-value trends that rule protects, and the
+page says *measured* beside it.
+
+**Why an assumed capacity may call a buffer full.** A count of 500 against an
+assumed 500 might be half of a real 1,000-record buffer; its span is then
+half the real horizon. The error runs towards warning, never towards calm, and
+an entered capacity always wins. What must NOT hold an assumption is the
+stored minimum: the collector writes `shortest_full_span_s` only from an
+entered capacity, and infers a `roll_overwrite` gap only from the configured
+`roll_horizon_s`, so nothing permanent rests on 500. The view computes the
+assumed-capacity span live, every read.
+
+**Why the at-risk figure keeps `at_risk`, `data_lost` and `never_collected`
+beside `short_horizon`.** The request said short horizons should be "the only
+case" in the figure. Taken literally that drops the states that say the
+collector has fallen behind or never read a point - the 6-19 November outage
+would have read *0 at risk of data loss* on every card. The figure is "a real
+roll risk the horizon or the collector shows"; only the unknown left it.
+
+**Why the trend summary may not invent a number.** It is the report rule
+(§ 78, *code computes, the model narrates*) applied to prose that has to carry
+numbers: the stats are computed and rounded in code, and every number in the
+reply is checked against them; a reply that fails twice is withheld and the
+card says so. Every call is a row with its cost, so the Usage page and the
+safety ceiling see all of them; the cache is keyed by point, range and newest
+reading so the same data is never paid for twice.
+
+**Why compare mode shares an axis only for one recorded unit.** The reason the
+explorer was one point at a time (B4): 55 °F and a bare 12.8 on one scale look
+like the same quantity. Two points with the same recorded unit share the left
+axis; anything else - including two unitless points - gets a right axis
+labelled with its own unit, and the legend says which line is which. The
+comparison is limited to the same JACE and loads through the same function as
+the point, so the two lines cannot be drawn by two rules.
+
+**What breaks if you undo it.** Fall back to a fixed break floor and an
+interval trend nobody configured becomes a wall of breaks again. Put the
+unknown state back in the at-risk list and a station nobody has documented
+reads as hundreds of points at risk, over the one predicate's own test. Let the
+collector persist a span judged against an assumed capacity and a 1,000-record
+buffer is stuck at half its horizon forever. Let the summary through without
+the number check and the one sentence a person quotes is the one the data does
+not contain.
+
+## 92 · A via-parent station is collected through its parent and shown under it; Hidden means "not building data"
+
+**Decision (2026-11-20).** Two halves, one cause.
+
+1. **Via-parent stations are collected** (phb-bas, `collector/targets.py`). A
+   station set to *via parent* is read from its parent's oBIX history space,
+   `/obix/histories/<its Niagara name>/`, on its DIRECT ANCESTOR's connection -
+   address, login, certificate pin - found by walking `parent_station_id`
+   until a `direct` station. Its points, runs, checkpoints, gaps and
+   roll-guard verdicts are its own row's. A chain that never reaches an active
+   direct station is MISCONFIGURED: named, a failed run against its own row
+   every pass, never a silent skip. On the platform every JACE list orders
+   such a station under its parent with its own last pass
+   (`orderStationTree`, one function for Collection Health, Point Explorer
+   and the Reports station picker); its Settings card says *Collected through
+   <parent>* where the login block was, and its Edit form offers the names
+   and the parent only.
+2. **Hidden leaves analysis.** `bas_points.is_visible = false` now also
+   leaves reports, the Analyze catalogue and the stuck-value check, as well as
+   the browsing screens; it stays collected and stays in every data-loss
+   figure. Set per point (the *Shown* box) or on a selection (*Hide N
+   points…*), audited per point as `bas.point_visibility_changed`.
+
+**Why.** Production registered CEI_AHU_7, CEI_AHU_8 and CEI_PLANT under
+CEI_JCI_N2, and the collector read only direct stations - three registered
+stations, never collected, and each card asking for a login it would never
+use. Collecting them exposed the second problem: CEI_JCI_N2 keeps its own
+local copies of CEI_AHU_7's histories (`AHU_7/*`), which log 0. Flat by
+construction, every one of them is a stuck sensor to the plausibility check
+and a zero to every report and question - while the real values sit on
+CEI_AHU_7.
+
+**Why the parent's pin, login and address, and never the child's.** The
+collector never opens a connection to a via-parent station (D12: that needs
+obixDriver-rt and a commissioning upgrade on each JACE). The bytes on the wire
+are the parent's certificate, so the parent's pin is the only one that can
+mean anything; a fingerprint or login stored on the child would be a claim
+that something checks it.
+
+**Why the parent's clock and version are not written onto the child.** The
+connection's `/obix/about` answers for the parent. Imported records keep the
+source station's timestamps, so the parent's offset says nothing about them,
+and a Niagara version recorded on the child would be the parent's. Nothing is
+written rather than the wrong machine's numbers.
+
+**Why MISCONFIGURED is red and never "awaiting".** A via-parent row is created
+through a form that requires a parent; a broken chain means somebody changed
+something - deactivated the JACE, pointed two stations at each other. The one
+amber case is inherited: a child whose direct ancestor has no login yet and
+that has never collected waits with its parent, in a sentence that names the
+parent's missing login.
+
+**Why Hidden and not a second flag.** The Points list already calls
+`is_visible = false` *Hidden*. A second, different "hidden" for "not building
+data" would have put two meanings on one word on one row. The cost is that a
+point hidden before 2026-11-20 for display reasons now also leaves reports and
+Analyze; hiding was audited from B8.3 on, so who hid what is answerable
+(`runbook.md` → *A point is missing from a report or from Analyze*).
+
+**Why a hidden point stays in the data-loss figures.** B8.3's rule: hiding
+must never make the dashboard look better about losing history. A zero copy
+that stops being collected is still a collector problem worth seeing. What it
+leaves is everything that treats its VALUES as building data. And it leaves
+the stuck-value check out loud: the *Not judged* line counts *N hidden in
+Settings*, and a report's Point Inventory says how many were left out.
+
+**What breaks if you undo it.** Read only direct stations and every station
+behind a JACE is registered and never collected, with nothing saying so. Use
+the child's own connection fields and a stale address or pin from before the
+station was re-parented is used. Write the parent's clock onto the child and
+Point Explorer reports a skew the child does not have. Let hidden points back
+into the stuck check and reports and CEI's local copies are a permanent amber
+card and a page of zeros; drop them from the risk figures as well and hiding
+becomes a way to make an outage disappear.
+
+## 93 · Point Explorer finds a point by its equipment, and one chart draws up to six lines on two axes
+
+**Decision (2026-11-20).** The Point dropdown is replaced by an **Equipment**
+multi-select after the JACE (each equipment with its type and point count,
+plus *Unclassified (no equipment)*) and a **Point list** grouped by
+equipment, the role beside each name, searched by any part of a name or role.
+The chart draws **up to six lines** from anywhere the viewer may see, reached
+by *Add point* (the whole picker, its own cascade) or *Tick several* → *Plot
+selected*; the URL carries the set (`point=` and `compare=` in slot order).
+The tiles, breaks and gaps describe the first line and say so; the trend
+summary is per point and is off with more than one line; *Download CSV* is a
+column per point aligned on the exact timestamp. Compare mode's same-JACE
+limit (§ 91) is gone.
+
+**Why a list and not a better dropdown.** CEI_JCI_N2 has 334 points named
+`V4_22/SpaceTemp`; a dropdown that jumps by first letter puts 300 of them
+under *V*. Equipment is the unit a person thinks in, and the assignment work
+(§§ 88-89) has already put most points on one. None chosen is every point,
+so a four-point lab station is no worse off.
+
+**Why two axes and never three.** § 91's rule, carried to six lines: lines
+share an axis only when they are the same quantity - the same recorded unit,
+or the same two state words - and a number with no unit shares with nothing.
+A third quantity would need a third scale, and a third scale on one chart is
+where a reader stops checking which line belongs to which; the line is not
+drawn and the note names it and the two axes in use. The picker greys such a
+point out before it is asked for. The rule is one pure function
+(`lib/modules/bas/chart-lines.ts`) that both the service and the browser run;
+the service's verdict wins.
+
+**Why the draw budget is shared.** `MAX_RAW_TREND_POINTS` (10,000) was measured
+for ONE line: under 400 ms to draw and zoom at 10,000, a 2.7 s hang at
+70,000 (§ 53). Six lines each held to it would draw 60,000 points. The cap is
+now the chart's: each line is raw up to its share and bucketed past it, and
+the sampling notice says so.
+
+**Why a colour follows its line, not its position.** Removing the third of
+five lines must not repaint the fourth and fifth - people track a line by its
+colour. The URL holds slots, and a removed line leaves its slot empty
+(`compare=44,,46`); adding fills the first empty one. Slot 0 is the module's
+accent and is always the line the tiles describe, so removing the first line
+moves the next into slot 0 and recolours that one line only. Slots 0 and 1
+keep compare mode's cyan and purple; 2-5 are the remaining decorative inks
+and the neutral ink, never red or maroon. No four brand inks clear the
+colour-blind separation floor beside cyan and purple (best ΔE 7.8; 12.9 for
+cyan against teal under normal vision), so every line past the second also
+has its own dash, and the legend and the cursor's readout name every line.
+
+**Why the CSV aligns on the exact timestamp.** Rounding to a minute, or
+carrying a value forward, would be a resampling the file's reader cannot see.
+Exact alignment puts one station's points on shared rows and leaves two
+stations' clocks visibly apart. The one thing it loses - an empty cell is
+either no reading or a null record - is kept by the one-point file, which is
+unchanged.
+
+**Why the x-axis ticks are chosen, not left to Recharts (2026-11-23).**
+Recharts places time ticks where its arithmetic lands, and the formatter
+printed every one as a bare date: over seven days two ticks fell on one day
+and the axis read "Nov 17 Nov 17" - a date printed twice and nothing to say
+what the second meant. A formatter cannot fix that, because it never sees the
+other ticks. `timeAxisTicks` chooses them on the building's clock: local
+midnights carry the date, once; ticks between carry only the time; the first
+tick of a partial first day carries both; month starts past a year. The
+density comes from the chart's measured width (a ResizeObserver - the
+ResponsiveContainer hands its size to the chart through context, out of the
+planner's reach) and Recharts is told to draw every tick, so it never drops
+the one that carried a date. Collection Health's run chart takes the same
+planner in the reader's zone.
+
+**What breaks if you undo it.** Give each line the full raw cap and a
+six-line week of five-minute points hangs the tab. Let a third quantity onto
+an axis and 55 °F and 12.8 % share a scale. Colour lines by position and
+every removal repaints the survivors. Put the equipment selection in the URL
+and a shared chart carries someone's half-finished filter; leave the lines out
+of it and a chart cannot be shared at all.
+
+## 94 · A report run is deleted to a recycle period, never at once; retention deletes the same way, and a restore outranks it; deleting a report touches none of its runs
+
+**Decision (2026-11-20).** Report runs are no longer kept for ever.
+
+1. **Delete is a mark.** The report's owner or a BAS module admin - the
+   people who can see the run - deletes one run or a selection from Reports →
+   Reports. `deleted_at`, `deleted_by = 'person'` and `deleted_by_employee_id`
+   are set; the findings, page and PDF stay. The run leaves the list, the
+   comparison, and every action on a run (404 until restored).
+2. **Recently deleted, 15 days.** `/bas/reports/deleted` lists the viewer's
+   deleted runs with the days left; Restore puts a run back whole.
+3. **The purge** is a step of the existing scheduler job: a run deleted 15
+   days ago or more is removed in one `DELETE`, its findings and deliveries
+   by cascade, its PDF with the row. Logged, not audited per run.
+4. **Retention per report**: *Keep generated runs for* - never (the default),
+   3, 6 or 12 months. The same scheduler step moves a finished run created
+   before that to Recently deleted, `deleted_by = 'retention'`, so the 15-day
+   undo applies to it as well. **A run a person restored is never taken by
+   retention again** (`restored_at`).
+5. **Only a finished run** is deleted - a CHECK holds it - and deleting one
+   settles the work it would leave waiting: a queued PDF and every waiting
+   email become failed with a sentence saying Restore, then Retry PDF or
+   Resend.
+6. **Deleting a report touches none of its runs.** The owner or a module
+   admin deletes a report at any time except while one of its runs is queued
+   or running. It leaves every Scheduled list, for everyone, and never runs
+   again; its runs stay on the Reports list labelled *(schedule deleted)* and
+   open, download and email as before; they go only by their own Delete, and
+   retention stops with the report. A report with runs is MARKED
+   (`deleted_at`), its question rows removed and its recipients kept; one
+   with no runs is removed outright. Its name is free again, through a
+   partial unique index on live reports.
+
+**Why a mark and a recycle period, not a delete.** A run is a record
+somebody may have acted on, and it is the previous run of the next one. A
+mis-click on a selection of twenty should cost a click to undo, not a
+database restore that takes every other table back with it. Fifteen days
+covers a two-week absence.
+
+**Why retention goes through Recently deleted rather than deleting outright.**
+A retention setting is chosen once and acts for months. The first time it
+takes something someone wanted is the moment the setting turns out to be
+wrong; the 15 days are the time to notice, restore and change it.
+
+**Why a restored run is exempt from retention.** Without it a restore of a
+run retention took is undone by the next pass, fifteen minutes later, and
+the run lands back in Recently deleted with a fresh 15 days - a loop a person
+cannot get out of except by changing the setting. A restore is a person
+saying "keep this one", and a person outranks the automation (§ 89).
+
+**Why the delete settles queued and waiting work in the same transaction.**
+The worker job's scaler counts queued PDFs and waiting deliveries
+(`infra/main.bicep`). Work the worker would refuse for a deleted run, still
+counted, is the spin of 12 November 2026: an execution restarted every 45
+seconds against a row it will never take. Settled to *failed*, nothing is
+counted. Two further guards stop a deleted run being emailed by a path the
+settle cannot see: no delivery rows are written for a deleted run when an
+in-progress render finishes, and the sender re-reads the run immediately
+before the Graph call.
+
+**Why restore does not re-queue the settled work.** An email arriving days
+late for a run somebody deleted surprises everyone on it. Retry PDF and
+Resend are one click each, and each is the person's decision.
+
+**Why `first_seen_at` was added to findings.** "Since 10/14" on an open item
+was read through `first_seen_run_id`, which is `ON DELETE SET NULL`. Once a
+run can be purged, the run that first saw a long-open item takes the date
+with it, and every later report prints the item with no *since* and sorts it
+first in *Open Items Carried Forward*. The date is stored on the finding,
+backfilled from the run, and read after the run so nothing changed while the
+run exists.
+
+**Why deleting a report keeps its runs, and marks rather than removes it.**
+Until now a report with runs could not be deleted at all (`report_has_runs`),
+so a report nobody wanted any more could only be paused, and sat on the
+Scheduled list for good. The runs are the record; the report is the
+schedule that makes more of them. Stopping the schedule must not take the
+record with it, and must not make anyone go through Recently deleted for
+runs they still want. The row stays because every run reads it for its
+name, its building, and - through its owner - who may see it; copying those
+onto every run would be a second source of truth for each. The questions go
+because they only drive future runs, and a personal question they named
+would otherwise be undeletable by its owner, whose editor for that report is
+gone. The recipients stay because a PDF still rendering when the report was
+deleted is emailed exactly as it would have been.
+
+**Why not while a run is queued or running.** That run is the worker's, and
+it reads the report as it executes; the delete takes the definition's row
+lock - the one Run now and the scheduler take - and checks for a run in
+flight under it, so nothing can be queued between the check and the delete.
+
+**Why retention stops with the report.** "Runs are deleted only through their
+own Delete" once the report is gone: a setting on a report that no longer
+exists and cannot be edited must not keep deleting things.
+
+**Why the two lists are paged in SQL, newest first, with an id tiebreak
+(2026-11-23).** The runs list read the newest 200 rows and the Scheduled list
+every report; a year of daily reports on a few buildings passes 200 runs, and
+the 201st would have been unreachable from the screen. 25 a page, counted and
+paged in the database, ordered by `created_at` then the id - runs queued by
+one scheduler pass share an instant, and without the id two of them can swap
+across a page boundary so one is shown twice and the other never (the
+Phase 10 lesson, tested here with ten runs in one instant straddling row 25).
+The Scheduled list moved from name order to newest first, as asked. A page
+past the end is served as the last page rather than an empty one, because
+deleting the last rows of the last page would otherwise leave the person on a
+blank page with rows behind them. The filters' options come from every run on
+the list, not from the filtered set, so choosing a report never hides the
+other reports from the menu. The page and the filters live in the URL so a
+reload or a pasted link is the same view.
+
+**Why the delete is not audited.** The run is its owner's own data, and the
+owner's request. `deleted_by_employee_id` is the record until the purge; the
+purge is a log line. Restoring is not audited either; changing the retention
+setting is, as `bas.report_updated` with the change.
+
+**Why Usage keeps counting a deleted run.** The money was spent. It counts
+until the purge and its row says *deleted* and does not open.
+
+**What breaks if you undo it.** Hard-delete on click and a slip is
+unrecoverable short of a whole-database restore. Let retention delete
+outright and a wrong setting removes a year of reports in one pass. Drop the
+restore exemption and a restored run bounces back to Recently deleted every
+fifteen minutes. Let a deleted run be the previous run and deleting a bad
+report changes nothing about the next one's New / Still open. Skip the
+settle and the worker's scaler counts work for a deleted run that nothing
+will take. Read the first-seen date only through the run and the purge
+erases how long an item has been open. Remove a deleted report's row and its
+runs lose their name and their visibility; leave its questions and its
+owner can never delete a personal question it used; let retention outlive
+it and a report nobody can open keeps deleting runs.
+
+## 95 · The platform hides a dead duplicate copy by itself, from numbers alone, and a person's show or hide outranks it for good
+
+**Decision (2026-11-23).** CEI_JCI_N2's `AHU_7/*` histories are the JACE's
+dead local copies of points collected live through the via-parent station
+CEI_AHU_7; since § 92 people were hiding them by hand. The scheduler's point
+pass now does it (`lib/modules/bas/auto-hide.ts`; the rules alone in
+`lib/modules/bas/duplicate-copies.ts`):
+
+1. **Pairs by name, within one building.** `<unit>/<name>` on one station
+   with `<name>` on a station whose name ends with `<unit>` on a token
+   boundary, separators and case ignored; or the same name on two stations
+   when the name carries its unit. The unit is what `parsePointName` finds
+   for the assignment pass, and must have letters and a number.
+2. **The dead-copy test is numbers only**, over seven days: one half flat
+   (one value, or 99% one value, at least 10 readings), the other live (at
+   least 10 readings, more than 3 distinct values, a non-zero range). Then the
+   flat half is hidden with `hidden_source 'auto'`, `hidden_reason
+   'duplicate_copy'`, `duplicate_of` the live point. Both flat, both varying,
+   or either short of data: nothing.
+3. **A person outranks it, hidden or shown, for good.** New
+   `bas_points.hidden_source`: every person's change through Settings stamps
+   `'manual'`, and the step's `UPDATE` refuses a `'manual'` point. The
+   migration marked `'manual'` every point hidden before that day and every
+   point the audit log says a person ever showed or hid.
+4. **It undoes its own decision when the evidence goes.** A copy that varies
+   again is shown; if its partner is now the flat one, the partner is hidden
+   in its place (the swap). Both audited.
+5. **Cheap.** Per building with more than one station: the names, and ONE
+   aggregate over the paired points' last seven days - never a query per
+   point. Nothing to change writes nothing.
+
+**Why from numbers and not from the name alone.** A name pair is evidence two
+points describe one measurement; it is not evidence which one is dead. The
+JACE's copy is usually the dead one, but a controller that drops off the
+via-parent station while the JACE's link still works makes it the other way
+round - and the swap exists for exactly that. A constant is something the
+data says, and the copy's note on Point Explorer prints the value it reads.
+
+**Why exact names only when the name carries its unit - narrower than asked.**
+The request asked for exact-name matches across stations. CEI_AHU_7 and
+CEI_AHU_8 are sibling stations of one building and hold the same bare names
+(`OA_H`, `RA_HUM`). An air handler that sits off for a week reads flat; the
+other one's same-named point varies; a bare exact match would hide the idle
+unit's real sensors as "copies" of the running one's, and take them out of
+every report and the stuck-value check. With the unit in the name
+(`V4_22/SpaceTemp` on two JACEs), the name says which unit it is. The prefix
+rule, which is unit-specific by construction, covers the CEI case.
+
+**Why a flat half needs ten readings too.** Not in the request, which set ten
+only for the live half. One or two readings that agree are not evidence; a
+real CEI copy logs 336 a week. A change-of-value copy that never changes logs
+almost nothing and is left to a person.
+
+**Why booleans are never called live.** The request's live test is "more
+than 3 distinct values"; a status cycling on and off has two. So CEI's
+`AHU_7/SF_S` and `AHU_7/RF_S` copies stay shown. Loosening it for booleans
+would let any two statuses that disagree for a week hide one of them; that is
+a decision for a person, and the runbook says how to hide them by hand.
+
+**Why a separate column, not `assignment_source`.** A person who set a point's
+role has not decided whether it is shown, and a person who unhid a copy has
+not decided its role. One column each, the same two words.
+
+**Why the person's change clears the reason, enforced by a CHECK.** A reason
+describes the platform's decision. Once a person has decided, the point is
+"hidden in Settings" or shown, and a lingering `duplicate_copy` would count
+it twice - as the platform's on Settings -> General and on the report, as the
+person's in the audit log. The CHECK makes a reason without the platform's
+own hide impossible.
+
+**Why the note is on Point Explorer and not an error.** A person who follows a
+bookmark to a copy needs the live reading, not a red box. A point a person
+hid is still refused as before: the platform knows what replaces a dead copy;
+it does not know what replaces a point somebody chose to hide.
+
+**What breaks if you undo it.** Drop the `'manual'` guard and the next pass
+re-hides a point somebody unhid on purpose, every fifteen minutes. Pair bare
+names across siblings and an idle unit's sensors vanish from its reports.
+Judge by name alone and a live controller's points disappear the day its own
+station is the one that died. Stop clearing the reason on a person's change
+and the CHECK refuses every Unhide.
+
+## 96 · A station named for a unit or a plant is that equipment; numbered members of an array are left for a person
+
+**Decision (2026-11-23).** CEI's controllers were read from production
+(`docs/fixtures/cei-controller-point-names.txt`): CEI_AHU_7, CEI_AHU_8 and
+CEI_PLANT, via-parent stations under CEI_JCI_N2. The assignment pass's new
+step 0 (`lib/modules/bas/station-equipment.ts`) treats a station whose name
+ends with an equipment token as that equipment:
+
+- `AHU_7` → ahu, `RTU_3` → rtu;
+- `CHILLER`, `BOILER`, `CHW`, `HW`, or `PLANT`, whose points decide its type
+  and split it when it mixes both sides.
+
+Its points that name no unit, or the same one, are attached; the role rules
+then run with that type. The third round of suffix tokens covers every token
+in those names that the vocabulary has a role for, and `Spt` became a
+setpoint word.
+
+**Why the station, and not only the name.** CEI_PLANT's names carry no unit at
+all (`Clg_Plant_Chws_Temp`); the station is the only place it is written.
+CEI_AHU_7's names carry `AHU_7_` - and eight carry `AHU_07_`, which the prefix
+rule read as a second unit. The station's name settles both.
+
+**Why reuse equipment another station's points are on.** The prefix rule
+(§ 89) refuses that, because two JACEs' `V1_01` need not be one box. Here the
+station is named for the unit, and is the via-parent child of the JACE whose
+`AHU_7/...` points made that equipment: the evidence the prefix rule lacked.
+A second `AHU_7` would also be refused by the building's unique name.
+
+**Why the PLANT split uses the plant types, not chiller and boiler.** The
+request said HW/BLR → boiler and CHW/CH → chiller. A split half carries the
+loop's supply and return temperatures and its pumps, which belong to the
+plant, not to one machine. The report library treats chiller and plant_chw
+(and boiler and plant_hw) alike, so the reports are the same either way. A
+station named `BOILER` or `CHILLER` still gets that type.
+
+**Why numbered members stay silent.** `Sa_Fan_1_Sts` … `Sa_Fan_6_Sts`,
+`Ch_1_Sts`, `Sec_Chwp_1_Sts`. The vocabulary has one supply fan status per
+unit, and the report engine reads the best-covered point carrying a role
+(`analysis/common.ts` `pick`). Six fans of an array all called
+`supply_fan_status` would let one stopped fan say the unit was off. The
+un-numbered aggregate (`Sa_Fan_Sts`) takes the role. Members are a person's,
+or the vocabulary's, decision.
+
+**Why `Spt`.** Every CEI controller setpoint is `…_Spt`. Rule 1 (a setpoint
+word decides the setpoint roles) did not know the spelling, so
+`AHU_7_Da_Temp_Spt` was not a setpoint and matched nothing.
+
+**What breaks if you undo it.** Drop step 0 and CEI_PLANT's points have no
+equipment, so the hydronic questions read Not Applicable. CEI_AHU_7's points
+are then never attached to AHU_7, and the eight `AHU_07_` points get a unit of
+their own. Give numbered members the unit's role and a report judges an air
+handler by whichever fan of six was best trended.
+
+## 97 · Dead copies also pair by equipment and role, one partner each; a two-state copy is judged by whether it ever changes
+
+**Decision (2026-11-23).** § 95's name rules pair nothing on CEI as it really
+is: the JACE's copy is `AHU_7/MA_T`, the controller's live point
+`AHU_7_Ma_Temp`. Since § 96 both sit on the equipment `AHU_7` with the role
+`mixed_air_temp`. So (`lib/modules/bas/duplicate-copies.ts`):
+
+1. **A third pairing rule, equipment and role.** Two points on different
+   stations of one building, on the same equipment, with the same role and
+   units that do not disagree, are a candidate pair. Then the same dead-copy
+   test, action, audit, swap and no-overwrite rules as § 95.
+2. **One partner each.** A name match first; else the equipment/role match
+   with the most readings between the two; then by id. Pairs are taken in
+   that order, and one whose point already has a partner is dropped.
+3. **The on/off rule.** A two-state pair - a boolean, or a status role - is
+   never judged by variation. The copy changes state zero times in seven
+   days, over at least 10 readings; its partner changes state at least twice.
+   The change count comes from the same single aggregate, as a window over
+   the same rows.
+
+**Why units may be missing on one side - wider than asked.** The request
+said "same unit, or both unitless". The three CEI_JCI_N2 points read from
+production on 2026-11-23 carry no unit. If the `AHU_7/*` copies don't either,
+"both unitless" pairs only the two fan statuses and the step again hides
+almost nothing. The same equipment and the same role already say which
+quantity it is; two units that are both there and differ still refuse.
+
+**Why some roles never pair by equipment.** `alarm_status` and
+`fault_status` are one general flag per unit; a unit's quiet alarm beside a
+busy one is not a copy of it. A unit has a pre-filter and a final filter.
+`unclassified` is a person saying "no role".
+
+**Why one partner.** CEI_AHU_7 has two outside air temperatures
+(`AHU_7_Oa_Temp`, `AHU_07_Oa_Temp`). Without the rule a copy could be
+recorded against either, varying pass to pass, and a live point could be
+"the original" of two copies at once. The best-trended partner is the
+stable choice; the other stays shown.
+
+**Why the on/off rule asks for two changes.** One change could be a single
+start or stop in the week. Two is a unit seen going both ways, against a
+copy that never moved. A unit that ran all week without stopping gives no
+evidence, and the copy waits for a week that does.
+
+**What breaks if you undo it.** Drop the equipment/role rule and CEI's
+copies stay visible, judged as stuck sensors and averaged into nothing. Pair
+alarms by role and a unit's quiet alarm hides as a "copy" of its busy one.
+Drop one-partner and a copy's recorded original flips between two points.
+Judge two-state points by variation and no fan status is ever hidden;
+judge them by one change and a unit that started once on Monday hides its
+real status.
+
+## 98 · "Explain this trend" reads the equipment, not the chart: code detects, the model interprets, and related points are chosen by rule
+
+**Decision (2026-11-30).** The trend summary of § 91 restated what the chart
+already showed - lowest, highest, average, rises, falls. It now answers what
+the trend says about how the equipment is running, whether to be concerned
+and what to check next (`lib/modules/bas/trend-summary/`):
+
+1. **Code computes a facts packet; the model only interprets it**
+   (`facts.ts`). Data quality first; level and daily shape as before; time at
+   full and closed for positions and speeds; state changes and, for
+   compressors, starts per hour; direction reversals for control outputs and
+   controlled variables; occupied against unoccupied; the same measures for
+   the period just before; and, per related point, setpoint tracking,
+   command against status, an output at full while its quantity is off
+   setpoint, heating and cooling together, and whether it moved with this
+   point. Short labels of what code flagged (`detected`) lead the model.
+2. **Related points by rule, never by the model and never from a name**
+   (`related.ts`). The setpoint and command/status partners from the role
+   vocabulary's `setpoint_for` / `status_of` on the same equipment - the
+   pairing views' join - then `RELATED_ROLES`, one small table of relevant
+   roles on the same equipment and on the parent, then outdoor air. At most
+   six; hidden and inactive points are never candidates. A role looked for
+   and missing is listed as not trended - unless that kind of unit could not
+   have it (`couldHave`: the reports' own DX / hydronic classification and
+   the type's category), so nobody is told to trend a compressor on a
+   chilled-water air handler.
+3. **The thresholds are the reports engine's, imported** - the comfort band,
+   the discharge air band, the static tolerance, the airflow fraction, the
+   at-full and closed lines, the short-cycling limit, the persistence rule,
+   the 80% coverage floor. Where the reports have none (humidity against its
+   setpoint, CO2, hunting) the packet carries the measurement and no
+   judgement, and the model may describe but not call it out of range.
+4. **The answer is structured and checked.** An assessment, a headline,
+   findings, causes each with an evidence level (observed, likely, possible,
+   cannot tell), checks naming real points, limitations, and the numbers
+   apart from the prose. Numbers must be in the facts, a check's point must
+   be in the facts, and with no occupied hours set nothing may speak of a
+   schedule; a reply that fails goes back once, then is withheld. Code then
+   normalises: *Normal* is its headline alone, poor data is never *Normal*,
+   a point with no role gets no causes.
+
+**Why code and not the model finds the problems.** A model handed readings
+finds patterns that are not there and cannot be checked; one handed facts
+can be held to them, number by number. It also keeps the input small: the
+packet is a few kilobytes whatever the range.
+
+**Why the reports' thresholds and no others.** The card and a report must
+never disagree about whether a zone held setpoint. A generic comfort range
+from the model would be a standard nobody here chose.
+
+**Why the schedule gate is enforced by a word check.** Without occupied
+hours there is no basis for "it should not run at night", and a model told
+not to say it still sometimes does. The check strips point names first (the
+office has a point called `Occupied`).
+
+**Why the coverage figure is the page's, not `computeCoverage`'s.** The
+engine reads only the stored interval; a CEI point nobody has entered an
+interval for, before the scheduler measures one, reads to it as
+change-of-value - held across a five-day hole and 100% covered. The card
+measures the interval the way Point Explorer does, so its "poor data" agrees
+with the Data health tile beside it.
+
+**Why no migration.** The cache needed the prompt version and the related
+set in its key. Both ride in the row's `stats` JSON as a `signature`, matched
+by a JSON-path filter, and the structured answer in `summary` as JSON. A row
+written before has no signature and is never served.
+
+**Why medium effort, at about twice the cost.** Measured on fixtures: $0.012
+to $0.020 a summary before; after, about $0.02 for a normal point and $0.035
+to $0.045 with findings, most of the rise being the longer answer. Low effort
+cost $0.022-0.028 with findings but, on the planted fault, called the zone's
+load the likely cause and missed the serving unit's supply air warming in
+step - the one thing the related points are there to show.
+
+**What breaks if you undo it.** Send readings instead of facts and numbers
+can no longer be checked. Let the model pick related points and it will
+guess from names. Write a threshold here and the card and the reports drift
+apart. Drop the schedule check and buildings with no hours set get told
+their nights are wrong. Drop the signature and summaries from the old prompt
+are served as new.
+
+**Amendment, 2026-12-02: the plant fallback - exactly one, and Likely at
+most.** The serving-unit step asks the parent equipment, and CEI's air
+handlers have none: the plant is equipment of its own on its own station
+(`CEI_PLANT`), so a cooling valve's `chw_supply_temp` and a heating valve's
+`hw_supply_temp` were never read, and the card said only *No serving unit is
+recorded for AHU_7*. Now, when the equipment has no parent and a rule wants
+one of those two roles from the serving unit (`PLANT_SUPPLY_ROLES` in
+`related.ts`), the candidate query offers every shown, collected point with
+that role in the building, and the selection reads one **only when the
+building holds exactly one**. It takes the serving unit's place in the
+order, under the same cap of six, as relationship *building-wide plant*, and
+is said to be unlinked everywhere it appears: in the facts (`buildingWide`),
+on the *Based on* line (*building-wide on PLANT, not linked to AHU_7*) and in
+a limitation (*… can support a cause but not confirm one*). With two or more,
+none is read and a limitation says the building has N and none is linked to
+the unit; with none, the role is *not trended at this building*. A unit with
+a parent is unchanged. If the building's one point sits on the unit's own
+equipment, it is linked to the unit and reads as *same equipment*. On a unit
+with five relevant points of its own, the plant point takes the sixth place
+and outdoor air goes past the cap - the existing order, serving unit before
+outdoor air.
+
+**Why exactly one, and never the busiest.** With two plants, which one
+serves this coil is a fact nobody has recorded. The one with more readings
+is a guess, and a confident diagnosis on the wrong plant's water is worse
+than none. One point in the building very probably serves the coil, but
+that is still not known, which is why the next rule exists. The fix for both
+cases is the same: set the unit's parent in Settings → Points, and the
+plant's point is read as the serving unit's, with no limit.
+
+**Why Likely at most, and why in code as well as the prompt.** Nothing links
+the point to this coil, so nothing explained from it may be stated above
+*Likely*. The prompt says so (rule 11), and code holds it, because a model
+told not to does it anyway sometimes. A headline or finding that names the
+point or its equipment is sent back once, then withheld: both read as
+*Observed* on the card. A cause marked *observed* that names the point, its
+equipment or the water it reads ("chilled water") is lowered to *likely* -
+wider than the naming check on purpose, because lowering is the safe
+direction. Measured on a synthetic week shaped like CEI's AHU_7, three calls
+each: before, every reply rated the chilled water *Cannot tell*; after,
+every reply rated it *Likely*, named the plant point only in a check, and
+cost about $0.053 a summary against $0.047 (+11%: 145 more input tokens and
+slightly longer replies). `TREND_SUMMARY_VERSION` is 3, and the signature
+carries the fallback's count, because none and several give the same related
+set but different facts.
+
+**What breaks if you undo it.** Drop the exactly-one rule and a building with
+two plants gets a diagnosis on whichever logged more. Drop the cap and a
+point nothing links to this unit becomes an observed cause. Drop the count
+from the signature and a building that goes from no plant point to two keeps
+serving the summary that called it not trended.
+## 99 · Needs Review notes are trashed, finished and replied to in the platform's own database; SharePoint is still only read
+
+(§ 98 is the BAS trend summary, on its own branch at the time of writing.)
+
+**Decision (2026-12-01).** The Needs Review tab gained a lifecycle. A person
+can trash a note, mark it done, or reply to its email; the note leaves the
+main list for one Trash view, labelled *Trashed*, *Done (no action needed)*
+or *Replied*, and fifteen days later its Trash entry is purged on the server.
+All of it lives in two platform tables keyed by the note's SharePoint drive
+item id - `co_review_note_states` and `co_review_reply_drafts` - and the note
+itself is never written, moved or deleted.
+
+**Why platform state and not SharePoint.** `_needs_review` is a queue folder
+Power Automate owns (docs/13 § 11), and the review app's grant is Read on
+that one folder (§ 69). Moving a note to `_archive/` from the platform would
+need a wider grant and would make the platform a writer of a folder the
+automation reads. So the platform keeps its own record of what a person
+decided, and the folder stays exactly as the automation left it. Archiving a
+note in SharePoint is still a person's job, and the tab notices.
+
+**Why a purged note leaves an id behind.** The platform never deletes the
+note, so the note is still in the folder on day sixteen. If the purge deleted
+the row outright, every note anybody had finished with would come back into
+the main list after fifteen days. The purge therefore clears who, when and
+why and stamps `purged_at`; the id-only row keeps the note out of both lists
+and cannot be restored. A CHECK holds the two shapes apart. Confirmed by
+the owner on 2026-12-01: a purged note stays hidden for good, because
+otherwise every handled note resurrects on day sixteen.
+
+**Why the purge runs on every request, not on a job.** Every Needs Review
+read - the list, the 20-second count the tab bar polls, a note, an action -
+first purges what is due, and every read applies the fifteen-day cut-off
+itself, so an entry the purge has not reached is still never listed or
+restorable. That enforces the rule on the server without new
+infrastructure. What it does not do is erase a row on day fifteen while
+nobody has a Change Orders screen open; the row then holds an id, a reason,
+an employee id and two timestamps until the next request. Confirmed by the
+owner on 2026-12-01: the tab is used daily, an expired entry is unrestorable
+either way, and a timed job is not worth new infrastructure.
+
+**Why a reply is linked at draft time and settled after the send.** The
+reply is the mailbox's own respond route - Exchange's `createReply`, threaded
+on the email's conversation so the vendor's answer comes back to the watched
+mailbox - opened in the Phase 6 editor and sent by the Phase 6 send route:
+one editing surface, one send path, one human, one draft. The respond route
+checks the note against the folder BEFORE it creates the draft, and records
+which note the draft came from; the send route, AFTER the send and its
+`mail.sent` row, moves that note to Trash as `replied` and consumes the link.
+The send's answer never depends on that bookkeeping: a failure is logged as
+`review.reply_settle_failed` and the screen says the note did not move,
+because an error after a send reads as "not sent" and invites a second one.
+Linking at draft time also means a reply started from a note and sent later
+from the Mailbox tab still moves the note. `replied` cannot be claimed by a
+caller: the lifecycle route takes Trash, Done or Restore only.
+
+**Why a forward does not count.** Reply and reply-all answer the person who
+wrote; a forward usually hands the email to a colleague, and handing it on is
+not handling it - confirmed by the owner on 2026-12-01: passing something
+along is not answering it. `MODES_THAT_MARK_REPLIED` is the one line to
+change, and the table's CHECK already admits `forward`.
+
+**What breaks if you undo it.** Write the state into SharePoint and the
+platform needs a grant the owner decided against and becomes a second writer
+of an automation queue. Delete a purged row outright and finished notes
+reappear on day sixteen. Settle before the send, or let a settle failure fail
+the response, and a note moves for a reply that never went, or a person sends
+a reply twice. Let a selection reach respond or send and the Needs Review
+list becomes a bulk sender (CLAUDE.md prohibition 1).
+`tests/co-review-read-only.test.ts` holds the SharePoint half;
+`tests/co-review-lifecycle.test.ts`, `tests/co-review-lifecycle-routes.test.ts`
+and `tests/co-review-workspace-ui.test.tsx` hold the rest.
+
+## 100 · The reading pane keeps what Outlook draws: the message's own simple stylesheet becomes inline style, and the allowlist follows Outlook's spellings
+
+**Decision (2026-12-01).** The sanitizer's allowlist was widened from
+measurement, not from a list of what might be nice, so that a thread reads in
+the Mailbox pane and on Needs Review the way it reads in Outlook. Measured on
+135 HTML messages in the change-order mailbox (June to November 2026):
+
+- `border-top:solid #E1E1E1 1.0pt`, the line above every quoted From / Sent /
+  To / Subject block from Outlook for Windows, was dropped 77 times in 80,
+  because the border pattern accepted width-style-colour only and Outlook
+  writes style-colour-width. Borders now take their parts in any order.
+- Lengths written `.5in`, `.0001pt` or `14.6667px` were refused - 92 widths,
+  84 paddings, 52 heights - so indents and cell padding vanished. A leading
+  dot and four decimals are now accepted.
+- `background:#D9D9D9`, how Outlook writes a grey header row, was dropped 158
+  times. The shorthand is accepted when its whole value is a colour.
+- Outlook on the web's reply header sits in `<font face color>`; Power
+  Automate centres with `<center>`. Both are allowed, the font tag's
+  attributes checked by value, as are `bgcolor`, a cell's `width` and
+  `height`, and `align`.
+- The look of most messages lives in their own `<style>`: `p.MsoNormal
+  {margin:0}` on 64 messages and 1,228 paragraphs, OWA's `P {margin:0}` on 62.
+  The sanitizer discarded it, so every paragraph took a 1em margin and a
+  thread read double-spaced. `message-styles.ts` now reads the sheet's
+  simplest rules - a tag, a class, or both, and `a:link` - and prepends their
+  declarations to each element's inline style, where the SAME allowlist
+  filters them. Every at-rule is skipped whole, and nothing that descends,
+  matches attributes or states is honoured.
+- The pane's own forced line height of 1.55 went to `normal`, and a
+  blockquote no longer greys its words. This applies to every message - the
+  Mailbox pane, Needs Review and the draft preview alike - as the owner
+  confirmed on 2026-12-01.
+
+On the real long thread (RFI 267.1, 29 October) the pane went from 3,545px to
+2,336px against 2,250px for the message's own HTML, with all 14 bordered
+elements present against 11.
+
+**What is still refused, and why.** `opacity` (1,417 declarations, almost all
+`1`, the default; the rest `0`, an invisible link that still takes a click).
+`position`, `top`, `left`, `z-index`, `float`, `transform`: they lay content
+over content. `background-image`, `list-style-image`, `border-image`,
+`content`, `cursor`, `filter`, and the `background` shorthand with anything
+but a colour: each can name a URL, and a URL is a read receipt. Remote images
+stay behind *Show images*. Scripts, forms, event handlers, `class` and `id`
+are dropped as before.
+
+**Why inlining is not a new hole.** A sender could always write the same
+declarations inline. The only new surface is parsing the sheet, which is
+bounded (200 KB, 2,000 rules) and linear - no regular expression walks the
+stylesheet. The sanitizer's output is display-only: nothing it returns is
+written back to Exchange, so none of this changes what a vendor receives.
+
+**What breaks if you undo it.** Drop the sheet and Outlook threads read
+double-spaced again; restore the ordered border pattern and the dividers
+between messages vanish; admit `opacity` or a `background` with a URL and
+the pane gains an invisible link and a read receipt.
+`tests/mail-sanitize-outlook.test.ts` holds both halves with synthetic
+Outlook-shaped markup - never real mail.
+
+
+## 101 · One page frame: Freeze Protection's columns, in the kit, for Change Orders and Building Automation
+
+**Decision (2026-12-01).** The frame Freeze Protection drew for itself -
+the header in an 88rem column with its 2rem padding inside the cap, the
+body in an 88rem column with its padding outside, 2rem above, 1.5rem
+between, 2rem below - is the kit's `PageFrame`, and Freeze Protection,
+Change Orders and Building Automation all draw through it. Before, Change
+Orders had no frame (its title at the window's left, its rule and panes to
+the right edge) and Building Automation had one 104rem column for header
+and body alike. Freeze Protection was switched to the kit only because its
+captures came out byte-identical at 390, 1280, 1600 and 1920 px;
+`tests/page-frame.test.tsx` pins its markup class for class.
+
+**Three scroll modes, one geometry.** Freeze Protection is `body` (one
+screen, the body scrolls under a still header). Change Orders is `fill`
+(one screen, the body exactly the height left, because its workspace is
+`h-full` and its panes scroll on their own). Building Automation is `page`
+(the window scrolls, header and all), because its screens always have and
+Analyze measures its panel against `window.scrollY`; moving it into a
+scrolling box would change behaviour, not layout. Only the one-screen
+header column is `position: relative`, as Freeze Protection's was.
+
+**What was asked and not done, and why.** The request said the rule under
+the title should be "the neutral grey Freeze Protection uses". Freeze
+Protection's rule is its accent colour (orange, `rgb(243,161,30)`
+measured), as every module's is; making Change Orders' and BAS's grey
+would have made them the only two that differ. Each module keeps its
+accent rule. Change Orders keeps the `compact` header it was given
+earlier the same day (PR #150: the description on the title's row, the tabs
+closer) rather than Freeze Protection's vertical spacing, because that was
+asked for after this layout and for a reason - the reading pane's height.
+Removing `compact` from `co-shell.tsx` gives it Freeze Protection's spacing.
+
+**Not changed, by instruction.** Cost Intelligence draws the same values
+in its own copy and was left alone; a drift guard holds it to the kit.
+Knowledge Base is one 64rem column on the flat page, and Admin one 104rem
+column; both are references here and differ from the frame.
+
+**What breaks if you undo it.** Drop the kit frame from Change Orders and
+its panes run to the window's right edge again; give BAS back its 104rem
+column and on a 1920 window its title sits 136 px left of every other
+module's; switch BAS to `body` and Analyze scrolls its answers to the
+wrong place.
+
+## 102 · A renamed history is merged into the point it used to be, one confirmed pair at a time, and the old point survives
+
+**Decision (2026-12-02).** A history renamed on the station is two points
+to the platform, because the collector keys a point by (station, history
+name). The platform now PROPOSES such pairs (`lib/modules/bas/renamed-points.ts`)
+and a person MERGES one at a time from the station's row in Settings
+(`lib/modules/bas/point-merge.ts`), in one transaction. Read from production
+on 2026-12-02: the office's ten VAV zone temperatures, renamed 6 November,
+and Unit Status, renamed about 25 October.
+
+**Why the old point survives, not the new one.** Everything that names a
+point by id - a bookmarked Point Explorer link, an audit row, a report
+finding from September, a person's label and role - names the old one, which
+has carried the sensor for months. The new one is a few weeks old and was
+classified by the automatic pass. Keeping the old id means only the new id
+has to be repointed, and nothing a person wrote is lost.
+
+**Why proposals and never an automatic merge.** A merge cannot be undone
+from the screen, and the rule can be wrong: two VAV zone temperatures on one
+VAV, or a history that stopped while an unrelated one started. The cost of a
+person reading four sentences per pair is small; the cost of an automatic
+merge of two sensors is a trend that lies and cannot be separated without
+`psql`. So the rule is narrow - one station; the old point no longer
+reported and holding readings; the new one collected, holding readings and
+first seen after the old one stopped; types and units that do not disagree;
+the same name once escapes, separators, case and leading zeros are ignored,
+or the same equipment and role (the duplicate-copy exclusions apply) - and
+one partner each, with an ambiguous point proposing nothing.
+
+**Why the merge re-checks the pair under a lock.** The collector writes the
+new point every fifteen minutes, a second admin could merge or dismiss the
+same pair, and a double click sends two requests. Locking both rows and
+asking the rule again inside the transaction makes all three either wait or
+be refused, and the collector's foreign-key insert waits on the lock rather
+than writing to a row about to vanish.
+
+**Why the collector's gap is extended, not a second row written.** The
+collector already recorded the office's loss (6 Nov 13:15 to 14 Nov 10:25
+UTC), with its end inferred from 500 × 15 min; the new histories begin at
+10:45. Writing a second gap beside it would count the loss twice; leaving it
+leaves twenty minutes unmarked. Extending is the collector's own rule for a
+loss seen again (`record_gap`: extend, never duplicate, never shrink). When
+there is no gap, one is written as `roll_overwrite` - the readings between
+were on the station under the new name and rolled off before anyone
+collected them, which is what that cause means - and the rename goes in its
+notes, because no cause names a rename and none is invented. Its
+`detected_at` is when the new name was first seen, not the merge, so the
+health check does not alarm on a weeks-old loss.
+
+**Why trend summaries are cleared by signature, not deleted.** Each
+summary row is also what the call cost, and the Usage page sums them. The
+cache matches on the row's signature, so rewriting it to `cleared: …` stops
+every future hit and keeps the spend.
+
+**Interpretations the request did not settle.**
+
+- *"Takes the new row's capacity and interval"*: the new row's value wins
+  where it has one, and the old row's stays where the new row has none -
+  `discover`'s own rule for a point it sees again. The office's new VAV
+  points have no capacity or interval entered (the collector never writes
+  them); taking NULL would have thrown away 500 and 900 s, entered by hand,
+  and turned a configured horizon into an assumed one.
+- *Label*: kept, and taken from the new row only when the old row has none,
+  as for role and equipment.
+- *Report findings*: `point:<id>` subjects are repointed and their
+  fingerprints recomputed with the engine's own formula, so next week's
+  report sees an open item as still open. The stored HTML and PDF of a
+  finished report are documents as sent and are not rewritten; nor are audit
+  rows.
+- *"Not the same point" without a migration*: the old point's `tags`, a JSON
+  column nothing else writes.
+
+**What breaks if you undo it.** Merge automatically and two sensors on one
+VAV become one trend nobody can separate. Keep the new id and every link to
+the old point, its label and its findings goes dead. Skip the re-check and a
+double click merges a removed point, or a dismissed pair is merged anyway.
+Write a second gap and every gap total counts the office's loss twice.
+Delete trend summaries and the Usage page under-reports what was spent.
+
+## 103 · One coverage rule for the reports, the point page and the trend summary: no value is carried across a hole, and a point nobody can judge is "not judged", never 100%
+
+**The decision (2026-12-04).** Where a point's value is known, what a hole
+is, and what its trend coverage is are answered in one pure file,
+`lib/modules/bas/coverage.ts`, built on two functions in `interval.ts`
+(`isBreak`, `knownUntil`). The health reports, Point Explorer's Data health
+tile and the *Explain this trend* card all read it. A point with an expected
+interval - entered in Workbench, else measured from the period's own
+readings, else the scheduler's stored measurement - has a **break** wherever
+it is silent for more than twice that interval; in a break the last reading
+speaks for one more interval and the rest is a **hole**. A point with no
+interval holds its value across silence, loses only what the collector
+recorded as lost (`bas_data_gaps`), and its coverage is **not judged**.
+
+**What it replaced.** Three rules. The reports engine read only the entered
+and the stored interval, computed coverage in SQL with a hold of three
+intervals, and took every other point to log on change: value held without
+limit, 100% covered. Point Explorer measured the interval from the readings
+on screen and broke at two intervals, or four hours with none, and counted
+all of a quiet spell as missing. The trend summary took the page's interval
+and the engine's hold. So one point could be 4% missing on the page, 100%
+covered in the report and both in the summary. The case that exposed it
+(PR #148) was a point with nothing entered and nothing stored yet - every
+point of a newly added station: the engine carried Tuesday's last value
+across a five-day hole and Data Health read *Good*.
+
+**Why one rule and not three made to agree.** Because they had been "made to
+agree" before, by a comment. The engine's sample-and-hold now has no hold of
+its own: `segments` asks `heldSpans` for the stretches and attaches values,
+and there is no other way for a question to read a value in time. The
+page's missing share is the same arithmetic over the break rows it already
+asks the database for, and `tests/bas-coverage.test.ts` holds the two to
+each other over two hundred series with holes.
+
+**Why the page's threshold and not the engine's.** The owner's instruction
+was the page's, and it is the better number: three intervals let a 15-minute
+trend miss two readings in a row without anybody saying so. The consequence
+is small and is stated wherever it shows - a two-day hole reads 71% covered
+where it read 72%.
+
+**Why "not judged" and not a number.** A point that logs on change may sit
+at one value for a week. Calling that 100% covered claims something nobody
+checked; calling it a hole is a false alarm on every setpoint in the
+building. So it is neither: the value holds, so the questions that read it
+still run exactly as they did, and the report says, once under Data Health
+and once in the Point Inventory, how many points could not be judged and
+why. The 80% floor is applied to what such a point can at most have - the
+period less the recorded losses - so a point the collector recorded as
+mostly lost still fails it, as before.
+
+**Why the logs-on-change test moved into the rule, and gained a condition.**
+The reports already overrode a declared interval when a point recorded half
+as many readings again as it allows (the office's damper and static points:
+900 s declared, 1,454 uneven readings in a week). The page did not, and
+called every quiet spell on those points a break. One rule means the page
+reads them the same way now. The condition added is that the readings are
+not evenly spaced: an interval trend with a wrong number entered is not a
+point that logs on change, and treating it as one would stop judging it at
+all.
+
+**Why Data Health grew two findings instead of a status.** A point whose
+trend is under 80% and that is reporting again by the end of the period was
+invisible: not offline, not stale. It is a *Gaps in trend* row now; three or
+more on one station whose holes begin together are one *Collection gap*,
+for the reason a stop is one incident (§ 82, *Ten points that stop at the
+same minute are one finding*) - a collector outage on a
+334-point station is one event, not 334 rows. Gaps are clustered apart from
+stops so that no existing incident's subject, and therefore no fingerprint,
+moves. A point with gaps is **not** excluded from the equipment questions as
+a dead sensor is: its readings are good where it has them, the holes are
+judged by nobody, and the spec's 80% rule decides whether what is left is
+enough and says the figure.
+
+**Why Not Monitored when nothing can be judged.** With no finding and not
+one point whose silence can be told from a hole, *Good* would be a statement
+about nothing. *Watch* would be an alarm about nothing. *Not Monitored*
+is the status the report already has for "this could not be checked", and
+it does not move the building status.
+
+**What did not change, on purpose.** Every number in
+`analysis/thresholds.ts`; the 80% floor; the stale rule; the flat and range
+tables; `fingerprintOf`. A finished report renders from its stored document,
+and every new field on a document is optional, so an old run prints as it
+did. No schema change: the trend summary's prompt version went from 3 to 4,
+which is the cache key, so a stored summary written from the old facts is
+never served.
+
+**What breaks if you undo it.** Give the engine a hold of its own again and
+a newly added station is 100% covered across whatever it missed, with
+Action Needed findings built on one carried reading - the fixture in
+`tests/bas-reports-coverage-fixture.ts` produces two. Count a quiet spell as
+missing and every setpoint is a data problem. Call a not-judged point
+covered and Data Health says *Good* about trends nobody could check.
+Cluster gaps with stops and an incident that has been open for three weeks
+reads *New*. Fifteen mutations, each of these among them, fail a named test.
+
+## 104 · The screens say facts, not explanations; one Run now for every report; and a saved report is activated from the top of the page
+
+**What.** Three changes to Building Automation and Change Orders on
+2026-12-07, interface only, no migration.
+
+*Static helper text is gone.* A sentence that is the same for every person
+and every record, sits under a title, tab or card heading, and describes
+what the section is or how the feature works, was removed from every page
+of the two modules but Analyze. Twenty-one of them, listed in the pull
+request. What stayed: empty states; anything that states a fact about this
+point, station, report or mailbox; errors, warnings and validation; the
+wording of confirmations and previews for an action that changes or deletes
+something; labels, units, legends, placeholders, field hints. One short line
+under the module title on each module's landing page, and none on a
+sub-page. The Questions table lost its Coverage column.
+
+*One Run now.* The button on every Scheduled row became one red button in
+the bar of Reports and of Scheduled, opening a list with a tick box per
+report.
+
+*Activate from the top after a save.* Saving a draft or a paused report
+puts *Activate* and the red *Activate and run now* in the bar.
+
+**Why the sentences went.** § 58 removed the sentences that explained the
+UI and kept the ones that stop a number being misread. This goes one step
+further on the owner's instruction: a sentence a person has read once is,
+from the second visit on, the thing between them and the figure they came
+for, and on these screens the people are the same few every day. Where a
+sentence was holding up a label, the label was fixed instead - *computed*
+and *planner* meant nothing without their paragraph, so the column is
+*Answered by* and the cells read *code* and *Analyze planner*.
+
+**Why the Needs Review warning could go from the header.** *Replies sent
+here are real email* was the one removed line that guards an action. It is
+still said at the two places the action happens - the strip above a reply
+and the confirmation before a send - and a test holds those two to the
+source, so the header was the third telling, not the only one.
+
+**Why the menu calls the single function in a loop.** `requestRuns` is
+`requestRun` once per report, each in its own transaction, and nothing
+else. A batch insert would have been one more way to queue a run, and every
+check a run goes through - the report is the caller's and not deleted, it
+has a question, nothing of it is queued or running, the audit row - would
+have had a second copy to keep in step. The safety ceiling is the worker's,
+read when a run executes, so a run queued this way is under it like any
+other; a test queues two from the menu's request and watches the worker
+stop each at a lowered ceiling.
+
+**Why 200 whatever the mix, and no rollback.** Each report's start is its
+own transaction on purpose: the instruction was that starting some must not
+be undone because another was refused, and the opposite - all or nothing -
+would make one report with a run in flight block nine that could go. So
+there is no single status that is true of the request, and the answer is a
+list: started with a run id, or refused with the service's code and
+sentence. The notice names the refused ones from the menu's own list, so a
+refusal for a report the person cannot see never carries its name.
+
+**Why blocked reports are listed greyed and not hidden.** A report that is
+missing from a list of "what I can run" reads as a permission problem or a
+bug. *A run is queued* beside it reads as what it is. The greying is a
+courtesy from the moment the list opened; the server still decides.
+
+**Why the two screens and the editor draw the module shell themselves.**
+Every other BAS page renders the shell from the server. These three have a
+button in the header whose result the body shows - the notice and the
+reloaded list; the two buttons that exist only after this component's own
+save - and that is client state shared across the shell's boundary. The
+pages still call `requireModuleAccess` and `hasModuleAdmin` on the server
+and still decide the shell's props; nothing about who may see the page
+moved.
+
+**Why a refused save now goes to the field.** A successful save scrolls to
+the top, where the two buttons are. A refused one that left its message at
+the top as before would have looked, from where the Save button is, like
+nothing happened; so the message is shown at the field or section it is
+about and that takes the focus. A refusal that names nothing still stands
+at the top.
+
+**Why the old activate control stayed.** The header's buttons exist only
+after a save in this visit. The control in the editor's last section
+activates, resumes, pauses and deletes a report at any time, without a
+save; the two do not replace it.
+
+**What breaks if you undo it.** Queue runs in one statement and the
+in-flight check, the audit row and the "not found for a stranger" rule each
+need a second implementation - `tests/bas-reports-run-now.test.ts` fails on
+the duplicate id, the report with a run in the way and the other person's
+report. Make the request all-or-nothing and one busy report blocks the
+rest. Put a description back on a sub-page and `tests/co-tabs.test.ts`
+fails; put the coverage cell back and `tests/bas-reports-ui.test.tsx`
+counts seven columns.
+
+## 105 · Collection Health is the module admins' screen; everyone else keeps the newest reading's age and Point Explorer, and is never told "no points at risk"
+
+**What.** On 2026-12-07 Collection Health became a screen for Building
+Automation module admins only. Six things, all in this repository, no
+migration:
+
+- the tab is `adminOnly` in `app/(modules)/bas/tabs.ts`, offered by the flag
+  that offers Settings;
+- `/bas/health` calls `requireModuleAdmin` and answers anybody else the bare
+  404 that `/bas/settings` gives them;
+- the one route the screen fetches, `/api/modules/bas/collection-health`, is
+  wrapped by `withBasSettings`;
+- the Projects route answers in two shapes: the cards as they were for a
+  module admin, and `narrowDashboard`'s for every other BAS user - the
+  project's name, its building and JACE counts and the age of its newest
+  reading, and no figure that counts a risk state;
+- Home, which showed two of the screen's findings to every BAS user, follows
+  the same two rules (`lib/home/service.ts`): a module admin's *Building
+  Automation* card and *new data gaps* line are what they were, and anyone
+  else's card is the newest reading's age and nothing about risk, with no
+  gaps line built for them at all;
+- the switch that grants the flag says what it opens: for Building Automation
+  it reads *Module admin: Settings and Collection Health*
+  (`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`), and for every other
+  module *Can change settings*, as before.
+
+One sentence was reworded by reader: Point Explorer's empty chart ends *…or
+check Collection Health* for a module admin and *…or ask a Building
+Automation module admin* for anyone else.
+
+**Why.** It is an operator's screen. Every figure on it is about the
+collector and the stations' buffers - runs, roll horizons, completeness,
+vanished points - and what each one asks for is something only a module
+admin can do. To everybody else it was an alarm with no handle: *4 points at
+risk of data loss*, read by somebody who came to look at a room temperature,
+is a worry they cannot act on and a question to the operator about something
+the operator already has on screen. The owner's decision.
+
+**Why the Settings check as it is, and not a permission of its own.** The
+people who can act on Collection Health are the people who can open Settings:
+that is where a station's login, a point's collection and a history's size
+are changed. A separate "may see collection health" right would have been a
+second flag whose only honest value is the first one's. So nothing was made:
+no permission, no role, no table, no migration. The grant's
+`is_module_admin` flag is the whole check, through the three things that
+already existed for Settings - `adminOnly`, `requireModuleAdmin`,
+`withBasSettings`. The cost, accepted: nobody can be given Collection Health
+without Settings.
+
+**What everyone else still sees.**
+
+| Where | What a BAS user who is not a module admin has |
+|---|---|
+| Projects | Each project's name, *newest reading N ago*, *N buildings · N JACEs* |
+| Home | The *Building Automation* card: the newest reading's age as its figure (*5 min* over *since the newest reading*) and the way in to Point Explorer. No at-risk headline and no *new data gaps* line |
+| Point Explorer | All of it, unchanged: the four tiles including *Data health*, the breaks in the line and their list, the gaps marked on the chart, the *Known data gaps* card |
+| Reports, Analyze | Unchanged |
+
+**Why that keeps the rule that a screen must not look healthier than the
+system.** The rule (§§ 45, 49, 58, 59) is about what a screen CLAIMS: a
+screen that says something about health has to say it from everything the
+system knows - hidden points counted, vanished points counted, one predicate.
+It was never a rule that every reader is shown every figure. So the test for
+each thing a non-admin still sees is whether it now says more than is known.
+
+*The card claims nothing about risk.* The at-risk line went in both its
+forms. Dropping only the alarm and keeping *No points at risk* on a calm
+project would have been the violation: on the day that project starts losing
+history the line would simply disappear, and an absence where a reassurance
+used to be reads as nothing at all. So the calm line is not sent either, and
+a test fails if the card ever words a figure for a payload that has none.
+What is left is a fact rather than a verdict - the age of the newest reading,
+the same number from the same query and the same `now()` as the admin's card,
+in `basFigure`'s own words. A fact of that kind cannot look healthier than
+the system: a collector that has been down for thirteen days is *newest
+reading 13.0 days ago* on every card, to everybody.
+
+*Point Explorer was not narrowed, on purpose.* It is where a person looks at
+data, and everything it says is about the data in front of them: where this
+trend has holes, what was not collected for this point, how often it reports
+and how much of the period is missing. A trend drawn without its holes is
+exactly a screen looking healthier than the system, so none of it depends on
+who is reading.
+
+*And a reader who was sent to Collection Health is sent to a person.* Not to
+a 404, and not to silence.
+
+What a non-admin is no longer told is that some other point - one they are
+not looking at - is close to losing history, or that the collector has not
+finished a pass. That is information withheld, by decision, and it is the
+honest name for it; it is not a statement that things are fine. The alarm has
+one audience now, the one that can act on it, and for that audience nothing
+moved: the same figures, the one at-risk predicate, hidden points counted,
+and `tests/bas-at-risk-predicate.test.ts` unchanged.
+
+**Why the server narrows the response and the page hides nothing.** A figure
+sent to a browser and not drawn is still in the browser - in the network tab
+today, and on the screen the day somebody adds a component that renders what
+is there. So a non-admin's response has no `health` key and none of the
+counts, and the cards draw whichever shape arrived: a full payload gets its
+figure even when the component is told the reader is not an admin, and a test
+says so, because the component must never be mistaken for the boundary.
+`narrowDashboard` is an allowlist written out field by field, not a spread
+with deletions, so a field the full card gains later stays out of the narrow
+one until somebody adds it deliberately. The *history size unknown* line went
+with the figure: it is one of the same per-state counts.
+
+**Why `getDashboard` stayed whole and the route chooses.** `getDashboard` is
+what the at-risk tests hold to Collection Health, project by project, and
+narrowing is a decision about a response, not about the data. The route makes
+it with `hasModuleAdmin` after `withBas` has run `requireModuleAccess` - the
+two together are `requireModuleAdmin` - used to choose an answer rather than
+to refuse one, because Projects is everybody's tab.
+
+**Why the refusal comes before the query string.** `withBasSettings` denies
+before the route parses anything. A non-admin asking for `?days=400` is
+answered 404, not the 422 an admin gets, and the body is byte for byte the
+one a person with no grant receives and the one Settings gives: nothing about
+the answer says the route exists.
+
+**Why the sentence is text and not a link.** The admin has the tab, so a link
+would be a second way to a place one click away. For everybody else there is
+nowhere on the platform to link to; a name for who to ask is the whole of the
+help available.
+
+**The tests that changed.** Tests in six existing files had asserted, as a
+plain BAS user, something that is now a module admin's: the rendered tab bar
+and the pinned list of admin-gated tabs; the page opening on the grant alone
+(twice); the Projects route's at-risk figure; and every call of the
+Collection Health route in its own file and in the cascade file. Each now
+signs in as a module admin, or expects the four tabs. No case was removed and
+no assertion loosened, and each has a counterpart in
+`tests/bas-collection-health-admin-only.test.tsx` asserting what the plain
+user gets instead.
+
+**Home, by the same two rules.** Home is not part of the Building Automation
+interface, and it was the one screen outside the module that showed
+Collection Health's findings: the at-risk headline on the *Building
+Automation* card, and the line *N new data gaps recorded in Building
+Automation*, which linked to `/bas/health`. Both call the service on the
+server, so gating the route did not touch them. It was found while building
+the rest, reported instead of guessed at, and decided by the owner the same
+day: the same two rules.
+
+- *The card.* `getHomeData` asks `hasModuleAdmin` once - the check Settings,
+  Collection Health and the Projects route use - and a non-admin's card is
+  built by `basFreshnessFigure`, which takes the newest reading's age and
+  nothing else. It has no count in its arguments, so it cannot word a risk:
+  neither *3 points at risk* nor *No points at risk*. The age is the card's
+  headline, in its largest type, over *since the newest reading* - the name
+  Collection Health's own tile gives the same number. On Projects the age is
+  the small line because the project's name is the headline; on Home the
+  figure IS the headline, so a building that stopped reporting reads *13.0
+  days* as the biggest thing on the card. No reading at all is *No readings
+  yet*, never a zero.
+- *The gaps line.* It counts rows of a Collection Health table and links to
+  that screen. For a non-admin `newGapsSince` is not called: the line is not
+  hidden, it does not exist in their `HomeData`, and there is no dead link.
+  The gaps for a point are still on Point Explorer's *Known data gaps* card.
+- *An admin's Home is what it was*, held by a test that compares the card
+  with `basFigure` over Collection Health's own totals.
+
+The narrowing is in the service, not the page. The page draws the `HomeData`
+it is given and never asks who is reading; a test fails if it starts to.
+
+**Why the switch's label changed for one module.** The flag is one column on
+the grant, and the admin screens called it *Can change settings* for every
+module, which was the whole truth while a settings screen was all it opened.
+For Building Automation it now opens an operator's screen as well, and a
+switch that says "settings" while granting that under-describes a permission
+to the person granting it. The control is drawn by shared code but once per
+module, with the module's key in hand, so the wording could change for
+Building Automation alone: the module declares what the flag opens beside
+the declaration of its settings route, and both admin screens word the
+control from that - *Module admin: Settings and Collection Health* in the
+access panel, *Module admin for Building Automation: Settings and Collection
+Health* on the employee's page. A module with no entry keeps *Can change
+settings* exactly, so Cost Intelligence and Knowledge Base did not move.
+Wording only: nothing reads the table to grant or refuse.
+
+**What breaks if you undo it.** Twenty-six mutations were run - fourteen for
+the module, twelve for Home and the label - and every one failed a named
+test; the record is at the top of
+`tests/bas-collection-health-admin-only.test.tsx`. Give Home's full figure to
+everyone, invert its check, decide it from the platform-admin flag, or ask
+for the gaps line without the flag, and a non-admin's `HomeData` carries a
+risk word or a link to `/bas/health` and the test that searches it fails.
+Let the non-admin's figure say *No points at risk*, or turn no readings into
+*0 min*, and the figure's own tests fail. Take `adminOnly` off the
+tab and the rendered bar test finds the label in a non-admin's markup. Put
+the page or the route back on the grant alone and a plain BAS user reads the
+whole screen, or its whole payload - the page and route tests fail, and so
+does the one that compares the refusal with Settings's. Serve `getDashboard`
+to everyone, or spread the full card into the narrow one, and the test that
+searches a non-admin's raw response for any risk word fails. Let the card
+word a figure from the narrow payload and a project that is losing history
+reads *No points at risk* to everyone who is not an admin - the 28 August
+failure with a new audience. Add a sentence that names Collection Health to a
+screen everybody opens and the sweep fails until somebody decides who it is
+for.
+
+## 107 · Silence is the absence of a completed execution, and the collector's alert is a job that fails
+
+**Decision (2026-11-02, Phase 13 Part B, built on a branch held until
+2026-12-08; numbered 77 there, and 107 here because main had reached 105
+and 106 was taken by an open change).** Every
+Container Apps job in the template has a failure rule, every scheduled
+one a silence rule and every event-driven one a scaler rule, all scheduled
+queries over the environment's system log; the BAS collector - which runs on the office PC and writes a table -
 is watched by a half-hourly job whose failure *is* the alert; all of it
 emails one action group that refuses to exist without an address.
 
@@ -2965,8 +5417,8 @@ fact worth sending.
 
 **Why one rule per job and not one rule with a dimension.** PHASE-13 says
 the subject must name the job. A dimension split puts the job in the body.
-Six rules at about fifty cents a month is the price of a subject that can be
-read on a phone.
+A rule per job at about fifty cents a month - nine jobs on 2026-12-08 - is the
+price of a subject that can be read on a phone.
 
 **Why the address is a parameter that refuses to be empty.** Prohibition 6,
 and PHASE-13's dependency line: an alert bound to a person stops being read
@@ -2985,3 +5437,32 @@ about most - a forced failure and a forced silence, each producing an
 email - are still open: the rules compile, the queries run, and nothing has
 fired, which is the difference between *configured* and *works* that the
 phase exists to close (`docs/phase-13-verification.md` § 4).
+
+**Amended 2026-12-08, when the branch was brought up to a main 171 commits
+on.** The month it was held is the argument for it. The nightly backup was
+turned on and failed thirteen times with nobody told; the Reports worker
+crashed at startup and was started again 1,446 times overnight; the shadow
+feed failed seventeen times in two days behind a STOP file. Every one left
+`BackoffLimitExceeded` in the log with its execution name, exactly as the
+failure rule reads it, and the rule would have matched all of them
+(`docs/phase-13-verification.md` § 7). Three things changed on the way:
+
+- **Three jobs had been added on main with no rule** - the Knowledge Base
+  worker and the two BAS Reports jobs - because the guard that holds every
+  job to the lists was on this branch and not on main. They have rules now,
+  and their names are variables like the rest. *A guard on a held branch
+  guards nothing.*
+- **The scaler rule is one per event-driven job**, not the Cost
+  Intelligence worker's alone: all three workers scale on a PostgreSQL
+  query, and a scaler that cannot reach the database is each one's
+  silence. Thirty days of the log held one half hour with any such event,
+  three each from two workers, under the threshold of four.
+- **The shadow collector's band ended an hour too late.** Written from the
+  cron before any shadow job had run, it expected the 23:00 run until
+  07:59; an eight-hour lookback stops holding that run at 07:00. Replayed
+  against the jobs' first week, the rule read a silence that was not there
+  at 07:15, 07:30 and 07:45 on four mornings of four. The band ends at 06
+  now, a test does the arithmetic from the cron, and the lesson is the
+  platform's usual one: *a band written from a schedule is a guess until it
+  is read against the log.* A rule that cries wolf every morning is ignored
+  by the first Friday.

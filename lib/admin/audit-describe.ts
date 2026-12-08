@@ -95,7 +95,18 @@ function runSubject(meta: Record<string, unknown>): string {
 /** " (one of 10 in a bulk change)" - B8.5's bulk rows are one per point. */
 function bulkSuffix(meta: Record<string, unknown>): string {
   const n = meta.selectionSize;
-  return typeof n === "number" && n > 1 ? ` (one of ${n} in a bulk change)` : " (in a bulk change)";
+  const many = typeof n === "number" && n > 1;
+  // The two name-derived actions (2026-11-19) say which one they were.
+  const source = stringField(meta, "source");
+  if (source === "name_prefixes") {
+    return many ? ` (one of ${n} attached from name prefixes)` : " (attached from name prefixes)";
+  }
+  if (source === "suggestions") {
+    return many
+      ? ` (one of ${n} high-confidence suggestions applied together)`
+      : " (a high-confidence suggestion)";
+  }
+  return many ? ` (one of ${n} in a bulk change)` : " (in a bulk change)";
 }
 
 /**
@@ -157,6 +168,12 @@ const FP_FIELD_WORDS: Record<string, string> = {
   documentedDate: "the confirmation date",
   documentedMethod: "the confirmation method",
 };
+
+/** The uploaded schedule's file name, quoted, for import rows. */
+function fpFile(meta: Record<string, unknown>): string {
+  const file = stringField(meta, "fileName");
+  return file === null ? "an equipment schedule" : `"${file}"`;
+}
 
 /** The unit's name. Rows written before 2026-10-23 called it "tag". */
 function fpUnit(meta: Record<string, unknown>): string {
@@ -357,10 +374,156 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
   "bas.equipment_created": ({ actor, meta }) => {
     const type = stringField(meta, "equipType");
     const parent = stringField(meta, "parentName");
+    const source = stringField(meta, "source");
     return (
       `${actor} added the equipment ${stringField(meta, "name") ?? "(unnamed)"}` +
       (type !== null ? ` (${type})` : "") +
-      (parent !== null ? ` under ${parent}` : "")
+      (parent !== null ? ` under ${parent}` : "") +
+      (source === "name_prefixes"
+        ? " from the station's point name prefixes"
+        : source === "suggestions"
+          ? " from a high-confidence suggestion"
+          : source === "auto"
+            ? " from the station's point name prefixes, in the automatic assignment pass"
+            : "")
+    );
+  },
+
+  // 2026-11-19. The pass's own row per point: what it filled and that it was
+  // the pass, so a role nobody remembers choosing is traceable to its name.
+  "bas.point_auto_assigned": ({ actor, meta }) => {
+    const name =
+      stringField(meta, "label") ??
+      stringField(meta, "pointName") ??
+      stringField(meta, "niagaraHistoryName") ??
+      "a point";
+    const roleMeta = meta.role !== null && typeof meta.role === "object" ? (meta.role as Record<string, unknown>) : null;
+    const equipmentMeta =
+      meta.equipment !== null && typeof meta.equipment === "object" ? (meta.equipment as Record<string, unknown>) : null;
+    const role = roleMeta === null ? null : stringField(roleMeta, "role");
+    const equipment = equipmentMeta === null ? null : stringField(equipmentMeta, "name");
+    const who = meta.trigger === "run_now" ? `${actor}, with Run assignment now,` : actor;
+    const parts: string[] = [];
+    if (role !== null) parts.push(`gave the point ${name} the role ${role}`);
+    if (equipment !== null) parts.push(`${parts.length > 0 ? "attached it" : `attached the point ${name}`} to the equipment ${equipment}`);
+    if (parts.length === 0) parts.push(`assigned the point ${name}`);
+    return `${who} ${parts.join(" and ")}, automatically from its name`;
+  },
+
+  "bas.auto_assignment_ran": ({ actor, meta }) => {
+    const station = stringField(meta, "stationName") ?? stringField(meta, "stationId") ?? "?";
+    const count = (key: string) => (typeof meta[key] === "number" ? (meta[key] as number) : 0);
+    const roles = count("roleAssigned");
+    const equipment = count("equipmentAttached");
+    const created = Array.isArray(meta.equipmentCreated) ? meta.equipmentCreated.length : 0;
+    const open = count("needDecision");
+    const hidden = count("duplicatesHidden");
+    const shown = count("duplicatesShown");
+    const opener =
+      meta.trigger === "run_now"
+        ? `${actor} ran the automatic point assignment on station ${station}`
+        : `${actor} assigned points automatically on station ${station}`;
+    const did =
+      roles + equipment + created === 0
+        ? "nothing new to assign"
+        : [
+            `a role on ${roles} point${roles === 1 ? "" : "s"}`,
+            `equipment on ${equipment}`,
+            ...(created > 0 ? [`${created} piece${created === 1 ? "" : "s"} of equipment created`] : []),
+          ].join(", ");
+    // The duplicate step (2026-11-23), said only when it changed something;
+    // rows written before it existed carry neither count.
+    const copies = [
+      ...(hidden > 0 ? [`${hidden} dead duplicate cop${hidden === 1 ? "y" : "ies"} hidden`] : []),
+      ...(shown > 0 ? [`${shown} former cop${shown === 1 ? "y" : "ies"} shown again`] : []),
+    ];
+    return `${opener}: ${did}${copies.length > 0 ? `; ${copies.join(", ")}` : ""}; ${open} point${open === 1 ? " needs" : "s need"} a decision`;
+  },
+
+  // 2026-11-23. Both names, always: the copy and the live point it copies,
+  // each with its station, because the two often share a name ("DA_SAP").
+  "bas.point_auto_hidden": ({ actor, meta }) => {
+    const name = stringField(meta, "label") ?? stringField(meta, "pointName") ?? stringField(meta, "niagaraHistoryName") ?? "a point";
+    const station = stringField(meta, "stationName");
+    const live = meta.duplicateOf !== null && typeof meta.duplicateOf === "object" ? (meta.duplicateOf as Record<string, unknown>) : null;
+    const liveName = live === null ? null : (stringField(live, "pointName") ?? stringField(live, "niagaraHistoryName"));
+    const liveStation = live === null ? null : stringField(live, "stationName");
+    const readings = meta.readings !== null && typeof meta.readings === "object" ? (meta.readings as Record<string, unknown>) : null;
+    const value = readings === null ? null : stringField(readings, "modeValue");
+    const days = typeof meta.windowDays === "number" ? meta.windowDays : 7;
+    const who = meta.trigger === "run_now" ? `${actor}, with Run assignment now,` : actor;
+    const copy = `${name}${station === null ? "" : ` on ${station}`}`;
+    const of = liveName === null ? "a live point" : `${liveName}${liveStation === null ? "" : ` on ${liveStation}`}`;
+    // The on/off rule (2026-11-23) says what it measured: state changes.
+    const why =
+      meta.test === "on_off"
+        ? `: it did not change state for ${days} days while that point did`
+        : value === null
+          ? ""
+          : `: it read ${value} for ${days} days while that point varied`;
+    return `${who} hid the point ${copy} as a dead copy of ${of}${meta.swap === true ? ", in place of the other way round" : ""}${why} (still collected)`;
+  },
+
+  "bas.point_auto_shown": ({ actor, meta }) => {
+    const name = stringField(meta, "label") ?? stringField(meta, "pointName") ?? stringField(meta, "niagaraHistoryName") ?? "a point";
+    const station = stringField(meta, "stationName");
+    const previous =
+      meta.previousDuplicateOf !== null && typeof meta.previousDuplicateOf === "object"
+        ? (meta.previousDuplicateOf as Record<string, unknown>)
+        : null;
+    const previousName = previous === null ? null : (stringField(previous, "pointName") ?? stringField(previous, "niagaraHistoryName"));
+    const previousStation = previous === null ? null : stringField(previous, "stationName");
+    const who = meta.trigger === "run_now" ? `${actor}, with Run assignment now,` : actor;
+    const other = previousName === null ? "the point it copied" : `${previousName}${previousStation === null ? "" : ` on ${previousStation}`}`;
+    const why =
+      meta.reason === "swap"
+        ? `its readings vary again and ${other} now reads one value, so that one is hidden instead`
+        : "its readings vary again";
+    return `${who} showed the point ${name}${station === null ? "" : ` on ${station}`} again, no longer hidden as a duplicate copy: ${why}`;
+  },
+
+  // 2026-12-02. Both names, always: the one the point had and the one the
+  // station gave it, because the merge is the only record that they are one.
+  "bas.point_rename_merged": ({ actor, meta }) => {
+    const previous = stringField(meta, "previousName") ?? "a point";
+    const current = stringField(meta, "niagaraHistoryName") ?? "its new name";
+    const station = stringField(meta, "stationName");
+    const moved = typeof meta.readingsMoved === "number" ? meta.readingsMoved : 0;
+    const gap = meta.gap !== null && typeof meta.gap === "object" ? stringField(meta.gap as Record<string, unknown>, "kind") : null;
+    const gapWords = gap === "extend" ? "; the recorded gap was extended" : gap === "record" ? "; the gap was recorded" : "";
+    return (
+      `${actor} merged ${current} into ${previous}${station === null ? "" : ` on ${station}`}: the station had ` +
+      `renamed the history. ${moved.toLocaleString("en-US")} reading${moved === 1 ? "" : "s"} moved${gapWords}`
+    );
+  },
+
+  "bas.point_rename_dismissed": ({ actor, meta }) => {
+    const name = stringField(meta, "label") ?? stringField(meta, "niagaraHistoryName") ?? "a point";
+    const other = stringField(meta, "notName") ?? "another point";
+    const station = stringField(meta, "stationName");
+    return `${actor} said ${other} is not ${name} under a new name${station === null ? "" : ` on ${station}`}; the pair will not be proposed again`;
+  },
+
+  // 2026-11-19. One sentence for the whole action; the per-point rows beside
+  // it carry each point's own history.
+  "bas.equipment_from_names": ({ actor, meta }) => {
+    const created = Array.isArray(meta.created) ? meta.created.length : 0;
+    const matched = Array.isArray(meta.matched) ? meta.matched.length : 0;
+    const points = typeof meta.pointsAttached === "number" ? meta.pointsAttached : 0;
+    const station = stringField(meta, "stationId") ?? "?";
+    const parts = [`added ${created} piece${created === 1 ? "" : "s"} of equipment`];
+    if (matched > 0) parts.push(`used ${matched} that already existed`);
+    return `${actor} ${parts.join(" and ")} from the point name prefixes on station ${station}, attaching ${points} point${points === 1 ? "" : "s"}`;
+  },
+
+  "bas.suggestions_applied": ({ actor, meta }) => {
+    const roles = typeof meta.roleChanged === "number" ? meta.roleChanged : 0;
+    const equipment = typeof meta.equipmentChanged === "number" ? meta.equipmentChanged : 0;
+    const station = stringField(meta, "stationId") ?? "?";
+    return (
+      `${actor} applied high-confidence name suggestions on station ${station}: ` +
+      `a role on ${roles} point${roles === 1 ? "" : "s"}` +
+      (equipment > 0 ? `, equipment on ${equipment}` : "")
     );
   },
 
@@ -429,6 +592,165 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
                 : "";
     return `${actor} asked Building Automation "${question}"${suffix}`;
   },
+
+  // Reports (Phase 1). The report is named from metadata, never joined: it
+  // may since have been renamed or deleted, and the log says what happened
+  // at the time.
+  "bas.report_created": ({ actor, meta }) =>
+    `${actor} created the report ${stringField(meta, "name") ?? "(unnamed)"}` +
+    `${stringField(meta, "siteName") !== null ? ` for ${stringField(meta, "siteName")}` : ""}`,
+
+  "bas.report_updated": ({ actor, meta }) => {
+    const name = stringField(meta, "name") ?? "a report";
+    const previous = stringField(meta, "previousName");
+    return previous !== null && previous !== name
+      ? `${actor} renamed the report ${previous} to ${name}`
+      : `${actor} updated the report ${name}`;
+  },
+
+  // Since 2026-11-20 a report with runs can be deleted, and its runs stay.
+  "bas.report_deleted": ({ actor, meta }) => {
+    const name = stringField(meta, "name") ?? "(unnamed)";
+    const kept = typeof meta.runsKept === "number" ? meta.runsKept : 0;
+    return kept > 0
+      ? `${actor} deleted the report ${name}; its ${kept} generated report${kept === 1 ? " was" : "s were"} kept`
+      : `${actor} deleted the report ${name}`;
+  },
+
+  // The transition is the sentence: "activated", "paused", "resumed".
+  "bas.report_state_changed": ({ actor, meta }) => {
+    const name = stringField(meta, "name") ?? "a report";
+    const to = stringField(meta, "to");
+    const from = stringField(meta, "from");
+    if (to === "paused_owner_disabled") {
+      return `${actor} paused the report ${name} because its owner's account (${stringField(meta, "ownerEmail") ?? "unknown"}) is disabled`;
+    }
+    const verb =
+      to === "active" && from === "paused"
+        ? "resumed"
+        : to === "active"
+          ? "activated"
+          : to === "paused"
+            ? "paused"
+            : `moved to ${to ?? "an unknown state"}`;
+    return `${actor} ${verb} the report ${name}`;
+  },
+
+  "bas.report_questions_changed": ({ actor, meta }) => {
+    const name = stringField(meta, "name") ?? "a report";
+    const change = stringField(meta, "change");
+    const count = typeof meta.count === "number" ? meta.count : null;
+    switch (change) {
+      case "added":
+        return `${actor} added a ${stringField(meta, "kind") ?? ""} question to the report ${name}`.replace("  ", " ");
+      case "removed":
+        return `${actor} removed a question from the report ${name}`;
+      case "reordered":
+        return `${actor} reordered the questions on the report ${name}`;
+      case "preset":
+        return `${actor} set the report ${name} to the preset ${stringField(meta, "presetKey") ?? "(none)"}` +
+          `${count !== null ? ` (${count} questions)` : ""}`;
+      // The checklist (2026-11-12): one row per save that changed the set,
+      // with the count and the preset label when the shared part matches one.
+      case "set": {
+        const preset = stringField(meta, "presetKey");
+        return `${actor} set the questions on the report ${name}` +
+          `${count !== null ? ` (${count} question${count === 1 ? "" : "s"}` : ""}` +
+          `${preset !== null ? `${count !== null ? ", " : " ("}${preset}` : ""}` +
+          `${count !== null || preset !== null ? ")" : ""}`;
+      }
+      default:
+        return `${actor} changed the questions on the report ${name}`;
+    }
+  },
+
+  // "outside the company" is said every time it is true: that is the fact
+  // the row exists to record.
+  "bas.report_recipient_added": ({ actor, meta }) => {
+    const name = stringField(meta, "name") ?? "a report";
+    const email = stringField(meta, "email") ?? "(address not recorded)";
+    return meta.isExternal === true
+      ? `${actor} added ${email}, an address outside the company, to the report ${name}`
+      : `${actor} added ${email} to the report ${name}`;
+  },
+
+  "bas.report_recipient_removed": ({ actor, meta }) => {
+    const name = stringField(meta, "name") ?? "a report";
+    const email = stringField(meta, "email") ?? "(address not recorded)";
+    return meta.isExternal === true
+      ? `${actor} removed ${email}, an address outside the company, from the report ${name}`
+      : `${actor} removed ${email} from the report ${name}`;
+  },
+
+  "bas.personal_question_created": ({ actor, meta }) =>
+    `${actor} saved a question to their library: "${clip(stringField(meta, "text") ?? "", 100)}"`,
+
+  "bas.personal_question_updated": ({ actor, meta }) =>
+    `${actor} edited a question in their library: "${clip(stringField(meta, "text") ?? "", 100)}"`,
+
+  "bas.personal_question_deleted": ({ actor, meta }) =>
+    `${actor} deleted a question from their library: "${clip(stringField(meta, "text") ?? "", 100)}"`,
+
+  "bas.library_question_promoted": ({ actor, meta }) => {
+    const section = stringField(meta, "sectionLabel");
+    return `${actor} added a question to the shared library, answered by the planner${section !== null ? ` under ${section}` : ""}: "${clip(stringField(meta, "text") ?? "", 100)}"`;
+  },
+
+  "bas.report_run_started": ({ actor, meta }) =>
+    `${actor} started a ${stringField(meta, "trigger") ?? "manual"} run of the report ${stringField(meta, "name") ?? "(unnamed)"}`,
+
+  // Queued, not started: the worker starts it. The scheduler names the
+  // period; a person's request is just that.
+  "bas.report_run_requested": ({ actor, meta }) => {
+    const name = stringField(meta, "name") ?? "(unnamed)";
+    if (stringField(meta, "trigger") === "scheduled") {
+      const end = stringField(meta, "periodEnd");
+      return `The scheduler queued a run of the report ${name}${typeof end === "string" ? ` for the period ending ${end.slice(0, 10)}` : ""}`;
+    }
+    return `${actor} queued a run of the report ${name}`;
+  },
+
+  "bas.report_owner_transferred": ({ actor, meta }) =>
+    `${actor} transferred the report ${stringField(meta, "name") ?? "(unnamed)"} to ${stringField(meta, "toEmail") ?? "a new owner"}${meta !== null && typeof meta === "object" && (meta as { resumed?: unknown }).resumed === true ? ", which resumed it" : ""}`,
+
+  // The outcome is the sentence, and a partial run says why.
+  "bas.report_run_finished": ({ actor, meta }) => {
+    const name = stringField(meta, "name") ?? "a report";
+    const status = stringField(meta, "status");
+    const cost = typeof meta.costUsd === "number" ? ` ($${meta.costUsd.toFixed(4)})` : "";
+    if (status === "failed") {
+      return `${actor}: the run of the report ${name} failed - ${stringField(meta, "error") ?? "no error recorded"}`;
+    }
+    if (status === "partial") {
+      return `${actor}: the run of the report ${name} finished partial${cost} - ${stringField(meta, "partialReason") ?? "no reason recorded"}`;
+    }
+    return `${actor}: the run of the report ${name} succeeded${cost}`;
+  },
+
+  "bas.building_occupancy_updated": ({ actor, meta }) =>
+    `${actor} set the occupied hours for the building ${stringField(meta, "name") ?? "(unnamed)"}: ${stringField(meta, "hours") ?? "none"}`,
+
+  // Both halves named every time: the ceiling is one setting with two numbers.
+  "bas.report_ceiling_changed": ({ actor, meta }) => {
+    const words = (value: unknown): string => {
+      const v = value as { usd?: unknown; minutes?: unknown } | null;
+      const usd = typeof v?.usd === "number" ? `$${v.usd.toFixed(2)}` : "?";
+      const minutes = typeof v?.minutes === "number" ? `${v.minutes} minutes` : "?";
+      return `${usd} and ${minutes}`;
+    };
+    return `${actor} set the Reports safety ceiling to ${words(meta.to)} per run (was ${words(meta.from)})`;
+  },
+
+  "bas.report_pdf_retry_requested": ({ actor, meta }) =>
+    `${actor} asked for the PDF of the report ${stringField(meta, "name") ?? "(unnamed)"} to be rendered again`,
+
+  "bas.report_resend_requested": ({ actor, meta }) => {
+    const count = typeof meta.count === "number" ? meta.count : 0;
+    return `${actor} asked for ${count} failed email${count === 1 ? "" : "s"} of the report ${stringField(meta, "name") ?? "(unnamed)"} to be sent again`;
+  },
+
+  "bas.report_send_to_me_requested": ({ actor, meta }) =>
+    `${actor} asked for a copy of the report ${stringField(meta, "name") ?? "(unnamed)"} to be emailed to ${stringField(meta, "email") ?? "them"}`,
 
   // Counts rather than names: a sync can touch every skill, and the sync row
   // in cip_skill_syncs holds the detail.
@@ -532,6 +854,47 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
   "cip.workflow_deleted": ({ actor, meta }) =>
     `${actor} deleted the draft Cost Intelligence workflow "${stringField(meta, "name") ?? "(unnamed)"}"`,
 
+  "kb.synced": ({ actor, meta }) => {
+    const n = (key: string) => {
+      const v = meta[key];
+      return typeof v === "number" ? v : 0;
+    };
+    const failed = n("projectsFailed");
+    return (
+      `${actor} synced the Knowledge Base: ${n("projectsSeen")} projects, ${n("filesSeen")} files, ` +
+      `${n("filesQueued")} new or changed, ${n("filesIndexed")} indexed, ${n("filesFailed")} could not be read, ` +
+      `${n("filesSkipped")} skipped, ${n("filesRemoved")} removed` +
+      (failed > 0 ? `, ${failed} project(s) could not be read` : "")
+    );
+  },
+
+  "kb.index_cleared": ({ actor, meta }) => {
+    const n = (key: string) => {
+      const v = meta[key];
+      return typeof v === "number" ? v : 0;
+    };
+    return (
+      `${actor} cleared the Knowledge Base index: ${n("projects")} projects, ${n("documents")} files and ` +
+      `${n("chunks")} passages removed, to be rebuilt by the next sync`
+    );
+  },
+
+  "kb.answer_reported": ({ actor, meta }) => {
+    const reason = stringField(meta, "reason") ?? "no reason recorded";
+    const n = meta.citationN;
+    return (
+      `${actor} ${meta.updated === true ? "updated their report on" : "reported"} a Knowledge Base answer as wrong ` +
+      `(${reason.replace(/_/g, " ")}${typeof n === "number" ? `, source [${n}]` : ""})`
+    );
+  },
+
+  "kb.answer_report_closed": ({ actor, meta }) =>
+    `${actor} ${stringField(meta, "status") === "dismissed" ? "dismissed" : "resolved"} a report on a Knowledge Base answer: ` +
+    `${stringField(meta, "note") ?? "no note"}`,
+
+  "kb.sync_failed": ({ actor, meta }) =>
+    `${actor}'s sync of the Knowledge Base failed: ${stringField(meta, "error") ?? "no reason recorded"}`,
+
   // Freeze Protection. Every sentence names the job number, which is how people
   // find a project; the unit tag where there is one.
   "fp.project_created": ({ actor, meta }) =>
@@ -555,11 +918,30 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
   "fp.building_deleted": ({ actor, meta }) =>
     `${actor} removed the building "${stringField(meta, "name") ?? "(unnamed)"}" from ${fpJob(meta)}`,
   "fp.equipment_created": ({ actor, meta }) =>
-    `${actor} added ${fpUnit(meta)} to the ${fpJob(meta)} register`,
+    stringField(meta, "source") === "import"
+      ? `${actor} imported ${fpUnit(meta)} into the ${fpJob(meta)} equipment list from ${fpFile(meta)}`
+      : stringField(meta, "source") === "form"
+        ? `${actor} added ${fpUnit(meta)} to the ${fpJob(meta)} equipment list from the form ${fpFile(meta)}`
+        : `${actor} added ${fpUnit(meta)} to the ${fpJob(meta)} equipment list`,
+  "fp.form_imported": ({ actor, meta }) => {
+    const n = (key: string) => (typeof meta[key] === "number" ? (meta[key] as number) : 0);
+    const parts = [`added ${n("created")} unit${n("created") === 1 ? "" : "s"}`, `filled blanks on ${n("filled")}`];
+    const differences = n("differences");
+    return `${actor} imported a freeze protection form ${fpFile(meta)} into ${fpJob(meta)}: ${parts.join(", ")}${
+      differences > 0 ? `, ${differences} answer${differences === 1 ? "" : "s"} differing from the platform kept as they were` : ""
+    }`;
+  },
+  "fp.schedule_imported": ({ actor, meta }) => {
+    const created = typeof meta.created === "number" ? meta.created : 0;
+    const skipped = Array.isArray(meta.skipped) ? meta.skipped.length : 0;
+    return `${actor} imported ${created} unit${created === 1 ? "" : "s"} into the ${fpJob(meta)} equipment list from ${fpFile(meta)}${
+      skipped > 0 ? `, skipping ${skipped} already there` : ""
+    }`;
+  },
   "fp.equipment_updated": ({ actor, meta }) =>
     `${actor} changed ${fpFields(meta)} of ${fpUnit(meta)} on ${fpJob(meta)}`,
   "fp.equipment_deleted": ({ actor, meta }) =>
-    `${actor} removed ${fpUnit(meta)} and its results from the ${fpJob(meta)} register`,
+    `${actor} removed ${fpUnit(meta)} and its results from the ${fpJob(meta)} equipment list`,
   "fp.verification_created": ({ actor, meta }) =>
     `${actor} started the ${stringField(meta, "verificationDate") ?? "?"} freeze protection verification on ${fpJob(meta)}`,
   "fp.verification_updated": ({ actor, meta }) =>
@@ -709,6 +1091,27 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
     const name = stringField(meta, "name");
     return `${actor} removed ${name ?? "a file"} from a draft`;
   },
+
+  /**
+   * Needs Review. "To Trash", never "deleted": the note is still in the
+   * SharePoint folder, and a sentence that said otherwise would send somebody
+   * looking for a deletion that did not happen.
+   */
+  "review.note_set_aside": ({ actor, meta }) => {
+    const reason = stringField(meta, "reason");
+    const itemId = stringField(meta, "itemId");
+    const which = itemId === null ? "a Needs Review note" : `the Needs Review note ${itemId}`;
+    if (reason === "replied") {
+      return `${actor} sent a reply from ${which}, which moved it to Trash as replied`;
+    }
+    const why = reason === "done" ? " as done (no action needed)" : "";
+    return `${actor} moved ${which} to Trash${why}`;
+  },
+
+  "review.note_restored": ({ actor, meta }) => {
+    const itemId = stringField(meta, "itemId");
+    return `${actor} restored ${itemId === null ? "a Needs Review note" : `the Needs Review note ${itemId}`} from Trash`;
+  },
 };
 
 /**
@@ -808,9 +1211,37 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "bas.point_role_changed": "BAS point role changed",
   "bas.point_equipment_changed": "BAS point equipment changed",
   "bas.equipment_created": "BAS equipment added",
+  "bas.equipment_from_names": "BAS equipment created from point names",
+  "bas.suggestions_applied": "BAS name suggestions applied",
+  "bas.point_auto_assigned": "BAS point assigned automatically",
+  "bas.auto_assignment_ran": "BAS automatic assignment ran",
+  "bas.point_auto_hidden": "BAS point hidden automatically as a duplicate copy",
+  "bas.point_auto_shown": "BAS duplicate copy shown again automatically",
+  "bas.point_rename_merged": "BAS renamed point merged",
+  "bas.point_rename_dismissed": "BAS renamed-point pair dismissed",
   "bas.equipment_updated": "BAS equipment updated",
   "bas.equipment_deleted": "BAS equipment deleted",
   "bas.question_asked": "BAS question asked",
+  "bas.report_created": "BAS report created",
+  "bas.report_updated": "BAS report updated",
+  "bas.report_deleted": "BAS report deleted",
+  "bas.report_state_changed": "BAS report activated, paused or resumed",
+  "bas.report_questions_changed": "BAS report questions changed",
+  "bas.report_recipient_added": "BAS report recipient added",
+  "bas.report_recipient_removed": "BAS report recipient removed",
+  "bas.personal_question_created": "BAS personal question saved",
+  "bas.personal_question_updated": "BAS personal question edited",
+  "bas.personal_question_deleted": "BAS personal question deleted",
+  "bas.library_question_promoted": "BAS question promoted to the shared library",
+  "bas.report_run_started": "BAS report run started",
+  "bas.report_run_finished": "BAS report run finished",
+  "bas.report_run_requested": "BAS report run queued",
+  "bas.report_owner_transferred": "BAS report owner transferred",
+  "bas.building_occupancy_updated": "BAS building occupied hours set",
+  "bas.report_ceiling_changed": "BAS Reports safety ceiling changed",
+  "bas.report_pdf_retry_requested": "BAS report PDF retried",
+  "bas.report_resend_requested": "BAS report email resent",
+  "bas.report_send_to_me_requested": "BAS report emailed to self",
   "cip.skills_synced": "Cost Intelligence skills synced",
   "cip.projects_synced": "Cost Intelligence projects synced",
   "cip.run_started": "Cost Intelligence run started",
@@ -828,6 +1259,11 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "cip.workflow_updated": "Cost Intelligence workflow updated",
   "cip.workflow_steps_changed": "Cost Intelligence workflow steps changed",
   "cip.workflow_deleted": "Cost Intelligence workflow deleted",
+  "kb.synced": "Knowledge Base synced",
+  "kb.sync_failed": "Knowledge Base sync failed",
+  "kb.index_cleared": "Knowledge Base index cleared",
+  "kb.answer_reported": "Knowledge Base answer reported",
+  "kb.answer_report_closed": "Knowledge Base report closed",
   "fp.project_created": "Freeze Protection project created",
   "fp.project_updated": "Freeze Protection project updated",
   "fp.project_deleted": "Freeze Protection project deleted",
@@ -843,6 +1279,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "fp.verification_signed": "Freeze Protection verification signed",
   "fp.verification_unsigned": "Freeze Protection signature removed",
   "fp.result_updated": "Freeze Protection result recorded",
+  "fp.schedule_imported": "Freeze Protection schedule imported",
+  "fp.form_imported": "Freeze Protection form imported",
   "position.created": "Position added",
   "position.updated": "Position renamed or hidden",
   "department.created": "Department added",
@@ -857,6 +1295,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "mail.draft_created": "Draft created",
   "mail.attachment_added": "Attachment added",
   "mail.attachment_removed": "Attachment removed",
+  "review.note_set_aside": "Needs Review note moved to Trash",
+  "review.note_restored": "Needs Review note restored",
 };
 
 /** The label for one action, or the raw name when it is not a known action. */

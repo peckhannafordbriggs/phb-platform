@@ -327,7 +327,7 @@ describe("the health line", () => {
     // Worded by the Home tile's function, so the card says what Home says.
     expect(basFigure(card.health!)).toEqual({
       state: "ok",
-      value: "2 points at risk",
+      value: "2 points at risk of data loss",
       status: "newest reading 5 min ago",
       alarm: true,
     });
@@ -390,6 +390,13 @@ describe("the module opens on Projects", () => {
   });
 
   it("/bas/health renders Collection Health - the deep link moved with the screen", async () => {
+    // A module admin since 2026-12-07: the screen is theirs alone. What a
+    // plain BAS user gets there is tests/bas-collection-health-admin-only.test.tsx.
+    const admin = await createEmployee({ entraOid: "oid-dash-health-admin" });
+    await grantModule(admin.id, BAS_MODULE_KEY);
+    await grantModuleAdmin(admin.id, BAS_MODULE_KEY);
+    signedInAs("oid-dash-health-admin");
+
     const HealthPage = (await import("@/app/(modules)/bas/health/page")).default;
     const element = (await HealthPage()) as ShellElement;
 
@@ -408,6 +415,7 @@ describe("the module opens on Projects", () => {
     const element = (await SettingsPage()) as ShellElement;
 
     expect(element.type).toBe(BasShell);
+    // The Settings bar (Back · General · Usage, 2026-11-12) is the shell's; the page is the view alone.
     expect(element.props.children.type).toBe(BasSettings);
   });
 
@@ -531,6 +539,14 @@ describe("the dashboard route", () => {
   });
 
   it("returns the cards for a granted employee", async () => {
+    // With the at-risk figure, so a module admin (2026-12-07): everyone else
+    // is answered with the narrow cards, which carry no such figure - held in
+    // tests/bas-collection-health-admin-only.test.tsx.
+    const admin = await createEmployee({ entraOid: "oid-dash-route-admin" });
+    await grantModule(admin.id, BAS_MODULE_KEY);
+    await grantModuleAdmin(admin.id, BAS_MODULE_KEY);
+    signedInAs("oid-dash-route-admin");
+
     const response = await dashboardRoute();
     expect(response.status).toBe(200);
     const body = (await response.json()) as { data: BasDashboard };
@@ -560,6 +576,7 @@ describe("the cards as rendered", () => {
     data_lost: 0,
     buffer_not_full: 0,
     roll_horizon_unknown: 0,
+    short_horizon: 0,
     never_collected: 0,
     ...over,
   });
@@ -587,7 +604,7 @@ describe("the cards as rendered", () => {
     const html = render(
       payload([
         project({
-          health: { activePoints: 26, pointsAtRisk: 0, riskCounts: risks({ ok: 26 }), minutesSinceNewestReading: 4 },
+          health: { activePoints: 26, pointsAtRisk: 0, pointsHistoryUnknown: 0, riskCounts: risks({ ok: 26 }), minutesSinceNewestReading: 4 },
         }),
       ]),
     );
@@ -596,13 +613,14 @@ describe("the cards as rendered", () => {
     expect(html).not.toContain("bas-dashboard-alarm");
   });
 
-  it("at N: 'N points at risk' inside the maroon mark", () => {
+  it("at N: 'N points at risk of data loss' inside the maroon mark", () => {
     const html = render(
       payload([
         project({
           health: {
             activePoints: 26,
             pointsAtRisk: 2,
+            pointsHistoryUnknown: 0,
             riskCounts: risks({ ok: 24, at_risk: 1, data_lost: 1 }),
             minutesSinceNewestReading: 4,
           },
@@ -611,7 +629,7 @@ describe("the cards as rendered", () => {
     );
     const mark = /<span[^>]*data-testid="bas-dashboard-alarm"[^>]*>([^<]*)<\/span>/.exec(html);
     expect(mark).not.toBeNull();
-    expect(mark![1]).toBe("2 points at risk");
+    expect(mark![1]).toBe("2 points at risk of data loss");
     // The mark's colours live in one stylesheet rule, .card-mark - maroon,
     // white words, white edge. tests/bas-dashboard-colours.test.ts reads it.
     expect(mark![0]).toContain('class="card-mark"');
@@ -622,7 +640,7 @@ describe("the cards as rendered", () => {
     const html = render(
       payload([
         project({
-          health: { activePoints: 1, pointsAtRisk: 1, riskCounts: risks({ at_risk: 1 }), minutesSinceNewestReading: null },
+          health: { activePoints: 1, pointsAtRisk: 1, pointsHistoryUnknown: 0, riskCounts: risks({ at_risk: 1 }), minutesSinceNewestReading: null },
         }),
       ]),
     );

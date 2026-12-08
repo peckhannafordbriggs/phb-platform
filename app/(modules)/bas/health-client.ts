@@ -1,4 +1,19 @@
-import { AT_RISK_ROLL_RISKS, atRiskCount, isAtRisk } from "@/lib/modules/bas/types";
+import {
+  AT_RISK_ROLL_RISKS,
+  COLLECTOR_POLL_INTERVAL_MINUTES,
+  COLLECTOR_SILENCE_POLLS,
+  atRiskCount,
+  isAtRisk,
+  isHistoryUnknown,
+} from "@/lib/modules/bas/types";
+import { formatInterval } from "@/lib/modules/bas/interval";
+import type { TrendSummaryResult } from "@/lib/modules/bas/trend-summary/types";
+import type {
+  RenameDismissResult,
+  RenameMergePreview,
+  RenameMergeResult,
+  RenamedPairList,
+} from "@/lib/modules/bas/renamed-points";
 import { unitSymbol, withUnit } from "@/lib/modules/bas/units";
 import type { ValueKind } from "@/lib/modules/bas/value-kind";
 import {
@@ -11,13 +26,17 @@ import {
   type ReadingValue,
 } from "@/lib/modules/bas/plausibility";
 import type {
-  BasDashboard,
+  ApplySuggestionsResult,
+  StationAssignment,
   BasSettingsTree,
   BasVocabularies,
   BuildingEquipmentList,
   BulkClassifyResult,
+  EquipmentFromNamesResult,
   CollectionHealth,
+  CollectorPass,
   Completeness,
+  DashboardPayload,
   PointHorizon,
   InactiveReason,
   PointExplorer,
@@ -311,7 +330,40 @@ export function describeEmptyRuns(
     return `The collector has never recorded a run against ${where}. Either it has not been pointed here yet, or it has never started.`;
   }
 
-  return `No collector runs in the last ${windowLabel(windowDays)}. The most recent one was ${formatTimestamp(newestRunAt)} — outside this window, so widen the range to see it.`;
+  // Named when a selection is given: under a filter `newestRunAt` is that
+  // selection's own newest run, never an estate-wide one (2026-11-19).
+  const forWhere = siteName === null ? "" : ` for ${siteName}`;
+  return `No collector runs in the last ${windowLabel(windowDays)}. The most recent one${forWhere} was ${formatTimestamp(newestRunAt)} — outside this window, so widen the range to see it.`;
+}
+
+/** Thirty minutes: two of the collector's fifteen-minute passes. */
+export const COLLECTOR_SILENCE_MINUTES =
+  COLLECTOR_POLL_INTERVAL_MINUTES * COLLECTOR_SILENCE_POLLS;
+
+/**
+ * The collector-silence banner, or null when there is nothing to say.
+ *
+ * Says something when the collector has stations to collect and its newest
+ * COMPLETED pass - a run row closed as ok or partial - is more than two polls
+ * old, or there has never been one. Silent when there are no collectable
+ * stations: nothing to collect is not an outage.
+ *
+ * Why a completed pass and not the newest reading (2026-11-19): from 6 to 19
+ * November every pass died partway through on one refused write. The points
+ * ahead of it kept writing, so the newest reading stayed minutes old and the
+ * staleness tile stayed green for thirteen days. A pass the collector
+ * finished is the one signal a collector dying mid-pass cannot produce.
+ *
+ * The facts come unfiltered from the service; this is a pure function so the
+ * rule can be tested without rendering anything, like describeHiddenRisk.
+ */
+export function describeCollectorSilence(pass: CollectorPass): string | null {
+  if (pass.collectableStations === 0) return null;
+  if (pass.lastCompletedAt === null || pass.minutesSinceCompleted === null) {
+    return "The collector has never reported a completed pass. Readings may still be arriving from a pass that stops partway; until one finishes, nothing here can say every point was collected.";
+  }
+  if (pass.minutesSinceCompleted <= COLLECTOR_SILENCE_MINUTES) return null;
+  return `The collector has not reported a completed pass since ${formatTimestamp(pass.lastCompletedAt)} (${formatMinutes(pass.minutesSinceCompleted)} ago; it runs every ${COLLECTOR_POLL_INTERVAL_MINUTES} minutes). Readings may still be arriving for some points; that does not mean every point is being collected.`;
 }
 
 // ---------------------------------------------------------------- colour
@@ -344,11 +396,19 @@ export function basRiskTone(risk: RollRisk): Tone {
     case "ok":
       return "ok";
     case "data_lost":
+    case "short_horizon":
+      // A horizon under four polls is red (2026-11-20): one missed run and
+      // records are overwritten, which is a loss waiting for a hiccup.
       return "bad";
     case "at_risk":
-    case "roll_horizon_unknown":
     case "never_collected":
       return "warn";
+    case "roll_horizon_unknown":
+      // Muted, never green (2026-11-20). A gap in what we know about the
+      // station's history, not a measured risk - the at-risk figure no longer
+      // counts it, and an amber chip beside a figure that does not would say
+      // the opposite of the figure.
+      return "neutral";
     case "buffer_not_full":
       // Informational. Not amber - there is nothing to act on - and not
       // green either, because green here means "collected inside half a
@@ -361,8 +421,9 @@ export const RISK_LABEL: Record<RollRisk, string> = {
   ok: "OK",
   at_risk: "At risk",
   data_lost: "Data lost",
+  short_horizon: "Short history",
   buffer_not_full: "Not full yet",
-  roll_horizon_unknown: "Horizon unknown",
+  roll_horizon_unknown: "History size unknown",
   never_collected: "Never collected",
 };
 
@@ -372,10 +433,12 @@ export const RISK_EXPLANATION: Record<RollRisk, string> = {
     "More than half the roll horizon has passed since the last record we collected. Nothing is lost yet.",
   data_lost:
     "More time has passed than the station retains, so it has overwritten records we never collected. They are gone permanently.",
+  short_horizon:
+    "The station keeps less history than four collector polls - under an hour at the 15-minute poll - so one missed run and records are overwritten. Raise the history's capacity on the station, or poll faster.",
   buffer_not_full:
     "The station holds fewer records than the history's capacity, so nothing has been overwritten. There is no horizon to measure until the buffer fills, and nothing to fill in.",
   roll_horizon_unknown:
-    "No horizon is known: the history's capacity is not recorded, or the station reports no record count, so we cannot tell whether records are being lost. Fill in capacity from Workbench (History Ext Manager). Add the collection interval only for an interval trend - a change-of-value trend has none, and its horizon is measured once the buffer fills.",
+    "How much history the station keeps cannot be worked out: no full buffer has been seen, no interval is entered or measured to multiply the capacity by, and the station reports no record count. Not a measured risk, and not safe either. Check the history in Workbench; enter its capacity, and its interval if it is an interval trend - a change-of-value trend has none.",
   never_collected: "No record has ever been collected for this point.",
 };
 
@@ -404,6 +467,10 @@ export function describeHorizon(horizon: PointHorizon): {
   tone: Tone;
   title: string;
 } {
+  // "assumed" beside a capacity that was not entered (2026-11-20): every
+  // number judged from the station's assumed capacity or a measured interval
+  // says so where it is shown.
+  const assumedCapacity = horizon.capacitySource === "assumed";
   switch (horizon.state) {
     case "measured": {
       const current =
@@ -412,15 +479,21 @@ export function describeHorizon(horizon: PointHorizon): {
           : formatHours(horizon.currentHours) === formatHours(horizon.hours)
             ? null
             : `now ${formatHours(horizon.currentHours)}`;
+      const parts = ["shortest seen", current, assumedCapacity ? "full by an assumed capacity" : null].filter(
+        (part): part is string => part !== null,
+      );
       return {
         label: formatHours(horizon.hours),
-        detail: current === null ? "shortest seen" : `shortest seen · ${current}`,
+        detail: parts.join(" · "),
         tone: "neutral",
         title:
           "Measured: the shortest span the station's full buffer has ever been seen to hold. " +
           "The guard and every risk figure use this, not today's span, because a change-of-value " +
           "point's span moves with how hard the equipment cycles - a point whose buffer has ever " +
-          "spanned two hours is a two-hour point. The span the station reports today is shown beside it.",
+          "spanned two hours is a two-hour point. The span the station reports today is shown beside it." +
+          (assumedCapacity
+            ? ` "Full" was judged against the station's assumed capacity of ${horizon.capacity ?? "?"} records, Niagara's default; enter the real capacity from Workbench to replace it.`
+            : ""),
       };
     }
     case "configured":
@@ -430,12 +503,21 @@ export function describeHorizon(horizon: PointHorizon): {
         tone: "neutral",
         title: "Configured: capacity x collection interval, from Workbench.",
       };
+    case "estimated":
+      return {
+        label: `≈ ${formatHours(horizon.hours)}`,
+        detail: describeEstimate(horizon),
+        tone: "neutral",
+        title:
+          "Estimated: capacity x interval where the capacity is the station's assumed one (Niagara's default of 500 unless changed in Settings) and/or the interval is measured from the readings. " +
+          "Entered values from Workbench replace either half.",
+      };
     case "not_full":
       return {
         label: "Not full yet",
         detail:
           horizon.stationCount !== null && horizon.capacity !== null
-            ? `${formatCount(horizon.stationCount)} of ${formatCount(horizon.capacity)}`
+            ? `${formatCount(horizon.stationCount)} of ${formatCount(horizon.capacity)}${assumedCapacity ? " (assumed)" : ""}`
             : null,
         tone: "neutral",
         title: RISK_EXPLANATION.buffer_not_full,
@@ -444,13 +526,24 @@ export function describeHorizon(horizon: PointHorizon): {
       return {
         label: "Unknown",
         detail: null,
-        tone: "warn",
-        title:
-          horizon.capacity === null
-            ? RISK_EXPLANATION.roll_horizon_unknown
-            : "The station reports no record count for this history, so the buffer cannot be known to be full or not, and no horizon can be measured. Unknown is not safe.",
+        // Muted, never green: see basRiskTone.
+        tone: "neutral",
+        title: RISK_EXPLANATION.roll_horizon_unknown,
       };
   }
+}
+
+/** "assumed 500 records × measured 30 min" - each half named for where it came from. */
+export function describeEstimate(horizon: Pick<PointHorizon, "capacity" | "capacitySource" | "intervalS" | "intervalSource">): string {
+  const capacity =
+    horizon.capacity === null
+      ? "capacity"
+      : `${horizon.capacitySource === "assumed" ? "assumed " : ""}${formatCount(horizon.capacity)} records`;
+  const interval =
+    horizon.intervalS === null
+      ? "interval"
+      : `${horizon.intervalSource === "measured" ? "measured " : ""}${formatInterval(horizon.intervalS)}`;
+  return `${capacity} × ${interval}`;
 }
 
 /**
@@ -473,42 +566,40 @@ export function unclassifiedTone(count: number): Tone {
 
 /**
  * What kind of problem the at-risk total is, which is not the same question as
- * how big it is.
- *
- *   losing   at least one point has data_lost - the station has already
- *            overwritten records nobody collected, and they are gone
- *   unknown  nothing is lost yet: the total is at_risk, roll_horizon_unknown
- *            and never_collected, which are "we cannot tell" and "not yet"
+ * how big it is. The distinction is the difference between "the collector is
+ * behind" and "data is being destroyed right now", and a single count cannot
+ * carry it.
+ */
+export type AtRiskShape = "none" | "losing" | "behind";
+
+/**
+ *   losing   data_lost or short_horizon: records are gone, or one missed
+ *            poll from going. Red.
+ *   behind   at_risk or never_collected only: the collector is behind half
+ *            a horizon, or has never read the point. Nothing is lost yet.
+ *            Amber.
  *   none     zero
  *
- * The distinction is the difference between "go fill in capacity in Workbench"
- * and "data is being destroyed right now", and a single count cannot carry it.
+ * `roll_horizon_unknown` is in none of them (2026-11-20): it is the muted
+ * "history size unknown" count beside the figure, never inside it.
  */
-export type AtRiskShape = "none" | "losing" | "unknown";
-
 export function atRiskShape(counts: Record<RollRisk, number>): AtRiskShape {
   const total = atRiskCount(counts);
   if (total === 0) return "none";
-  return counts.data_lost > 0 ? "losing" : "unknown";
+  return counts.data_lost > 0 || counts.short_horizon > 0 ? "losing" : "behind";
 }
 
 /**
- * Grafana had one step here: green at 0, red from 1. This is deliberately
- * stronger than the panel it mirrors.
- *
- * Red from one treats "capacity has not been filled in from Workbench" and "the
- * station has destroyed records we never read" as the same severity. The first
- * is a gap in what we know, the second is a permanent loss - and a screen that
- * shouts equally at both trains somebody to stop reading it.
- *
- * What has NOT changed is the rule this file exists for: above zero is never
- * `ok`. Unknown is not safe, and amber is its floor rather than its ceiling.
+ * Red for a loss or a horizon under four polls, amber for a collector that is
+ * behind, green for none - and NEUTRAL, not green, for none at risk with
+ * points whose history size is unknown. Unknown is not safe; it is also not a
+ * measured risk, and the muted line under the figure says how many.
  */
 export function atRiskTone(counts: Record<RollRisk, number>): Tone {
   switch (atRiskShape(counts)) {
     case "none":
-      return "ok";
-    case "unknown":
+      return counts.roll_horizon_unknown > 0 ? "neutral" : "ok";
+    case "behind":
       return "warn";
     case "losing":
       return "bad";
@@ -518,10 +609,6 @@ export function atRiskTone(counts: Record<RollRisk, number>): Tone {
 /**
  * The tile's headline, which has to say WHICH problem it is without anybody
  * decoding a stripe or a hue.
- *
- * "3 points, capacity unknown" and "3 points losing data" are different
- * sentences about the same number, and the number alone is the least useful part
- * of either.
  */
 export function describeAtRisk(counts: Record<RollRisk, number>): string {
   const total = atRiskCount(counts);
@@ -531,13 +618,25 @@ export function describeAtRisk(counts: Record<RollRisk, number>): string {
     case "none":
       return "None at risk";
     case "losing":
-      return counts.data_lost === total
-        ? `${points} losing data`
-        : `${formatCount(counts.data_lost)} of ${points} losing data`;
-    case "unknown":
-      return `${points}, capacity unknown`;
+      if (counts.data_lost === total) return `${points} losing data`;
+      if (counts.data_lost > 0) return `${formatCount(counts.data_lost)} of ${points} losing data`;
+      return `${points} at risk of data loss`;
+    case "behind":
+      return `${points} at risk of data loss`;
   }
 }
+
+/**
+ * The muted line beside the at-risk figure: "334 points: history size unknown".
+ * Null at zero, so a screen with nothing unknown says nothing about it.
+ */
+export function describeHistoryUnknown(count: number): string | null {
+  if (count <= 0) return null;
+  return `${formatCount(count)} point${count === 1 ? "" : "s"}: history size unknown`;
+}
+
+/** Settings → Points, filtered to the points whose history size is unknown. */
+export const HISTORY_UNKNOWN_SETTINGS_HREF = "/bas/settings?history=unknown";
 
 /**
  * Grafana: green under 30, orange from 30, red from 60.
@@ -891,7 +990,10 @@ export function computeHeadroom(points: PointHealthRow[]): Headroom {
      * the tile above it.
      */
     if (point.rollHorizonHours === null || point.minutesAgo === null) {
-      if (isAtRisk(point.risk)) unknown += 1;
+      // An unknown history size is unknown here too, though it is no longer
+      // in the at-risk figure (2026-11-20): it has no number to count down,
+      // and folding it into "not full yet" would call it safe.
+      if (isAtRisk(point.risk) || isHistoryUnknown(point.risk)) unknown += 1;
       else notFull += 1;
       continue;
     }
@@ -940,8 +1042,14 @@ export function describeHeadroom(headroom: Headroom): string {
 
 // ------------------------------------------------------- B4: Point Explorer
 
-/** The Projects tab's one request (the route is still /dashboard): every project card, from one `now()`. */
-export async function fetchDashboard(signal?: AbortSignal): Promise<BasDashboard> {
+/**
+ * The Projects tab's one request (the route is still /dashboard): every project card, from one `now()`.
+ *
+ * Two shapes (2026-12-07): the full cards for a BAS module admin, the narrow
+ * ones - no at-risk figure of any kind - for everyone else. The server
+ * decides which; this only carries what it was given.
+ */
+export async function fetchDashboard(signal?: AbortSignal): Promise<DashboardPayload> {
   let response: Response;
   try {
     response = await fetch(`${BASE}/dashboard`, { signal, cache: "no-store" });
@@ -951,7 +1059,7 @@ export async function fetchDashboard(signal?: AbortSignal): Promise<BasDashboard
   }
 
   const payload = (await response.json().catch(() => null)) as
-    | { data?: BasDashboard; error?: { code?: string; message?: string } }
+    | { data?: DashboardPayload; error?: { code?: string; message?: string } }
     | null;
 
   if (!response.ok || payload?.error !== undefined) {
@@ -975,6 +1083,8 @@ export async function fetchPointExplorer(
     pointId?: string | null;
     projectId?: string | null;
     stationId?: string | null;
+    /** The chart's other lines, in slot order, free slots already removed. */
+    compareIds?: readonly string[];
   } = {},
   signal?: AbortSignal,
 ): Promise<PointExplorer> {
@@ -989,6 +1099,9 @@ export async function fetchPointExplorer(
   if (options.pointId != null) params.set("point", options.pointId);
   if (options.projectId != null) params.set("project", options.projectId);
   if (options.stationId != null) params.set("station", options.stationId);
+  if (options.compareIds !== undefined && options.compareIds.length > 0) {
+    params.set("compare", options.compareIds.join(","));
+  }
   const suffix = params.toString();
 
   let response: Response;
@@ -1075,6 +1188,8 @@ export interface ReadingsCsvDownload {
   /** Rows in the file. Less than `total` only when the cap bit. */
   exported: number;
   cap: number;
+  /** What the counts count: readings (one point), or timestamps - the rows of a multi-point file. */
+  unit: "readings" | "timestamps";
 }
 
 /**
@@ -1087,13 +1202,22 @@ export interface ReadingsCsvDownload {
  * for the caller to save. Nothing is requested until this is called.
  */
 export async function downloadPointReadingsCsv(
-  options: { pointId: string; from: string; to: string },
+  options: {
+    pointId: string;
+    from: string;
+    to: string;
+    /** The chart's other lines: with any, the file is a column per point aligned on timestamp. */
+    compareIds?: readonly string[];
+  },
   signal?: AbortSignal,
 ): Promise<ReadingsCsvDownload> {
   const params = new URLSearchParams();
   params.set("point", options.pointId);
   params.set("from", options.from);
   params.set("to", options.to);
+  if (options.compareIds !== undefined && options.compareIds.length > 0) {
+    params.set("compare", options.compareIds.join(","));
+  }
 
   let response: Response;
   try {
@@ -1129,6 +1253,7 @@ export async function downloadPointReadingsCsv(
     total: count("X-PHB-Readings-Total"),
     exported: count("X-PHB-Readings-Exported"),
     cap: count("X-PHB-Readings-Cap"),
+    unit: response.headers.get("X-PHB-Readings-Unit") === "timestamps" ? "timestamps" : "readings",
   };
 }
 
@@ -1140,9 +1265,18 @@ export async function downloadPointReadingsCsv(
 export function describeCappedExport(download: {
   total: number;
   exported: number;
+  /** A multi-point file counts rows - one per timestamp - not readings. */
+  unit?: "readings" | "timestamps";
 }): string | null {
   if (download.exported >= download.total) return null;
   const cut = download.total - download.exported;
+  if (download.unit === "timestamps") {
+    return (
+      `Exported the newest ${formatCount(download.exported)} of ${formatCount(download.total)} rows, one per timestamp. ` +
+      `${formatCount(cut)} older row${cut === 1 ? " was" : "s were"} not included; ` +
+      `narrow the range to export ${cut === 1 ? "it" : "them"}.`
+    );
+  }
   return (
     `Exported the newest ${formatCount(download.exported)} of ${formatCount(download.total)} readings. ` +
     `${formatCount(cut)} older reading${cut === 1 ? " was" : "s were"} not included; ` +
@@ -1486,6 +1620,79 @@ export function describeReach(station: {
   }
 }
 
+/**
+ * A station's own last collector pass, in a few words (2026-11-20).
+ *
+ * Its OWN: a via-parent station has run rows of its own since the collector
+ * reads it through its parent, and the parent's "ok" says nothing about
+ * whether this station's folder was there. `running` is a pass still open -
+ * or one that died open, which is how 6-19 November looked; the time beside
+ * it is when it started.
+ */
+export function describeStationPass(
+  lastPass: { status: string; at: string } | null,
+): { label: string; tone: Tone } {
+  if (lastPass === null) return { label: "no pass recorded", tone: "warn" };
+  const tone: Tone =
+    lastPass.status === "ok"
+      ? "ok"
+      : lastPass.status === "partial" || lastPass.status === "running"
+        ? "warn"
+        : "bad";
+  return { label: `last pass ${lastPass.status} ${formatTimestamp(lastPass.at)}`, tone };
+}
+
+/**
+ * The JACE picker's options: tree order as the service sent it, each
+ * via-parent station indented under its parent, its own last pass beside it
+ * in the open list (2026-11-20). One builder for Collection Health and Point
+ * Explorer, so the two pickers cannot disagree about the tree.
+ */
+export function stationPickerOptions(
+  stations: ReadonlyArray<{
+    stationId: string;
+    name: string;
+    depth: number;
+    lastPass: { status: string; at: string } | null;
+  }>,
+): Array<{ value: string; label: string; indent: number; hint: string }> {
+  return stations.map((row) => ({
+    value: row.stationId,
+    label: row.name,
+    indent: row.depth,
+    hint: describeStationPass(row.lastPass).label,
+  }));
+}
+
+/**
+ * What stands where the login block would be on a station that is not
+ * connected to directly (2026-11-20).
+ *
+ * A via-parent station is collected by reading its folder in its parent's
+ * oBIX history space, on the PARENT's connection - its address, login and
+ * certificate pin (phb-bas, collector/targets.py). It has no login of its
+ * own to set, and "No Niagara login stored / Set login" on its card told
+ * people to go and find one. An unassigned station - via parent with no
+ * parent chosen - is not collected at all; the collector reports it as
+ * MISCONFIGURED on every pass, and this says what fixes it.
+ */
+export function describeThroughParent(station: {
+  reach: string;
+  parentStationName: string | null;
+}): { label: string; tone: Tone } {
+  if (station.reach === "via_parent" && station.parentStationName !== null) {
+    return {
+      label: `Collected through ${station.parentStationName} - its login and certificate are used; this station has none of its own.`,
+      tone: "ok",
+    };
+  }
+  return {
+    label:
+      "Not collected - no parent chosen. Edit it and choose the station that imports its history.",
+    tone: "warn",
+  };
+}
+
 
 /**
  * The Settings write API (B7.3).
@@ -1587,6 +1794,13 @@ export const deleteBuilding = (siteId: string) =>
     { method: "DELETE" },
   );
 
+/** The building's occupied hours, the whole week at once (Reports, Phase 2). */
+export const setBuildingOccupancy = (siteId: string, days: Array<{ weekday: number; start: string; end: string }>) =>
+  settingsWrite<{ days: Array<{ weekday: number; start: string; end: string }> }>(
+    `/buildings/${encodeURIComponent(siteId)}/occupancy`,
+    { method: "PUT", body: JSON.stringify({ days }) },
+  );
+
 /**
  * Timezones offered in the building form.
  *
@@ -1618,6 +1832,8 @@ export interface StationPayload {
   parentStationId?: string | null;
   tlsSha256?: string | null;
   isActive?: boolean;
+  /** Update only. */
+  assumedCapacity?: number;
 }
 
 export const createStation = (body: StationPayload) =>
@@ -1647,6 +1863,35 @@ export const updatePointVisibility = (pointId: string, visible: boolean) =>
     `/points/${encodeURIComponent(pointId)}`,
     { method: "PATCH", body: JSON.stringify({ visible }) },
   );
+
+/**
+ * Hide or show a selection (2026-11-20). All or nothing; never collection.
+ * Hidden: still collected and in every data-loss figure, out of the browsing
+ * screens, reports, Analyze and the stuck-value check.
+ */
+export const bulkSetPointVisibility = (pointIds: string[], visible: boolean) =>
+  settingsWrite<{ points: number; changed: number; unchanged: number }>(
+    "/points/bulk-visibility",
+    { method: "POST", body: JSON.stringify({ pointIds, visible }) },
+  );
+
+/** What Hide / Show on a selection means, for its confirmation. */
+export function describeBulkVisibilityPlan(count: number, visible: boolean): string {
+  const noun = count === 1 ? "point" : "points";
+  return visible
+    ? `Show ${count} ${noun}? ${count === 1 ? "It returns" : "They return"} to the browsing screens, reports, Analyze and the stuck-value check.`
+    : `Hide ${count} ${noun}? ${count === 1 ? "It keeps" : "They keep"} being collected and still ${count === 1 ? "counts" : "count"} in every data-loss figure, but ${count === 1 ? "leaves" : "leave"} the browsing screens, reports, Analyze and the stuck-value check. For copies that log one value, such as a JACE's local copy of a station collected on its own.`;
+}
+
+/** What Hide / Show did. */
+export function describeBulkVisibilityResult(
+  result: { points: number; changed: number; unchanged: number },
+  visible: boolean,
+): string {
+  const verb = visible ? "Shown" : "Hidden";
+  const already = result.unchanged > 0 ? ` (${result.unchanged} already ${visible ? "shown" : "hidden"})` : "";
+  return `${verb}: ${result.changed} of ${result.points} ${result.points === 1 ? "point" : "points"}${already}.`;
+}
 
 /**
  * Set, change or clear what a person calls a point (B8.4). `null` clears it
@@ -1697,6 +1942,66 @@ export const bulkClassifyPoints = (body: {
     method: "POST",
     body: JSON.stringify(body),
   });
+
+/**
+ * "Apply all high-confidence suggestions", confirmed (2026-11-19): the
+ * selection only. The server recomputes every suggestion and applies it in
+ * one transaction, or refuses the whole selection.
+ */
+export const applyHighConfidenceSuggestions = (stationId: string, pointIds: string[]) =>
+  settingsWrite<ApplySuggestionsResult>(
+    `/stations/${encodeURIComponent(stationId)}/suggestions/apply`,
+    { method: "POST", body: JSON.stringify({ pointIds }) },
+  );
+
+/**
+ * "Create N pieces of equipment from name prefixes", confirmed (2026-11-19):
+ * the kept rows by key, with the name and type a person settled on.
+ */
+export const createEquipmentFromNames = (
+  stationId: string,
+  rows: Array<{ key: string; name: string; equipType?: string | null }>,
+) =>
+  settingsWrite<EquipmentFromNamesResult>(
+    `/stations/${encodeURIComponent(stationId)}/equipment-from-names`,
+    { method: "POST", body: JSON.stringify({ rows }) },
+  );
+
+/**
+ * Renamed histories (2026-12-02): the proposed pairs on one station, what a
+ * merge of one would do (writes nothing), the merge itself, and "Not the
+ * same point". The server re-checks every pair against the rule; these send
+ * ids and nothing else.
+ */
+export const fetchRenamedPoints = (stationId: string, signal?: AbortSignal) =>
+  settingsRead<RenamedPairList>(`/stations/${encodeURIComponent(stationId)}/renamed`, signal);
+
+export const previewRenamedMerge = (stationId: string, oldPointId: string, newPointId: string) =>
+  settingsRead<RenameMergePreview>(
+    `/stations/${encodeURIComponent(stationId)}/renamed/preview?old=${encodeURIComponent(oldPointId)}&new=${encodeURIComponent(newPointId)}`,
+  );
+
+export const mergeRenamedPoints = (stationId: string, oldPointId: string, newPointId: string) =>
+  settingsWrite<RenameMergeResult>(`/stations/${encodeURIComponent(stationId)}/renamed/merge`, {
+    method: "POST",
+    body: JSON.stringify({ oldPointId, newPointId }),
+  });
+
+export const dismissRenamedPoints = (stationId: string, oldPointId: string, newPointId: string) =>
+  settingsWrite<RenameDismissResult>(`/stations/${encodeURIComponent(stationId)}/renamed/dismiss`, {
+    method: "POST",
+    body: JSON.stringify({ oldPointId, newPointId }),
+  });
+
+/**
+ * "Run assignment now" (2026-11-19): the scheduler's automatic assignment
+ * pass for one station. No body - the service decides everything.
+ */
+export const runAssignmentNow = (stationId: string) =>
+  settingsWrite<StationAssignment>(
+    `/stations/${encodeURIComponent(stationId)}/auto-assign`,
+    { method: "POST" },
+  );
 
 export const createEquipment = (body: {
   siteId: string;
@@ -1839,6 +2144,106 @@ export function describeBulkResult(result: BulkClassifyResult): string {
         }.`
       : "";
   return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.${unchanged}`;
+}
+
+/** What "Apply all high-confidence suggestions" did, from the server's counts. */
+export function describeApplySuggestionsResult(result: ApplySuggestionsResult): string {
+  const base = describeBulkResult(result);
+  if (result.equipmentCreated === 0) return base;
+  return `${base} Created ${result.equipmentCreated} piece${
+    result.equipmentCreated === 1 ? "" : "s"
+  } of equipment.`;
+}
+
+/** What "Run assignment now" did, from the server's counts (2026-11-19). */
+export function describeAssignmentResult(result: StationAssignment): string {
+  const points = (n: number) => `${n} point${n === 1 ? "" : "s"}`;
+  const open =
+    result.needDecision === 0
+      ? "Nothing needs a decision."
+      : `${points(result.needDecision)} ${result.needDecision === 1 ? "needs" : "need"} a decision.`;
+  const copies = describeDuplicateCounts(result.duplicatesHidden ?? 0, result.duplicatesShown ?? 0);
+  const tail = copies === null ? open : `${copies} ${open}`;
+  if (result.outcome !== "assigned") {
+    return result.outcome === "nothing_to_assign"
+      ? `Nothing to assign: every collected point has a role and equipment, or was set by a person. ${tail}`
+      : `Nothing new to assign: no high-confidence suggestion for the ${points(result.candidates)} left. ${tail}`;
+  }
+  const parts = [`Gave a role to ${points(result.roleAssigned)}`, `attached ${points(result.equipmentAttached)} to equipment`];
+  if (result.equipmentCreated.length > 0) {
+    parts.push(
+      `created ${result.equipmentCreated.length} piece${result.equipmentCreated.length === 1 ? "" : "s"} of equipment`,
+    );
+  }
+  return `${parts.join(", ")}. ${tail}`;
+}
+
+/**
+ * What the duplicate step did on a press of "Run assignment now"
+ * (2026-11-23), or null when it changed nothing - silence, not "0 hidden".
+ */
+export function describeDuplicateCounts(hidden: number, shown: number): string | null {
+  const parts: string[] = [];
+  if (hidden > 0) parts.push(`Hid ${hidden} dead duplicate cop${hidden === 1 ? "y" : "ies"}`);
+  if (shown > 0) parts.push(`${parts.length > 0 ? "showed" : "Showed"} ${shown} former cop${shown === 1 ? "y" : "ies"} again, because ${shown === 1 ? "it varies" : "they vary"}`);
+  return parts.length === 0 ? null : `${parts.join("; ")}.`;
+}
+
+/** The station row's line on Settings -> General: "12 auto-assigned · 3 need a decision". */
+export function describeAssignmentCounts(station: { autoAssigned: number; needDecision: number }): string {
+  return (
+    `${station.autoAssigned} auto-assigned · ` +
+    (station.needDecision === 1 ? "1 needs a decision" : `${station.needDecision} need a decision`)
+  );
+}
+
+/**
+ * The station row's count of dead copies the platform hid (2026-11-23):
+ * "9 hidden as duplicate copies". Drawn only when there is one.
+ */
+export function describeHiddenDuplicates(count: number): string {
+  return count === 1 ? "1 hidden as a duplicate copy" : `${count} hidden as duplicate copies`;
+}
+
+/** A Settings row's note on a hidden copy: "copy of CEI_AHU_7/DA_SAP". */
+export function describeCopyOf(live: { stationName: string; name: string }): string {
+  return `copy of ${live.stationName}/${live.name}`;
+}
+
+/**
+ * Point Explorer's note on a dead copy the platform hid (2026-11-23), up to
+ * the link: "Hidden automatically: reads a constant 0 °F; the live reading
+ * is". The value is the one the duplicate test judged it by, with the unit
+ * symbol; "almost always" when 99% or more of its readings are that value
+ * rather than all of them.
+ */
+export function describeHiddenDuplicateNote(note: {
+  value: string | null;
+  unit: string | null;
+  constant: boolean;
+  share: number | null;
+}): string {
+  if (note.value === null) return "Hidden automatically as a duplicate copy; the live reading is";
+  const numeric = /^-?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(note.value);
+  const shown = numeric ? withUnit(note.value, note.unit) : note.value;
+  if (note.constant) return `Hidden automatically: reads a constant ${shown}; the live reading is`;
+  const share = note.share === null ? "" : ` (${(Math.floor(note.share * 1000) / 10).toString()}% of its readings)`;
+  return `Hidden automatically: reads ${shown} almost all the time${share}; the live reading is`;
+}
+
+/** What "Create N pieces of equipment from name prefixes" did, from the server's counts. */
+export function describeEquipmentFromNamesResult(result: EquipmentFromNamesResult): string {
+  const noun = (n: number) => (n === 1 ? "point" : "points");
+  const parts = [
+    `Created ${result.created} piece${result.created === 1 ? "" : "s"} of equipment`,
+  ];
+  if (result.matched > 0) parts.push(`used ${result.matched} that already existed`);
+  const sentence = `${parts.join(" and ")}, and attached ${result.pointsAttached} ${noun(result.pointsAttached)}.`;
+  return result.pointsUnchanged > 0
+    ? `${sentence} ${result.pointsUnchanged} ${noun(result.pointsUnchanged)} had been given equipment since the preview and ${
+        result.pointsUnchanged === 1 ? "was" : "were"
+      } left as ${result.pointsUnchanged === 1 ? "it was" : "they were"}.`
+    : sentence;
 }
 
 /**
@@ -2037,6 +2442,7 @@ export function stuckTone(count: number): Tone {
  */
 export const NOT_CHECKED_WORDS: Record<NotCheckedReason, string> = {
   not_collected: "not collected",
+  hidden: "hidden in Settings",
   no_role: "role not set",
   setpoint: "setpoint",
   state: "status or command point",
@@ -2071,10 +2477,30 @@ export function describeStuck(summary: PlausibilitySummary, suffix: string): str
   );
 }
 
+/**
+ * What a stuck-value finding suggests when the value is a COPY (2026-11-20).
+ *
+ * On CEI_JCI_N2 the AHU_7/* histories are the JACE's local copies of
+ * CEI_AHU_7's points and log 0 for ever; the real data is collected on
+ * CEI_AHU_7 itself. Such a point is flat by construction, and hiding it is
+ * the fix - it keeps being collected and leaves reports, Analyze and this
+ * check. A real sensor that has stopped is not fixed by hiding it, and the
+ * sentence says so, because hiding is the easy way to make the card go away.
+ */
+export const STUCK_HIDE_SUGGESTION =
+  "If this is a copy that only ever logs one value - a JACE's local copy of a history " +
+  "collected on its own station - hide it in Settings → Points: it keeps being collected and " +
+  "leaves reports, Analyze and this check. If it is a real sensor, go and look at it; hiding " +
+  "it takes it out of every report.";
+
 /** "Not checked: 4 with no role, 2 setpoints, 3 status or command points." Null when everything was. */
 export function describeNotChecked(summary: PlausibilitySummary): string | null {
   const parts: string[] = [];
   const n = summary.notChecked;
+  // Said, never folded away: hiding a point takes it out of this check
+  // (2026-11-20), and a check that quietly judged fewer points would read
+  // as more reassurance than it is.
+  if (n.hidden > 0) parts.push(`${n.hidden} hidden in Settings`);
   if (n.no_role > 0) parts.push(`${n.no_role} with no role`);
   if (n.setpoint > 0) parts.push(`${n.setpoint} ${n.setpoint === 1 ? "setpoint" : "setpoints"}`);
   if (n.state > 0) {
@@ -2111,7 +2537,7 @@ export function describeThresholds(): string {
     .map(([hours, kinds]) => `${kinds.join(", ")}: ${formatHours(hours)}`);
   return (
     `Flat for at least - ${groups.join(" · ")} - with at least ${MIN_READINGS} readings. ` +
-    `Setpoints, status and command points, and points with no role are not judged.`
+    `Setpoints, status and command points, points with no role, and hidden points are not judged.`
   );
 }
 
@@ -2180,4 +2606,41 @@ export function describePlausibility(
         tone: "neutral",
       };
   }
+}
+
+// ------------------------------------------------- trend summary (2026-11-20)
+
+/**
+ * "Explain this trend": the point and range on screen. A cache hit costs
+ * nothing; `refresh` writes a new one whatever the cache holds. The answer's
+ * `state` says what happened - written, withheld, or why nothing was asked.
+ */
+export async function requestTrendSummary(body: {
+  point: string;
+  days?: number;
+  from?: string;
+  to?: string;
+  refresh?: boolean;
+}): Promise<TrendSummaryResult> {
+  let response: Response;
+  try {
+    response = await fetch(`${BASE}/point-explorer/summary`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError("network", "Could not reach the server.");
+  }
+  const payload = (await response.json().catch(() => null)) as
+    | { data?: TrendSummaryResult; error?: { code?: string; message?: string } }
+    | null;
+  if (!response.ok || payload?.error !== undefined || payload?.data === undefined) {
+    throw new ApiError(
+      payload?.error?.code ?? "unexpected",
+      payload?.error?.message ?? "The summary could not be written.",
+    );
+  }
+  return payload.data;
 }

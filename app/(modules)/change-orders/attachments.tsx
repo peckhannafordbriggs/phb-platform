@@ -35,18 +35,38 @@ export function formatSize(bytes: number | null): string {
 export function AttachmentList({
   messageId,
   attachments,
+  compact = false,
 }: {
   messageId: string;
   attachments: AttachmentSummary[];
+  /**
+   * The count and the links on one line, with no rule above: for the Needs
+   * Review pane's compact email header (2026-12-01), where every line given
+   * back is a line of email body. The Mailbox tab keeps the default.
+   */
+  compact?: boolean;
 }) {
   if (attachments.length === 0) return null;
+
+  const count = attachments.length === 1 ? "1 attachment" : `${attachments.length} attachments`;
+
+  if (compact) {
+    return (
+      <ul className="mt-1.5 flex flex-wrap items-center gap-2" aria-label={count}>
+        <li className="text-xs text-[var(--muted)]">{count}</li>
+        {attachments.map((a) => (
+          <li key={a.id}>
+            <AttachmentLink messageId={messageId} attachment={a} />
+          </li>
+        ))}
+      </ul>
+    );
+  }
 
   return (
     <div className="mt-3 border-t border-[var(--border)] pt-3">
       <p className="text-xs font-medium text-[var(--muted)]">
-        {attachments.length === 1
-          ? "1 attachment"
-          : `${attachments.length} attachments`}
+        {count}
       </p>
       <ul className="mt-1.5 flex flex-wrap gap-2">
         {attachments.map((a) => (

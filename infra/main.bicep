@@ -48,6 +48,11 @@ var postgresServerName = '${baseName}-pg-${uniqueSuffix}'
 // The jobs, named here so that the alert rules (Phase 13 Part B) can name
 // them without reading a resource that may not be deployed.
 var cipWorkerJobName = '${baseName}-cip-worker'
+var kbWorkerJobName = '${baseName}-kb-worker'
+// 30 and 31 characters with the production baseName, under Azure's cap of
+// 32; the scheduler's resource has the story of the name that was 34.
+var basReportsSchedulerJobName = '${baseName}-bas-reports-sched'
+var basReportsWorkerJobName = '${baseName}-bas-reports-worker'
 var dbBackupJobName = '${baseName}-db-backup'
 var basCollectorCheckJobName = '${baseName}-bas-collector-check'
 var coShadowFeedJobName = '${baseName}-co-shadow-feed'
@@ -100,11 +105,25 @@ param containerCpu string = '0.5'
 @description('Memory per replica.')
 param containerMemory string = '1Gi'
 
-@description('Scale to zero is deliberate at this user count - a cold start is cheaper than a replica idling all night.')
-param minReplicas int = 0
+// The web app's scale, parameterised in full since 2026-11-12. A what-if
+// that day showed the live app at minReplicas 1 with an HTTP scale rule the
+// template did not declare - a by-hand change (runbook.md, "A template
+// what-if shows the container app losing a secret, gaining blank variables,
+// or changing its probes", the 2026-11-12 record). A template deployment
+// would have reverted both. The three parameters below let the parameters
+// file say what the live app is, so it is no longer drift.
+
+@description('Replicas kept running with no traffic. 0 scales to zero, with a cold start of about 30 s on the first request after five idle minutes (runbook.md, "A cold start takes about 30 seconds"); 1 keeps one replica warm, about $10 a month at this container size (runbook.md, "Keeping one replica warm"). The live app has carried 1 since 2026-11-12; the parameters file says so.')
+@minValue(0)
+param appMinReplicas int = 0
 
 @description('Upper bound on replicas. Small on purpose: Graph throttling concentrates on one mailbox through one app identity.')
-param maxReplicas int = 3
+@minValue(1)
+param appMaxReplicas int = 3
+
+@description('The HTTP scale rule (http-scaler): concurrent requests per replica before KEDA adds another, up to appMaxReplicas. 10 is the Azure default and what the live app carried by hand from 2026-11-12; declared here so it is no longer drift.')
+@minValue(1)
+param appHttpConcurrentRequests int = 10
 
 // ---------------------------------------------------------------------------
 // PostgreSQL
@@ -241,6 +260,12 @@ param anthropicApiKeyInKeyVault bool = false
 @description('Set to true once the Change Orders module\'s own Anthropic API key exists in Key Vault as CO-ANTHROPIC-API-KEY - a SECOND key, issued separately in the Anthropic Console so the change-order pipeline is billed, rate-limited and revoked independently of BAS Analyze, placed in the vault by hand, never as a template parameter. Read by the container app as CO_ANTHROPIC_API_KEY (lib/env.ts decides the name); nothing reads it until Phase 12 Part D is built, and absent it disables that and nothing else. Same conditional as the Anthropic key above, for the same reason.')
 param coAnthropicApiKeyInKeyVault bool = false
 
+@description('Set to true once the Freeze Protection module\'s own Anthropic API key exists in Key Vault as FP-ANTHROPIC-API-KEY - a third key, issued separately in the Anthropic Console, placed in the vault by hand, never as a template parameter. Read by the web container app only, as FP_ANTHROPIC_API_KEY (lib/env.ts decides the name); absent it disables the equipment schedule import and nothing else. Same conditional as the Anthropic key above, for the same reason.')
+param fpAnthropicApiKeyInKeyVault bool = false
+
+@description('Set to true once the Knowledge Base\'s own Anthropic API key exists in Key Vault as KB-ANTHROPIC-API-KEY - a THIRD key, issued separately in the Anthropic Console so KB search re-sorting and answers are billed, rate-limited and revoked independently of BAS Analyze and Change Orders, placed in the vault by hand, never as a template parameter. Read by the container app as KB_ANTHROPIC_API_KEY (lib/env.ts decides the name); absent, KB search keeps its own order and writes no answers, and nothing else changes. Same conditional as the Anthropic key above, for the same reason.')
+param kbAnthropicApiKeyInKeyVault bool = false
+
 @description('Set to true once the BAS credential key exists in Key Vault as BAS-CREDENTIAL-KEY - the 32-byte base64 AES key that encrypts Niagara station passwords in bas_station_credentials, placed there by hand, never as a template parameter. It MUST be byte-identical to the BAS_CREDENTIAL_KEY in the .env of the collector on the office PC: every stored credential was encrypted under that key, and a different one turns them all into unreadable ciphertext. Same conditional as the Anthropic key, for the same reason.')
 param basCredentialKeyInKeyVault bool = false
 
@@ -272,6 +297,31 @@ param cipSharePointSkillsFolder string = ''
 @description('SharePoint BID-DOC folder, as ids:<driveId>/<itemId>.')
 param cipSharePointProjectsFolder string = ''
 
+// ---------------------------------------------------------------------------
+// Knowledge Base
+// ---------------------------------------------------------------------------
+
+@description('Create the Knowledge Base sync worker job. Off until a kb-worker image is in the registry - the job cannot be created without one. See runbook.md, "Knowledge Base worker in Azure".')
+param enableKbWorker bool = false
+
+@description('KB worker image. Required when enableKbWorker is true: the image the job runs now (`az containerapp job show`), or on first enable a kb-worker image built with `az acr build`. No placeholder default, so a redeploy cannot reset it.')
+param kbWorkerImage string = ''
+
+@description('Tenant ID of the KB app registration (read on the Knowledge Base library). Not a secret.')
+param kbAppTenantId string = ''
+
+@description('Client ID of the KB app registration. Production signs in as it with the managed identity and a federated credential; no secret.')
+param kbAppClientId string = ''
+
+@description('The folder holding the Knowledge Base project folders, as ids:<driveId>/<itemId>: +++CURATED_FOLDERS in the Knowledge Base site\'s Documents library (ids:<driveId> alone is the whole library). `npm run kb:source:check -- "<folder URL>"` checks the KB app can read it and prints the value.')
+param kbSharePointLibraryUrl string = ''
+
+@description('Azure OpenAI (Foundry) endpoint for Knowledge Base embeddings: the resource URL or the deployment\'s Target URI; only its host is used. Not a secret. Both the app and the KB worker read it; they sign in with the managed identity (role Cognitive Services OpenAI User on the resource), never a key.')
+param kbEmbeddingEndpoint string = ''
+
+@description('Name of the text-embedding-3-small deployment on that resource.')
+param kbEmbeddingDeployment string = ''
+
 // Change Orders → Needs Review (2026-10-21). A third app registration,
 // phb-platform-co-review, read-only on the automation's _needs_review folder
 // through Files.SelectedOperations.Selected - never the mail app, whose
@@ -290,6 +340,181 @@ param coReviewSharePointFolder string = ''
 
 @description('Model the skills run on. Empty means the default in lib/modules/cost-intelligence/runs.ts.')
 param cipRunModel string = ''
+
+// ---------------------------------------------------------------------------
+// Knowledge Base sync worker
+//
+// The same shape as the CIP worker: a Container Apps Job that runs only while
+// there is work. The admin's Index button writes a `queued` kb_sync_runs row
+// (Check now a `queued` kb_source_checks row, and the daily library check is
+// due once a day from 06:00 New York); every 15 seconds the scaler counts them
+// and starts an execution, which runs
+// `kb-worker.ts --once` - claims the sync with FOR UPDATE SKIP LOCKED, lists
+// the library, reads every new or changed file, and exits. One at a time: the
+// database allows one queued-or-running sync (kb_sync_runs_one_active_key).
+//
+// The first index of a whole library can take hours; replicaTimeout is four.
+// A sync cut off by it stops sending heartbeats, is closed by the next one,
+// and the files it had not reached stay pending for the next press. No retry.
+//
+// Reads SharePoint as the KB app registration through the managed identity's
+// federated credential (request KB-3). No secret: the job holds only the
+// database URL, by reference.
+// ---------------------------------------------------------------------------
+
+resource kbWorkerJob 'Microsoft.App/jobs@2024-03-01' = if (enableKbWorker) {
+  name: kbWorkerJobName
+  location: location
+  tags: tags
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${identity.id}': {}
+    }
+  }
+  properties: {
+    environmentId: managedEnvironment.id
+    configuration: {
+      triggerType: 'Event'
+      replicaTimeout: 14400
+      replicaRetryLimit: 0
+      eventTriggerConfig: {
+        parallelism: 1
+        replicaCompletionCount: 1
+        scale: {
+          minExecutions: 0
+          maxExecutions: 1
+          pollingInterval: 15
+          rules: [
+            {
+              // Queued syncs, queued library checks (Check now), and 1 while
+              // today's library check is due (kb_source_check_due(), the
+              // 20261130120000_kb_source_checks migration): the daily SharePoint
+              // change check needs no schedule of its own. The worker writes a
+              // check's row before listing, so a due check stops being due the
+              // moment it starts, even if it then fails.
+              name: 'kb-work'
+              type: 'postgresql'
+              metadata: {
+                query: 'SELECT (SELECT count(*) FROM kb_sync_runs WHERE status = \'queued\') + (SELECT count(*) FROM kb_source_checks WHERE status = \'queued\') + kb_source_check_due()'
+                targetQueryValue: '1'
+              }
+              auth: [
+                {
+                  secretRef: 'database-url'
+                  triggerParameter: 'connection'
+                }
+              ]
+            }
+          ]
+        }
+      }
+      registries: [
+        {
+          server: registry.properties.loginServer
+          identity: identity.id
+        }
+      ]
+      secrets: [
+        {
+          name: 'database-url'
+          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/${databaseUrlSecret.name}'
+          identity: identity.id
+        }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'kb-worker'
+          image: kbWorkerImage
+          command: [
+            'npx'
+            'tsx'
+            'scripts/kb-worker.ts'
+            '--once'
+          ]
+          resources: {
+            cpu: json('2.0')
+            memory: '4Gi'
+          }
+          env: [
+            {
+              name: 'DATABASE_URL'
+              secretRef: 'database-url'
+            }
+            {
+              name: 'NODE_ENV'
+              value: 'production'
+            }
+            {
+              name: 'GRAPH_MANAGED_IDENTITY_CLIENT_ID'
+              value: identity.properties.clientId
+            }
+            {
+              name: 'PHB_PLATFORM_KB_APP_TENANT_ID'
+              value: kbAppTenantId
+            }
+            {
+              name: 'PHB_PLATFORM_KB_APP_CLIENT_ID'
+              value: kbAppClientId
+            }
+            {
+              name: 'KB_SHAREPOINT_LIBRARY_URL'
+              value: kbSharePointLibraryUrl
+            }
+            {
+              name: 'KB_EMBEDDING_ENDPOINT'
+              value: kbEmbeddingEndpoint
+            }
+            {
+              name: 'KB_EMBEDDING_DEPLOYMENT'
+              value: kbEmbeddingDeployment
+            }
+          ]
+        }
+      ]
+    }
+  }
+  dependsOn: [
+    acrPull
+    keyVaultRead
+  ]
+}
+
+// ---------------------------------------------------------------------------
+// BAS Reports jobs (Reports, Phase 3): a scheduler and a worker
+// ---------------------------------------------------------------------------
+
+@description('Create the two BAS Reports jobs: the scheduler on a cron and the worker on a scaler. Off by default for the reason enableCipWorker is: the jobs name an image that has to be in the registry first.')
+param enableBasReports bool = false
+
+@description('The BAS Reports jobs image, for both jobs. Required when enableBasReports is true: the image the jobs run now (`az containerapp job show`), or on first enable a bas-reports image built with `az acr build`. No placeholder default, so a redeploy cannot reset it.')
+param basReportsImage string = ''
+
+@description('When the scheduler runs, as a cron in UTC. Every fifteen minutes: a report due at 06:00 in its building\'s zone is queued within fifteen minutes of that, and the scheduler itself collapses the ticks it missed into one run.')
+param basReportsSchedulerCron string = '*/15 * * * *'
+
+// The report email (Reports, Phase 4, the email half - 2026-11-17). The
+// worker sends each finished run from the BAS mailbox through its own app
+// registration, phb-platform-bas-mail (Vitis Request 7: Graph Mail.Send,
+// application, fenced to the one mailbox by an Exchange
+// ApplicationAccessPolicy, with a federated identity credential for this
+// deployment's managed identity). Every value here is an identifier, not a
+// secret, and NO Key Vault secret is added: production signs in as the app
+// with the managed identity's token, exactly as the Change Orders mail app
+// does, and the worker refuses to send with a client secret set.
+@description('Client ID of the phb-platform-bas-mail app registration (Request 7). Not a secret. Blank: the worker reports the email as not configured and sends nothing.')
+param basMailClientId string = ''
+
+@description('Tenant ID of the phb-platform-bas-mail app registration. Not a secret.')
+param basMailTenantId string = ''
+
+@description('The mailbox report email is sent from. Blank means the controls team mailbox named in lib/modules/bas/reports/job-env.ts (DEFAULT_BAS_MAILBOX); no address is written in this file.')
+param basMailbox string = ''
+
+@description('The report email send gate, mirroring PHB_ALLOW_SEND. False: every delivery is recorded as not sent and nothing leaves the platform. Set true only once Request 7 is complete and a Send to me has been verified (runbook: Turning report email on).')
+param basReportsAllowSend bool = false
 
 
 // ---------------------------------------------------------------------------
@@ -349,7 +574,7 @@ param coShadowDriveId string = ''
 @description('Drive-relative root of the shadow copy, a sibling top-level folder outside every watched folder; must contain "scratch", e.g. /phb-co-engine scratch/part-e-shadow-2026-11-09.')
 param coShadowRoot string = ''
 
-@description('Drive-relative path of the live bid tracker workbook, read through the Graph workbook API by the reader app at each snapshot. Configuration on the job, never spelled in code.')
+@description('Drive-relative path of the live bid tracker workbook, downloaded by the reader app at each snapshot and its tables read in memory (never the Graph workbook API, which refused the reader on 2026-11-30). Configuration on the job, never spelled in code.')
 param coShadowBidTrackerPath string = ''
 
 @description('Drive-relative path of the live master tracker workbook, read the same way.')
@@ -384,6 +609,17 @@ param dbBackupCron string = '30 8 * * *'
 @minValue(1)
 @description('Days a dump is kept in blob storage before the lifecycle rule deletes it.')
 param dbBackupRetentionDays int = 90
+
+// An empty, freshly migrated platform database dumps to 0.4 MB and no
+// production dump has been under 534 MB (2026-11-23), so ten megabytes is far
+// from both. Deliberately not tight: a refused dump is a night with no
+// backup. The same number is the script's own default
+// (infra/db-backup/backup.sh), so the job behaves the same before and after
+// the deployment that first passes it; tests/db-backup-script.test.ts holds
+// the two to each other.
+@minValue(1)
+@description('The smallest dump, in bytes, the backup job will upload. A dump under it is too small to be this database: nothing is uploaded and the execution is Failed. See runbook.md, "The nightly backup failed".')
+param dbBackupMinBytes int = 10000000
 
 // ---------------------------------------------------------------------------
 // Budget
@@ -435,13 +671,18 @@ param alertAppServerErrorsPer15Min int = 5
 param alertDbStoragePercent int = 85
 
 @minValue(1)
-@description('KEDAScalerFailed events from the Cost Intelligence worker within thirty minutes before the alert fires. The scaler polls the database every 15 s; a server restart of a minute leaves about four (2026-10-23, 03:50 UTC: four, then fine), and a scaler that cannot reach the database at all leaves one every poll - the state in which queued runs stay Queued forever.')
-param alertCipScalerFailuresPer30Min int = 4
+@description('KEDAScalerFailed events from one event-driven worker (Cost Intelligence, Knowledge Base, BAS Reports) within thirty minutes before its alert fires. A scaler polls the database every 15 to 30 s; a server restart of a minute leaves three or four (2026-10-23, 03:50 UTC: four from the Cost Intelligence worker, then fine; 2026-11-17, 04:30 UTC: three each from it and the Reports worker), and a scaler that cannot reach the database at all leaves one every poll - the state in which queued runs stay Queued forever. Read against thirty days of the live log on 2026-12-08: no worker passed 4 in any half hour.')
+param alertScalerFailuresPer30Min int = 4
 
 @minValue(1)
 @maxValue(47)
 @description('Hours without a completed nightly backup execution before the silence alert fires. The backup runs once a day (dbBackupCron), so 26 gives it two hours of slack. The ceiling is two days, because that is the longest window a log alert rule can look back over.')
 param alertDbBackupSilenceHours int = 26
+
+@minValue(1)
+@maxValue(47)
+@description('Hours without a completed BAS Reports scheduler execution before its silence alert fires. The scheduler runs every ten or fifteen minutes around the clock (basReportsSchedulerCron), so 1 is four to six missed runs. Read against 26 days of the live log on 2026-12-08: the longest gap between two completed executions was twelve minutes, and this rule would not have fired once.')
+param alertBasReportsSchedulerSilenceHours int = 1
 
 // --- The BAS collector check: a job whose failure IS the collector's alert --
 //
@@ -453,7 +694,7 @@ param alertDbBackupSilenceHours int = 26
 // itself not running. Same image as the nightly backup (it holds psql), same
 // secret by reference, one more script in that image.
 
-@description('Create the BAS collector check job. Needs the db-backup image in the registry (infra/README.md, "The backup image is built once, by hand"), like enableDbBackup, which is why it is off by default. See runbook.md, "Alerts" -> "The BAS collector is silent".')
+@description('Create the BAS collector check job. Needs the db-backup image in the registry (infra/README.md, "The backup image is built by hand"), rebuilt from a main that carries collector-check.sh - an image built before Phase 13 Part B merged has no such script and every execution would fail. Off by default for that reason, like enableDbBackup. See runbook.md, "Alerts" -> "The BAS collector is silent".')
 param enableBasCollectorCheck bool = false
 
 @description('When the collector check runs, as a cron in UTC. Every half hour by default; the collector writes every fifteen minutes.')
@@ -470,12 +711,13 @@ param alertBasCollectorCheckSilenceHours int = 3
 
 // --- The shadow run's two scheduled jobs (Phase 12 Part E) --------------------
 //
-// Written beside enableCoShadow and NOT YET TESTED: no shadow job has run in
-// Azure as of 2026-11-02 (the reader's grant, Request 6, is pending). The
-// windows below assume the crons in the Part E section, in UTC under Eastern
-// standard time; when those move (March 2027), these move with them in the
-// same commit. docs/phase-13-verification.md says what remains to be done
-// once the jobs exist.
+// Written on 2026-11-02, before any shadow job had run, and back-tested on
+// 2026-12-08 against the jobs' first week in the live log: the feed's band
+// never read a silence that was not there, and the collector's did every
+// morning until its last hour moved from 7 to 6. Neither rule has fired in
+// Azure. The windows assume the crons in the Part E section, in UTC under
+// Eastern standard time; when those move (March 2027), these move with them
+// in the same commit. docs/phase-13-verification.md has the back-test.
 
 @minValue(1)
 @maxValue(47)
@@ -499,13 +741,13 @@ param alertCoShadowCollectSilenceHours int = 8
 
 @minValue(0)
 @maxValue(23)
-@description('First UTC hour of the collector silence band. The band may wrap midnight: 21 through 7 means 21:00-23:59 and 00:00-07:59, which with an 8-hour lookback expects the 16:00 run from 21:00 and the 23:00 run until 07:59 the next morning. The weekday test is made on the start of the lookback, so a Monday morning does not expect a Sunday run.')
+@description('First UTC hour of the collector silence band. The band may wrap midnight: 21 through 6 means 21:00-23:59 and 00:00-06:59, which with an 8-hour lookback expects the 16:00 run from 21:00 and the 23:00 run until 06:59 the next morning. The weekday test is made on the start of the lookback, so a Monday morning does not expect a Sunday run.')
 param alertCoShadowCollectCheckFromHourUtc int = 21
 
 @minValue(0)
 @maxValue(23)
-@description('Last UTC hour of the collector silence band, inclusive. See the parameter above.')
-param alertCoShadowCollectCheckToHourUtc int = 7
+@description('Last UTC hour of the collector silence band, inclusive. 6, not 7: the 23:00 run completes two to five minutes after the hour, so from 07:05 an 8-hour lookback no longer holds it. Back-tested on 2026-12-08 against the first week the jobs ran: with 7 the rule read a silence that was not there on four mornings of four (07:15 to 07:45 UTC), with 6 on none.')
+param alertCoShadowCollectCheckToHourUtc int = 6
 
 // ---------------------------------------------------------------------------
 // Observability
@@ -714,6 +956,26 @@ resource allowAzureServices 'Microsoft.DBforPostgreSQL/flexibleServers/firewallR
   }
 }
 
+// Extensions a migration may CREATE. Flexible Server refuses CREATE EXTENSION
+// for anything not on this list, and a refused migration stops `migrate
+// deploy` and with it every later deploy of the platform.
+//
+// VECTOR (pgvector) is the Knowledge Base search index -
+// prisma/migrations/20261027120000_add_kb_index. The value REPLACES the whole
+// list: to allow another extension, append to it with a comma, never set it
+// to the new one alone. Deploying this template is not part of CI, so a live
+// server needs the same value set by hand first, and so does any server a
+// backup is restored onto - runbook.md -> *A migration fails with "extension
+// "vector" is not allow-listed"*.
+resource allowedExtensions 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@2024-08-01' = {
+  parent: postgres
+  name: 'azure.extensions'
+  properties: {
+    value: 'VECTOR'
+    source: 'user-override'
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Secrets
 //
@@ -769,6 +1031,15 @@ var anthropicApiKeySecretName = 'ANTHROPIC-API-KEY'
 // billed, rate-limited and revoked independently. The template knows the
 // name only.
 var coAnthropicApiKeySecretName = 'CO-ANTHROPIC-API-KEY'
+
+// Freeze Protection's key, the same shape and a different key (2026-11-04):
+// read by the web app's equipment schedule import, nothing else. The template
+// knows the name only.
+var fpAnthropicApiKeySecretName = 'FP-ANTHROPIC-API-KEY'
+
+// The Knowledge Base's Anthropic key (2026-11-10): the same shape, a third
+// key, so KB answers are billed and revoked on their own.
+var kbAnthropicApiKeySecretName = 'KB-ANTHROPIC-API-KEY'
 
 // The BAS credential key is the same shape: issued once (generated on the
 // office PC, where the collector already uses it), pasted into the vault once
@@ -889,6 +1160,24 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
               {
                 name: 'co-anthropic-api-key'
                 keyVaultUrl: '${keyVault.properties.vaultUri}secrets/${coAnthropicApiKeySecretName}'
+                identity: identity.id
+              }
+            ]
+          : [])
+        ...(fpAnthropicApiKeyInKeyVault
+          ? [
+              {
+                name: 'fp-anthropic-api-key'
+                keyVaultUrl: '${keyVault.properties.vaultUri}secrets/${fpAnthropicApiKeySecretName}'
+                identity: identity.id
+              }
+            ]
+          : [])
+        ...(kbAnthropicApiKeyInKeyVault
+          ? [
+              {
+                name: 'kb-anthropic-api-key'
+                keyVaultUrl: '${keyVault.properties.vaultUri}secrets/${kbAnthropicApiKeySecretName}'
                 identity: identity.id
               }
             ]
@@ -1019,6 +1308,30 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
                   }
                 ]
               : [])
+            // Freeze Protection's key, read lazily by
+            // readFreezeProtectionAnthropicEnv for the equipment schedule
+            // import. A third key, never a fallback to either above. Absent
+            // disables the import and nothing else. By reference only.
+            ...(fpAnthropicApiKeyInKeyVault
+              ? [
+                  {
+                    name: 'FP_ANTHROPIC_API_KEY'
+                    secretRef: 'fp-anthropic-api-key'
+                  }
+                ]
+              : [])
+            // The Knowledge Base's key, read lazily by readKbAnthropicEnv in
+            // lib/modules/knowledge-base/anthropic.ts. A third key, never a
+            // fallback to either above. Absent: search keeps its own order
+            // and no answers are written. By reference, never a plain value.
+            ...(kbAnthropicApiKeyInKeyVault
+              ? [
+                  {
+                    name: 'KB_ANTHROPIC_API_KEY'
+                    secretRef: 'kb-anthropic-api-key'
+                  }
+                ]
+              : [])
             // Read lazily by credentialKeyState in lib/modules/bas/credentials.ts.
             // Absent disables storing and decrypting station logins and nothing
             // else. By reference, like the key above - never a plain value. The
@@ -1082,6 +1395,31 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
               name: 'CO_REVIEW_SHAREPOINT_FOLDER'
               value: coReviewSharePointFolder
             }
+            {
+              name: 'KB_EMBEDDING_ENDPOINT'
+              value: kbEmbeddingEndpoint
+            }
+            {
+              name: 'KB_EMBEDDING_DEPLOYMENT'
+              value: kbEmbeddingDeployment
+            }
+            // The KB source, the same three values the worker job carries.
+            // Index now (queueKbSync) runs HERE and refuses to queue a sync
+            // when the source is not configured, so the job alone is not
+            // enough. Identifiers, not secrets: the app reads SharePoint
+            // through the managed identity's federated credential.
+            {
+              name: 'PHB_PLATFORM_KB_APP_TENANT_ID'
+              value: kbAppTenantId
+            }
+            {
+              name: 'PHB_PLATFORM_KB_APP_CLIENT_ID'
+              value: kbAppClientId
+            }
+            {
+              name: 'KB_SHAREPOINT_LIBRARY_URL'
+              value: kbSharePointLibraryUrl
+            }
           ]
           probes: [
             {
@@ -1114,8 +1452,20 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
         }
       ]
       scale: {
-        minReplicas: minReplicas
-        maxReplicas: maxReplicas
+        minReplicas: appMinReplicas
+        maxReplicas: appMaxReplicas
+        // The one rule the live app carries. Scale-rule metadata is strings
+        // on the wire, so the int parameter is stringified here.
+        rules: [
+          {
+            name: 'http-scaler'
+            http: {
+              metadata: {
+                concurrentRequests: string(appHttpConcurrentRequests)
+              }
+            }
+          }
+        ]
       }
     }
   }
@@ -1281,6 +1631,282 @@ resource cipWorkerJob 'Microsoft.App/jobs@2024-03-01' = if (enableCipWorker) {
             {
               name: 'CIP_RUN_MODEL'
               value: cipRunModel
+            }
+          ]
+        }
+      ]
+    }
+  }
+  dependsOn: [
+    acrPull
+    keyVaultRead
+  ]
+}
+
+// ---------------------------------------------------------------------------
+// BAS Reports jobs (Reports, Phase 3)
+//
+// Two Container Apps Jobs from one image, behind enableBasReports:
+//
+//   the SCHEDULER, on a cron (basReportsSchedulerCron, UTC): one pass of
+//   scripts/bas-reports-scheduler.ts, which queues ONE run for every active
+//   report whose next run time has passed and advances that time in the
+//   same transaction - a report that missed several ticks gets one run,
+//   never a backfill - and pauses reports whose owner's account is
+//   disabled. It needs the database and nothing else;
+//
+//   the WORKER, on a scaler that counts queued runs, stalled ones, queued
+//   PDF renders and - since 2026-11-17 - report emails that are due, exactly
+//   like the Cost Intelligence worker: every
+//   fifteen seconds the count is read, and one execution per run starts,
+//   two at most. Each execution runs scripts/bas-reports-worker.ts, which
+//   claims runs with FOR UPDATE SKIP LOCKED, heartbeats every 30 s while
+//   the engine works, prints each finished run's page to PDF with the
+//   Chromium the image carries (Phase 4, 2026-11-13; 2Gi is room for one
+//   page at a time), and exits when the queue is empty or its drain window
+//   closes. The replica timeout, 30 minutes, is above the longest time cap
+//   a definition may set (25 minutes) plus the worker's drain window (4),
+//   so a run is never killed by the platform before its own cap stops it.
+//
+// The same identity, the same registry pull and the same vault read the
+// identity already holds: NO role assignment is added, so a Contributor can
+// deploy this as the CIP worker was deployed. The worker reads three secrets
+// by reference - DATABASE-URL, BAS-ASK-DATABASE-URL (the read-only role,
+// for Phase 6's planner questions) and ANTHROPIC-API-KEY (the BAS key, the
+// one Analyze uses) - and the scheduler only DATABASE-URL, because it calls
+// no model and should hold no key it never reads.
+// ---------------------------------------------------------------------------
+
+resource basReportsSchedulerJob 'Microsoft.App/jobs@2024-03-01' = if (enableBasReports) {
+  // 30 characters with the production baseName. Azure caps a Container Apps
+  // Job name at 32 and '-bas-reports-scheduler' took this one to 34: the first
+  // deployment (2026-11-11) failed on it with ContainerAppInvalidName after
+  // the worker below had already been created. The worker keeps its name (31)
+  // because it exists. tests/deploy-guards.test.ts computes every app and job
+  // name with the production values and holds each to the rule. The name
+  // is a variable since Phase 13 Part B, so the alert rules can name the job.
+  name: basReportsSchedulerJobName
+  location: location
+  tags: tags
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${identity.id}': {}
+    }
+  }
+  properties: {
+    environmentId: managedEnvironment.id
+    configuration: {
+      triggerType: 'Schedule'
+      // A pass is a handful of queries; ten minutes is the ceiling for a
+      // database that is slow to answer, after which the execution is Failed
+      // and the next tick runs the same pass again.
+      replicaTimeout: 600
+      replicaRetryLimit: 1
+      scheduleTriggerConfig: {
+        cronExpression: basReportsSchedulerCron
+        parallelism: 1
+        replicaCompletionCount: 1
+      }
+      registries: [
+        {
+          server: registry.properties.loginServer
+          identity: identity.id
+        }
+      ]
+      secrets: [
+        {
+          name: 'database-url'
+          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/${databaseUrlSecret.name}'
+          identity: identity.id
+        }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'bas-reports-scheduler'
+          image: basReportsImage
+          command: [
+            'npx'
+            'tsx'
+            'scripts/bas-reports-scheduler.ts'
+          ]
+          resources: {
+            cpu: json('0.5')
+            memory: '1Gi'
+          }
+          env: [
+            {
+              name: 'DATABASE_URL'
+              secretRef: 'database-url'
+            }
+            {
+              name: 'NODE_ENV'
+              value: 'production'
+            }
+          ]
+        }
+      ]
+    }
+  }
+  dependsOn: [
+    acrPull
+    keyVaultRead
+  ]
+}
+
+resource basReportsWorkerJob 'Microsoft.App/jobs@2024-03-01' = if (enableBasReports) {
+  name: basReportsWorkerJobName
+  location: location
+  tags: tags
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${identity.id}': {}
+    }
+  }
+  properties: {
+    environmentId: managedEnvironment.id
+    configuration: {
+      triggerType: 'Event'
+      // Above the longest time cap a definition may carry (25 minutes,
+      // lib/validation/bas-reports.ts) plus the worker's drain window (4,
+      // lib/modules/bas/reports/worker.ts). The engine's own cap stops a
+      // run; this stops a worker that has lost its mind.
+      replicaTimeout: 1800
+      replicaRetryLimit: 0
+      eventTriggerConfig: {
+        parallelism: 1
+        replicaCompletionCount: 1
+        scale: {
+          minExecutions: 0
+          maxExecutions: 2
+          pollingInterval: 15
+          rules: [
+            {
+              name: 'bas-report-runs-to-work-on'
+              type: 'postgresql'
+              metadata: {
+                // The same predicate the worker claims by: queued, or
+                // running with no heartbeat for ten minutes, or - since
+                // Phase 4 (2026-11-13) - a PDF render queued, by the engine
+                // as it stores a page or by Retry PDF, so a retry wakes a
+                // worker on its own. A run that stalled twice is in this
+                // count until the next execution fails it, which is the
+                // first thing an execution does; a run or render nobody has
+                // claimed for an hour is failed by the scheduler's pass
+                // (lib/modules/bas/reports/queue-guards.ts), so a worker that
+                // cannot start does not hold the count above zero with the
+                // scaler restarting it all night (2026-11-12).
+                //
+                // Since 2026-11-17 the count also holds the report emails that
+                // are due - pending, their time come, an attempt left - which
+                // is what deliveries.ts claims, so a Resend, a Send to me or a
+                // retry after its backoff wakes a worker too. The scheduler's
+                // pass fails a delivery due for an hour and never taken.
+                query: 'SELECT (SELECT count(*) FROM bas_report_runs WHERE status = \'queued\' OR (status = \'running\' AND heartbeat_at < now() - interval \'10 minutes\') OR pdf_status = \'queued\') + (SELECT count(*) FROM bas_report_deliveries WHERE status = \'pending\' AND next_attempt_at <= now() AND attempts < 3) AS count'
+                targetQueryValue: '1'
+              }
+              auth: [
+                {
+                  secretRef: 'database-url'
+                  triggerParameter: 'connection'
+                }
+              ]
+            }
+          ]
+        }
+      }
+      registries: [
+        {
+          server: registry.properties.loginServer
+          identity: identity.id
+        }
+      ]
+      secrets: [
+        {
+          name: 'database-url'
+          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/${databaseUrlSecret.name}'
+          identity: identity.id
+        }
+        {
+          name: 'bas-ask-database-url'
+          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/${basAskDatabaseUrlSecretName}'
+          identity: identity.id
+        }
+        {
+          name: 'anthropic-api-key'
+          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/${anthropicApiKeySecretName}'
+          identity: identity.id
+        }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'bas-reports-worker'
+          image: basReportsImage
+          command: [
+            'npx'
+            'tsx'
+            'scripts/bas-reports-worker.ts'
+          ]
+          resources: {
+            cpu: json('1.0')
+            memory: '2Gi'
+          }
+          env: [
+            {
+              name: 'DATABASE_URL'
+              secretRef: 'database-url'
+            }
+            {
+              name: 'BAS_ASK_DATABASE_URL'
+              secretRef: 'bas-ask-database-url'
+            }
+            {
+              name: 'ANTHROPIC_API_KEY'
+              secretRef: 'anthropic-api-key'
+            }
+            {
+              name: 'NODE_ENV'
+              value: 'production'
+            }
+            // The report email (2026-11-17): identifiers, never a secret.
+            {
+              name: 'BAS_MAIL_CLIENT_ID'
+              value: basMailClientId
+            }
+            {
+              name: 'BAS_MAIL_TENANT_ID'
+              value: basMailTenantId
+            }
+            {
+              name: 'BAS_MAILBOX'
+              value: basMailbox
+            }
+            // The send gate, set EXPLICITLY on every deployment from a
+            // boolean, so it is never absent and never a hand-typed string:
+            // the worker opens it for exactly 'true' and nothing else, as
+            // PHB_ALLOW_SEND's guard does. tests/deploy-guards.test.ts holds
+            // the expression. Only the worker carries it: the worker is the
+            // only process that sends a report.
+            {
+              name: 'BAS_REPORTS_ALLOW_SEND'
+              value: basReportsAllowSend ? 'true' : 'false'
+            }
+            // The platform's one identity, which the federated credential
+            // on phb-platform-bas-mail names; the CIP worker reads the same
+            // variable for the same reason.
+            {
+              name: 'GRAPH_MANAGED_IDENTITY_CLIENT_ID'
+              value: identity.properties.clientId
+            }
+            // Where the email's link points: the platform's own address.
+            {
+              name: 'PLATFORM_URL'
+              value: authUrl
             }
           ]
         }
@@ -1466,8 +2092,9 @@ resource dbBackupJob 'Microsoft.App/jobs@2024-03-01' = if (enableDbBackup) {
     environmentId: managedEnvironment.id
     configuration: {
       triggerType: 'Schedule'
-      // A dump of this database takes seconds; half an hour is the ceiling
-      // for a server under load, after which the execution is Failed.
+      // A dump of this database took about five minutes at 800 MB
+      // (2026-12-04) and the upload a few seconds more; half an hour is the
+      // ceiling, after which the execution is Failed.
       replicaTimeout: 1800
       // One retry, for a transient refusal from the server or the storage
       // endpoint. Both attempts failing is a Failed execution, as it should be.
@@ -1502,6 +2129,13 @@ resource dbBackupJob 'Microsoft.App/jobs@2024-03-01' = if (enableDbBackup) {
           command: [
             '/usr/local/bin/phb-db-backup'
           ]
+          // The memory does not have to grow with the database: the script
+          // streams the dump to disk and from disk to the blob, and holds
+          // none of it (it did, until 2026-12-04, and every execution was
+          // OOM-killed). What does grow is the file itself, in the replica's
+          // ephemeral storage - 2 GiB at half a CPU. A dump nearing that
+          // needs more CPU here, which is what raises it (runbook.md ->
+          // "The nightly backup failed").
           resources: {
             cpu: json('0.5')
             memory: '1Gi'
@@ -1533,6 +2167,11 @@ resource dbBackupJob 'Microsoft.App/jobs@2024-03-01' = if (enableDbBackup) {
             {
               name: 'AZURE_CLIENT_ID'
               value: identity.properties.clientId
+            }
+            // The size floor: a dump under it is not uploaded.
+            {
+              name: 'BACKUP_MIN_BYTES'
+              value: string(dbBackupMinBytes)
             }
           ]
         }
@@ -2124,6 +2763,8 @@ resource appServerErrorsAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if 
 
 var alertFailureJobs = concat(
   enableCipWorker ? [cipWorkerJobName] : [],
+  enableKbWorker ? [kbWorkerJobName] : [],
+  enableBasReports ? [basReportsSchedulerJobName, basReportsWorkerJobName] : [],
   enableDbBackup ? [dbBackupJobName] : [],
   enableBasCollectorCheck ? [basCollectorCheckJobName] : [],
   enableCoShadow ? [coShadowFeedJobName, coShadowCollectJobName, coClassifyJobName] : []
@@ -2197,6 +2838,17 @@ resource jobFailedAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [
 // log rule may, and the lookback inside the query is the parameter.
 
 var alertSilenceJobs = concat(
+  enableBasReports
+    ? [
+        {
+          job: basReportsSchedulerJobName
+          hours: alertBasReportsSchedulerSilenceHours
+          fromHour: 0
+          toHour: 23
+          weekdaysOnly: false
+        }
+      ]
+    : [],
   enableDbBackup
     ? [
         {
@@ -2299,57 +2951,73 @@ resource jobSilentAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [
   }
 ]
 
-// --- The Cost Intelligence worker's own silence --------------------------------
+// --- Log rules: every EVENT-DRIVEN job gets a scaler rule -----------------------
 //
 // An event-driven job has no schedule to be silent against; its silent
 // failure is the scaler that cannot reach the database, which leaves every
-// queued run Queued forever and logs KEDAScalerFailed every fifteen seconds
+// queued run Queued forever and logs KEDAScalerFailed at every poll
 // (runbook.md -> "Runs stay Queued in production"). Seen for real on
 // 2026-10-23 at 03:50 UTC: four events in a minute while the server
-// restarted, then nothing - below the default threshold.
-resource cipScalerFailedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (enableAlerts && enableCipWorker) {
-  name: 'PHB job scaler cannot reach the database - ${cipWorkerJobName}'
-  location: location
-  tags: tags
-  kind: 'LogAlert'
-  properties: {
-    displayName: 'PHB job scaler cannot reach the database - ${cipWorkerJobName}'
-    description: 'The Cost Intelligence worker\'s scaler failed to query the database more than the threshold of times in thirty minutes; queued runs are not starting. runbook.md -> Alerts -> "The Cost Intelligence worker cannot see its work".'
-    severity: 1
-    enabled: true
-    scopes: [
-      logAnalytics.id
-    ]
-    evaluationFrequency: 'PT5M'
-    windowSize: 'PT30M'
-    autoMitigate: false
-    muteActionsDuration: 'PT1H'
-    skipQueryValidation: false
-    criteria: {
-      allOf: [
-        {
-          query: replace('''
+// restarted, then nothing - below the default threshold. Written for the
+// Cost Intelligence worker on 2026-11-02 and made one rule per worker on
+// 2026-12-08, when the Knowledge Base worker and the BAS Reports worker
+// existed: all three scale on a PostgreSQL query through the same
+// DATABASE-URL, and tests/deploy-guards.test.ts holds every Event job in
+// this file to a place in the list.
+
+var alertScalerJobs = concat(
+  enableCipWorker ? [cipWorkerJobName] : [],
+  enableKbWorker ? [kbWorkerJobName] : [],
+  enableBasReports ? [basReportsWorkerJobName] : []
+)
+
+var jobScalerFailedQuery = '''
 ContainerAppSystemLogs_CL
 | where JobName_s == '__JOB__' and Reason_s == 'KEDAScalerFailed'
 | project TimeGenerated, JobName_s, Reason_s, Log_s
-''', '__JOB__', cipWorkerJobName)
-          timeAggregation: 'Count'
-          operator: 'GreaterThan'
-          threshold: alertCipScalerFailuresPer30Min
-          failingPeriods: {
-            numberOfEvaluationPeriods: 1
-            minFailingPeriodsToAlert: 1
+'''
+
+resource jobScalerFailedAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [
+  for job in alertScalerJobs: if (enableAlerts) {
+    name: 'PHB job scaler cannot reach the database - ${job}'
+    location: location
+    tags: tags
+    kind: 'LogAlert'
+    properties: {
+      displayName: 'PHB job scaler cannot reach the database - ${job}'
+      description: 'The scaler of ${job} failed to query the database more than the threshold of times in thirty minutes; its queued work is not starting. runbook.md -> Alerts -> "A worker cannot see its work".'
+      severity: 1
+      enabled: true
+      scopes: [
+        logAnalytics.id
+      ]
+      evaluationFrequency: 'PT5M'
+      windowSize: 'PT30M'
+      autoMitigate: false
+      muteActionsDuration: 'PT1H'
+      skipQueryValidation: false
+      criteria: {
+        allOf: [
+          {
+            query: replace(jobScalerFailedQuery, '__JOB__', job)
+            timeAggregation: 'Count'
+            operator: 'GreaterThan'
+            threshold: alertScalerFailuresPer30Min
+            failingPeriods: {
+              numberOfEvaluationPeriods: 1
+              minFailingPeriodsToAlert: 1
+            }
           }
-        }
-      ]
-    }
-    actions: {
-      actionGroups: [
-        alertActionGroup.id
-      ]
+        ]
+      }
+      actions: {
+        actionGroups: [
+          alertActionGroup.id
+        ]
+      }
     }
   }
-}
+]
 
 // ---------------------------------------------------------------------------
 // Outputs. Consumed by CI and by the Part B checklist. No secret is output.
@@ -2368,6 +3036,11 @@ output managedIdentityClientId string = identity.properties.clientId
 output managedIdentityPrincipalId string = identity.properties.principalId
 // Set as the AZURE_CIP_WORKER_JOB repository variable so deploys update its image.
 output cipWorkerJobName string = enableCipWorker ? cipWorkerJob.name : ''
+output kbWorkerJobName string = enableKbWorker ? kbWorkerJob.name : ''
+
+// The two BAS Reports jobs (Phase 3), for the deploy workflow's variables.
+output basReportsSchedulerJobName string = enableBasReports ? basReportsSchedulerJob.name : ''
+output basReportsWorkerJobName string = enableBasReports ? basReportsWorkerJob.name : ''
 // The backup job and where its dumps land, for `az containerapp job execution
 // list` and `az storage blob list` in runbook.md -> "Nightly database backup".
 output dbBackupJobName string = enableDbBackup ? dbBackupJob.name : ''

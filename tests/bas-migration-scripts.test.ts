@@ -46,6 +46,19 @@ function declaredTables(): Array<{ ordinal: number; name: string; kind: string }
 const declared = declaredTables();
 const declaredNames = declared.map((t) => t.name);
 
+/**
+ * The tables common.sql says do NOT move (mig_excluded): created after the
+ * one-shot move and platform-side. The gate must know them, the protected
+ * fingerprint must cover them, and nothing below may move them.
+ */
+function excludedTables(): string[] {
+  const start = common.indexOf("INSERT INTO mig_excluded");
+  if (start < 0) throw new Error("common.sql has no mig_excluded block");
+  const block = common.slice(start, common.indexOf(";", start));
+  return [...block.matchAll(/\('(bas_[a-z_]+)',/g)].map((m) => m[1]!);
+}
+const excludedNames = excludedTables();
+
 describe("common.sql declares the tables", () => {
   it("lists fourteen bas_* tables with consecutive ordinals", () => {
     expect(declared.length).toBe(14);
@@ -55,13 +68,15 @@ describe("common.sql declares the tables", () => {
     expect(new Set(declaredNames).size).toBe(14);
   });
 
-  it("names exactly the bas_* base tables in the database", async () => {
+  it("names exactly the bas_* base tables in the database, moved or deliberately not", async () => {
     const rows = await testDb.$queryRawUnsafe<Array<{ relname: string }>>(
       `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname LIKE 'bas\\_%'
         ORDER BY 1`,
     );
-    expect([...declaredNames].sort()).toEqual(rows.map((r) => r.relname));
+    expect([...declaredNames, ...excludedNames].sort()).toEqual(rows.map((r) => r.relname));
+    // Decided one way or the other, never both.
+    expect(declaredNames.filter((n) => excludedNames.includes(n))).toEqual([]);
   });
 
   it("orders every foreign key's parent before its child", async () => {
@@ -75,7 +90,9 @@ describe("common.sql declares the tables", () => {
           AND conrelid <> confrelid`,
     );
     expect(fks.length).toBeGreaterThan(10);
-    for (const fk of fks) {
+    // Only the tables that move are ordered; a table that stays references
+    // whatever it likes.
+    for (const fk of fks.filter((f) => declaredNames.includes(f.child))) {
       const child = declaredNames.indexOf(fk.child);
       const parent = declaredNames.indexOf(fk.parent);
       expect(parent, `${fk.conname}: ${fk.parent} must be listed before ${fk.child}`).toBeLessThan(child);
@@ -89,20 +106,34 @@ describe("common.sql declares the tables", () => {
          JOIN pg_class t ON t.oid = d.refobjid
         WHERE s.relkind = 'S' AND t.relname LIKE 'bas\\_%' ORDER BY 1`,
     );
-    expect(rows.length).toBe(8);
-    for (const row of rows) {
+    const moving = rows.filter((r) => declaredNames.includes(r.tbl));
+    const staying = rows.filter((r) => !declaredNames.includes(r.tbl));
+    expect(moving.length).toBe(8);
+    for (const row of moving) {
       expect(common, `${row.seq} (${row.tbl}) is missing from mig_tables`).toContain(`'${row.seq}'`);
+    }
+    // A sequence behind a table that stays belongs to an excluded table, and
+    // the move must not touch it.
+    for (const row of staying) {
+      expect(excludedNames, `${row.tbl} is neither moved nor excluded`).toContain(row.tbl);
+      expect(common).not.toContain(`'${row.seq}'`);
     }
   });
 
-  it("only the credentials table leaves the bas_* family, and it is fingerprinted without updated_by", async () => {
+  it("among the tables that move, only the credentials table leaves the bas_* family, and it is fingerprinted without updated_by", async () => {
     const rows = await testDb.$queryRawUnsafe<Array<{ child: string; parent: string }>>(
       `SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent
          FROM pg_constraint
         WHERE contype = 'f' AND conrelid::regclass::text LIKE 'bas\\_%'
           AND confrelid::regclass::text NOT LIKE 'bas\\_%'`,
     );
-    expect(rows).toEqual([{ child: "bas_station_credentials", parent: "employees" }]);
+    expect(rows.filter((r) => declaredNames.includes(r.child))).toEqual([
+      { child: "bas_station_credentials", parent: "employees" },
+    ]);
+    // The report tables reference employees too, and stay where they are.
+    for (const r of rows.filter((r) => !declaredNames.includes(r.child))) {
+      expect(excludedNames, `${r.child} -> ${r.parent}`).toContain(r.child);
+    }
     expect(common).toMatch(
       /row_expr = '\(t\.station_id, t\.username, t\.password_ciphertext, t\.key_version, t\.updated_at\)::text'\s+WHERE table_name = 'bas_station_credentials'/,
     );
@@ -252,7 +283,9 @@ describe.skipIf(!havePsql)("the migration, end to end through psql", () => {
     // 1. Export from the fixture.
     const exported = runPsql(["-f", path.join(SCRIPTS, "export.sql")], work);
     expect(exported.status, exported.stderr + exported.stdout).toBe(0);
-    expect(exported.stderr).toContain("gate: 14 bas_* table(s) present, all 14 listed");
+    expect(exported.stderr).toContain(
+      `gate: ${declaredNames.length + excludedNames.length} bas_* table(s) present, ${declaredNames.length} move, ${excludedNames.length} stay by decision`,
+    );
     expect(readFileSync(path.join(work, "bas-migration-data/bas_readings.csv"), "utf8").split("\n").length).toBe(5);
 
     // 2. The target: the same database, emptied. Sequences back to 1, which is
@@ -336,23 +369,100 @@ describe.skipIf(!havePsql)("setup-bas-collector-role.sql", () => {
       return;
     }
     const script = path.resolve(process.cwd(), "scripts/setup-bas-collector-role.sql");
-    const created = runPsql(["-v", "pw=test-only-collector-password", "-f", script], process.cwd());
-    expect(created.status, created.stderr + created.stdout).toBe(0);
-    expect(created.stderr).toContain("refused everywhere else. OK.");
-    // The password must not be echoed.
-    expect(created.stdout).not.toContain("test-only-collector-password");
-    expect(created.stderr).not.toContain("test-only-collector-password");
-
-    const url = new URL(process.env.DATABASE_URL ?? "");
-    url.username = "bas_collector";
-    url.password = "test-only-collector-password";
-    const asCollector = (sql: string) =>
-      spawnSync("psql", [url.toString(), "-X", "-At", "-c", sql], { encoding: "utf8" });
-    expect(asCollector("SELECT count(*) FROM bas_points").status).toBe(0);
-    expect(asCollector("SELECT count(*) FROM employees").stderr).toContain("permission denied");
-    expect(asCollector("CREATE TABLE zz_no (x int)").stderr).toContain("permission denied");
-    expect(asCollector("UPDATE bas_station_credentials SET username = 'x'").stderr).toContain("permission denied");
-
-    await testDb.$executeRawUnsafe(`DROP OWNED BY bas_collector; DROP ROLE bas_collector`);
+    // Whatever happens below, the role goes. A failed run that left it behind
+    // would make the NEXT run skip as "already exists" and report green -
+    // which is what a run against the pre-2026-11-19 script did.
+    const dropRole = async () => {
+      const left = await testDb.$queryRawUnsafe<Array<{ n: bigint }>>(
+        `SELECT count(*) AS n FROM pg_roles WHERE rolname = 'bas_collector'`,
+      );
+      if (left[0]?.n !== 0n) {
+        await testDb.$executeRawUnsafe(`DROP OWNED BY bas_collector; DROP ROLE bas_collector`);
+      }
+    };
+    try {
+      await collectorRoleSequence(script);
+    } finally {
+      await dropRole();
+    }
   });
 });
+
+async function collectorRoleSequence(script: string): Promise<void> {
+  const created = runPsql(["-v", "pw=test-only-collector-password", "-f", script], process.cwd());
+  expect(created.status, created.stderr + created.stdout).toBe(0);
+  expect(created.stderr).toContain("refused everywhere else. OK.");
+  // The password must not be echoed.
+  expect(created.stdout).not.toContain("test-only-collector-password");
+  expect(created.stderr).not.toContain("test-only-collector-password");
+
+  const url = new URL(process.env.DATABASE_URL ?? "");
+  url.username = "bas_collector";
+  url.password = "test-only-collector-password";
+  const asCollector = (sql: string) =>
+    spawnSync("psql", [url.toString(), "-X", "-At", "-c", sql], { encoding: "utf8" });
+  expect(asCollector("SELECT count(*) FROM bas_points").status).toBe(0);
+  expect(asCollector("SELECT count(*) FROM employees").stderr).toContain("permission denied");
+  expect(asCollector("CREATE TABLE zz_no (x int)").stderr).toContain("permission denied");
+  expect(asCollector("UPDATE bas_station_credentials SET username = 'x'").stderr).toContain("permission denied");
+
+  // 2026-11-19. Every sequence an INSERT by the collector draws from - the
+  // gaps sequence above all, which this script withheld until that day and
+  // whose absence stopped collection from 6 November. nextval is exactly
+  // what record_gap's INSERT runs.
+  for (const seq of ["bas_data_gaps_gap_id_seq", "bas_points_point_id_seq", "bas_ingest_runs_run_id_seq"]) {
+    const drawn = asCollector(`SELECT nextval('${seq}') > 0`);
+    expect(drawn.stderr, seq).toBe("");
+    expect(drawn.stdout.trim(), seq).toBe("t");
+  }
+  // ...but not setval, which could move a counter backwards.
+  expect(asCollector("SELECT setval('bas_points_point_id_seq', 1)").stderr).toContain("permission denied");
+
+  // A table a migration drops and recreates gets a NEW sequence. The default
+  // privilege the script set (as the login that runs migrations - here the
+  // same test user) grants it without a re-run; zz_ so the gate never sees it.
+  await testDb.$executeRawUnsafe(`CREATE TABLE zz_recreated (id BIGSERIAL PRIMARY KEY)`);
+  try {
+    expect(asCollector("SELECT nextval('zz_recreated_id_seq') > 0").stdout.trim()).toBe("t");
+  } finally {
+    await testDb.$executeRawUnsafe(`DROP TABLE zz_recreated`);
+  }
+
+  // Re-run after a migration: no password, so the password must not move -
+  // the collector host's .env is the only place it lives.
+  const rerun = runPsql(["-f", script], process.cwd());
+  expect(rerun.status, rerun.stderr + rerun.stdout).toBe(0);
+  expect(rerun.stdout).toContain("Its password was NOT changed");
+  expect(rerun.stderr).toContain("refused everywhere else. OK.");
+  expect(asCollector("SELECT current_user").stdout.trim()).toBe("bas_collector");
+
+  // A serial column on a table the collector writes stops the gate before
+  // anything is granted, naming the sequence: an INSERT there would need it.
+  await testDb.$executeRawUnsafe(`ALTER TABLE bas_point_links ADD COLUMN zz_counter BIGSERIAL`);
+  try {
+    const stopped = runPsql(["-f", script], process.cwd());
+    expect(stopped.status).not.toBe(0);
+    expect(stopped.stderr).toContain("not in collector_seq");
+    expect(stopped.stderr).toContain("bas_point_links_zz_counter_seq");
+  } finally {
+    await testDb.$executeRawUnsafe(`ALTER TABLE bas_point_links DROP COLUMN zz_counter`);
+  }
+
+  // An empty password is refused rather than set.
+  const empty = runPsql(["-v", "pw=", "-f", script], process.cwd());
+  expect(empty.status).not.toBe(0);
+  expect(empty.stderr).toContain("pw is empty");
+
+  await testDb.$executeRawUnsafe(`DROP OWNED BY bas_collector; DROP ROLE bas_collector`);
+
+  // Without a password and without the role, there is nothing to keep: it
+  // refuses, exits non-zero - not psql's \quit, which exits 0 - and creates
+  // nothing.
+  const nothing = runPsql(["-f", script], process.cwd());
+  expect(nothing.status).not.toBe(0);
+  expect(nothing.stderr).toContain("does not exist on this server yet");
+  const after = await testDb.$queryRawUnsafe<Array<{ n: bigint }>>(
+    `SELECT count(*) AS n FROM pg_roles WHERE rolname = 'bas_collector'`,
+  );
+  expect(after[0]?.n).toBe(0n);
+}

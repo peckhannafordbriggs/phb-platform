@@ -1,10 +1,17 @@
 # The nightly database backup image: pg_dump of the server's own major
-# version, curl for the blob upload, psql for the BAS collector check that
-# shares it (Phase 13 Part B), nothing else. Built ONCE into the
-# platform's registry and rebuilt only when the PostgreSQL major changes;
-# no application code is in it, so no merge to main touches it.
+# version, curl for the blob upload, backup.sh, and - since Phase 13 Part B -
+# collector-check.sh, the BAS collector check, which a second job runs from
+# this image by its own path (it needs only psql, which the base image has,
+# and the backup script's URL parser). Nothing else. Built BY HAND into the
+# platform's registry; no workflow builds it, so a merge to main does not
+# change what either job runs. Rebuild it, from a checkout of main, whenever
+# this directory changes or the PostgreSQL major does:
 #
 #   az acr build --registry <registry> --image db-backup:pg17 infra/db-backup
+#
+# The job pulls the tag at the start of every execution, so the next run -
+# scheduled or by hand - uses the rebuilt image with no deployment
+# (runbook.md -> "Nightly database backup" -> "After a change to the script").
 #
 # PG_MAJOR must equal `postgresVersion` in infra/main.bicep: a pg_dump older
 # than the server refuses to run ("server version mismatch"), and the

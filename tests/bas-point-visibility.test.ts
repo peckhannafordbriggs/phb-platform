@@ -372,13 +372,19 @@ describe("the Points list renders the checkbox", () => {
     equipmentName: null,
     unit: null,
     suggestion: null,
-    horizon: { state: "unknown", hours: null, currentHours: null, stationCount: null, capacity: null },
+    horizon: { state: "unknown", hours: null, currentHours: null, stationCount: null, capacity: null, capacitySource: "entered", intervalS: null, intervalSource: null },
+    rollRisk: null,
     collected: true,
     inactiveReason: null,
     completeness: "complete",
     lastRecordAt: null,
     visible,
     plausibility: NOT_CHECKED_FIXTURE,
+    assignmentSource: null,
+    needsDecision: true,
+    hiddenSource: null,
+    hiddenReason: null,
+    duplicateOf: null,
   });
 
   const render = (visible: boolean) =>

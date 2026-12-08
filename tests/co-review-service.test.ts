@@ -116,6 +116,18 @@ describe("the count and the listing", () => {
     expect(stub.requests[0]!.url).toContain(`/drives/${encodeURIComponent(DRIVE)}/items/${FOLDER}/children`);
   });
 
+  it("lists the note files - ids and item ids - from one listing, reading no note (2026-12-01)", async () => {
+    const stub = createGraphStub(folderResponder());
+    const service = createReviewService(stub.transport, { folder: SPEC });
+
+    const files = await service.noteFiles();
+
+    expect(files.map((f) => f.itemId)).toEqual(expect.arrayContaining([NOTE_A.replace(/^NEEDS REVIEW - /, "").replace(/\.txt$/, "")]));
+    expect(files).toHaveLength(2);
+    expect(stub.requests).toHaveLength(1);
+    expect(stub.requests[0]!.method).toBe("GET");
+  });
+
   it("follows the listing's pages before counting", async () => {
     const stub = createGraphStub(folderResponder({ pageTwo: [child("NEEDS REVIEW - 2026-08-18 130331 - RE Old [X].txt")] }));
     const service = createReviewService(stub.transport, { folder: SPEC });
@@ -214,8 +226,9 @@ describe("what leaves the service", () => {
     await service.summary();
     await service.listNotes();
     await service.readNote(`id-${NOTE_A}`);
+    await service.noteFiles();
 
-    expect(stub.requests.length).toBeGreaterThanOrEqual(6);
+    expect(stub.requests.length).toBeGreaterThanOrEqual(7);
     for (const request of stub.requests) {
       expect(request.method, request.url).toBe("GET");
       expect(request.body, request.url).toBeNull();

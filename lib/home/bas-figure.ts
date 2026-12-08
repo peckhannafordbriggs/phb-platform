@@ -30,18 +30,59 @@ export function basFigure(totals: {
   minutesSinceNewestReading: number | null;
 }): Figure {
   const atRisk = totals.pointsAtRisk;
-  const status =
-    totals.minutesSinceNewestReading === null
-      ? "No readings yet"
-      : `newest reading ${formatMinutes(totals.minutesSinceNewestReading)} ago`;
+  const status = newestReadingStatus(totals.minutesSinceNewestReading);
 
   if (atRisk === 0) {
     return { state: "none", value: "No points at risk", status };
   }
   return {
     state: "ok",
-    value: atRisk === 1 ? "1 point at risk" : `${atRisk} points at risk`,
+    // "of data loss" (2026-11-20): the figure counts a real roll risk only,
+    // since the history-size-unknown points left it for a muted line of
+    // their own, and the words say which question the number answers.
+    value: atRisk === 1 ? "1 point at risk of data loss" : `${atRisk} points at risk of data loss`,
     status,
     alarm: true,
+  };
+}
+
+/**
+ * The small line on its own: how old the newest reading is.
+ *
+ * Split out (2026-12-07) because a Projects card for a BAS user who is not a
+ * module admin shows this line and no figure above it, and the two cards must
+ * say it in the same words. `basFigure` calls this; nothing about the Home
+ * tile or the admin's card changed.
+ */
+export function newestReadingStatus(minutesSinceNewestReading: number | null): string {
+  return minutesSinceNewestReading === null
+    ? "No readings yet"
+    : `newest reading ${formatMinutes(minutesSinceNewestReading)} ago`;
+}
+
+/**
+ * The Home card's figure for a BAS user who is NOT a module admin
+ * (2026-12-07): how old the newest reading is, and nothing about risk.
+ *
+ * It takes the age and nothing else, so it cannot say anything about risk:
+ * there is no count in its arguments to word. The headline is the age itself -
+ * "4 min" over "since the newest reading", the name Collection Health's own
+ * tile gives the same number - so a building that stopped reporting reads
+ * "13.0 days" in the card's largest type. That is what keeps the rule that a
+ * card may never look calmer than the screen behind it: the card makes no
+ * health claim at all, and the one fact it states is the one a stale building
+ * cannot hide. It never says "No points at risk" - a reader who cannot open
+ * Collection Health could not check it.
+ *
+ * `null` is no readings at all, said as such and never as a healthy zero.
+ */
+export function basFreshnessFigure(minutesSinceNewestReading: number | null): Figure {
+  if (minutesSinceNewestReading === null) {
+    return { state: "none", value: "No readings yet", status: "Nothing has been collected so far" };
+  }
+  return {
+    state: "ok",
+    value: formatMinutes(minutesSinceNewestReading),
+    status: "since the newest reading",
   };
 }

@@ -14,7 +14,13 @@ export interface CoTab {
   /** A real route. Bookmarkable, refreshable, middle-clickable. */
   href: string;
   label: string;
-  /** One line under the heading, so a tab says what it is for before it loads. */
+  /**
+   * One short line beside the heading, on the module's landing page only
+   * (2026-12-07); empty on a sub-page, and the header then draws no line.
+   * The header is compact (2026-12-01): the line is cut with an ellipsis
+   * where the window ends and is whole on hover, so it is written to fit a
+   * 1366-wide laptop - BLURB_MAX_CHARS.
+   */
   blurb: string;
 }
 
@@ -25,19 +31,33 @@ export const CO_TABS: readonly CoTab[] = [
   {
     href: MAILBOX_TAB_HREF,
     label: "Mailbox",
-    blurb:
-      "Reading changeorder@phb1899.com live. Outlook remains a fully working path and is unaffected by anything here.",
+    // The module's landing page keeps one short line (2026-12-07).
+    blurb: "Reading changeorder@phb1899.com live.",
   },
   {
     href: REVIEW_TAB_HREF,
     label: "Needs Review",
-    // What the screen cannot say about itself: where the notes come from and
-    // that nothing here changes them. A person who moves a note to _archive
-    // in SharePoint is still the way an item is resolved.
-    blurb:
-      "Emails the automation declined to file on its own, with its note on why and what should happen next. Read from the _needs_review folder in SharePoint; nothing here moves or changes anything.",
+    // No description line (2026-12-07): a sub-page carries none. Until then
+    // it said that a reply sent from here is real email and that Trash and
+    // Done change only this list. Both are still said where they are acted
+    // on: the compose strip above a reply says what sending does to the note
+    // and that nothing is sent before the recipients are confirmed, the send
+    // confirmation names the mailbox, and every Trash row says why it is
+    // there and how long it stays.
+    blurb: "",
   },
 ];
+
+/**
+ * The longest blurb that fits the compact header's one line at a 1366-wide
+ * laptop window. Measured in Chromium on 2026-12-01, Figtree at 14 px beside
+ * the module title: the line holds about 131 characters of the Mailbox
+ * blurb's letters and 140 of Needs Review's at 1366, 142-153 at 1440, and 77-83
+ * at 1024, where the cut falls after "real email". A proxy for the
+ * measurement, held by a test, so a longer blurb is a decision rather than an
+ * accident.
+ */
+export const BLURB_MAX_CHARS = 130;
 
 /** The tab with this href, or a loud failure - the argument is always a literal. */
 export function coTab(href: string): CoTab {

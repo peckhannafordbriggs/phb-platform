@@ -10,13 +10,18 @@
  * navigation within a module, not modules; `components/sidebar.tsx` renders from
  * the `modules` table and knows nothing about this file.
  *
- * Settings is last and is `adminOnly`. See `visibleBasTabs`.
+ * Settings is last and is `adminOnly`; so is Collection Health, since
+ * 2026-12-07. See `visibleBasTabs`.
  */
 export interface BasTab {
   /** A real route. Bookmarkable, refreshable, middle-clickable. */
   href: string;
   label: string;
-  /** One line under the heading, so a tab says what it is for before it loads. */
+  /**
+   * The description line under the module title. Since 2026-12-07 only the
+   * module's landing page may carry one, and Projects has none, so this is
+   * empty on every tab but Analyze, whose page is handled separately.
+   */
   blurb: string;
   /**
    * The active underline's colour when it is not the module's own. The
@@ -62,26 +67,46 @@ export const BAS_TABS: readonly BasTab[] = [
     href: "/bas/analyze",
     label: "Analyze",
     accent: "var(--phb-purple)",
-    // The one thing the screen cannot show until a question has been asked:
-    // that an answer comes with what was queried, and that a gap in the data
-    // is reported beside it rather than averaged away.
-    blurb:
-      "Ask a question of the sensor data. Every answer shows the rows, the points and period it covered, and the hours of the period nobody was watching.",
+    // Was a sentence about what an answer comes with. Every answer shows it
+    // (2026-12-07).
+    blurb: "",
+  },
+  {
+    // Reports (Phase 1, 2026-11-10). Between Analyze and Collection Health:
+    // a report is a standing question of the data, so it sits beside the
+    // tab that asks one. While it is open the shell draws the Reports bar
+    // (Back, Reports, Scheduled, Questions, Usage) in place of these tabs:
+    // app/(modules)/bas/reports/bar.ts, on the shared sub-bar shape
+    // (sub-bar.ts, sub-bars.ts). This entry matches every Reports path by
+    // prefix, which is what tells the shell to swap.
+    href: "/bas/reports",
+    label: "Reports",
+    // No description line (2026-12-07): the module's landing page is the
+    // only one that may carry one, and every Reports page is a sub-page.
+    blurb: "",
   },
   {
     href: "/bas/health",
     label: "Collection Health",
-    // The roll horizon is the one fact that makes this screen make sense and it
-    // is nowhere on screen. Everything else it used to say was visible.
-    blurb:
-      "The controller keeps roughly two days of history, then overwrites it.",
+    // No description line (2026-12-07), as on every sub-page. Each point's
+    // own history horizon is on its row and on Point Explorer's tile.
+    blurb: "",
+    // An operator's screen (2026-12-07): the people who can act on a
+    // collector run, a roll horizon or a vanished point are the module
+    // admins, so the tab is theirs - the Settings check, nothing new. The
+    // page and its one route refuse everyone else on the server
+    // (health/page.tsx, /api/modules/bas/collection-health). What every BAS
+    // user still has is on Projects (the newest reading's age) and on Point
+    // Explorer (the tiles, the breaks, the recorded gaps).
+    adminOnly: true,
   },
   {
     href: "/bas/settings",
     label: "Settings",
-    // Read-only in B7.2. The blurb says what the screen is FOR rather than what
-    // it can do, so it does not have to be rewritten when B7.3 adds the forms.
-    blurb: "Which buildings and controllers this platform collects from.",
+    // No description line (2026-12-07), as on every sub-page.
+    blurb: "",
+    // While it is open the shell draws the Settings bar (Back, General,
+    // Usage) in place of these tabs, as Reports does: settings/bar.ts.
     adminOnly: true,
   },
 ];

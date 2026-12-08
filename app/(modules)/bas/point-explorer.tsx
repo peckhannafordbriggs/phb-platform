@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Area,
@@ -14,6 +15,7 @@ import {
 } from "recharts";
 import type {
   DataGapRow,
+  HiddenDuplicateNote,
   PointExplorer as PointExplorerData,
 } from "@/lib/modules/bas/types";
 import {
@@ -21,22 +23,40 @@ import {
   axisLabel,
   describeCappedExport,
   describeClockOffset,
-  describeDistinctValues,
   describeExtentNotices,
   describeNoReadings,
-  describeNullRecords,
   describeRange,
   describeSampling,
-  distinctValuesTone,
   downloadPointReadingsCsv,
   fetchPointExplorer,
   formatChartTick,
   formatCount,
-  formatHours,
   formatTimestamp,
   formatValue,
   type Tone,
+  describeStationPass,
+  describeHiddenDuplicateNote,
+  stationPickerOptions,
 } from "./health-client";
+import {
+  BreaksList,
+  DataHealthTile,
+  LinesLegend,
+  TrendSummaryCard,
+  comparisonValueAt,
+  type LegendLine,
+} from "./point-explorer-parts";
+import { AddPointPanel, EquipmentSelect, LineSwatch, PointList, pruneEquipment } from "./point-picker";
+import { breakThresholdS, describeBreaks } from "@/lib/modules/bas/interval";
+import {
+  MAX_CHART_LINES,
+  addSlot,
+  lineStyle,
+  removeSlot,
+  slotIds,
+  type AxisSide,
+  type LineSlots,
+} from "@/lib/modules/bas/chart-lines";
 import { RangePicker } from "./range-picker";
 import { ReadingsTable } from "./readings-table";
 import {
@@ -47,9 +67,12 @@ import {
   STATION_PARAM,
   TABLE_VIEW,
   VIEW_PARAM,
+  chartSlots,
+  liveCopyHref,
   readFilters,
   withCascade,
   withFilter,
+  withLines,
   withRange,
 } from "./filters";
 import { TONE_INK, TONE_STYLE, TONE_WASH } from "./tone";
@@ -62,8 +85,12 @@ import {
   stateAxis,
   valueAxis,
 } from "./value-axis";
+import { maxTicksFor, timeAxisTicks } from "@/lib/modules/bas/time-axis";
 import { unitSymbol } from "@/lib/modules/bas/units";
+import { useMeasuredWidth } from "./use-measured-width";
 import { stateWord, type BooleanStates } from "@/lib/modules/bas/value-kind";
+import { Button, Dropdown, Segmented, type DropdownOption } from "@/components/ui";
+import type { PointOption } from "@/lib/modules/bas/types";
 
 /**
  * Point Explorer - what one point has been doing.
@@ -72,12 +99,25 @@ import { stateWord, type BooleanStates } from "@/lib/modules/bas/value-kind";
  * live database. Where they disagree the screen is wrong; `npm run bas:oracle`
  * checks that panel by panel.
  *
- * ONE POINT AT A TIME, and that is a correctness decision rather than a scoping
- * one. `points_RoomT` is in fahrenheit; `Temp1` to `Temp3` carry no unit at all.
- * Two of those on one axis would put a temperature in F and a bare number on the
- * same line with nothing saying they are different quantities - which is how
- * 55 degF and 12.8 degC end up looking like the same reading. A single-point
- * chart cannot express that mistake, so it does not need to guard against it.
+ * ONE POINT AT A TIME by default, and that was a correctness decision rather
+ * than a scoping one. `points_RoomT` is in fahrenheit; `Temp1` to `Temp3` carry
+ * no unit at all. Two of those on one axis would put a temperature in F and a
+ * bare number on the same line with nothing saying they are different
+ * quantities - which is how 55 degF and 12.8 degC end up looking like the same
+ * reading.
+ *
+ * SEVERAL LINES (2026-11-20) keep that rule rather than dropping it: up to six
+ * points from anywhere the viewer may see, a line sharing the left axis only
+ * with the same quantity - the same recorded unit, or the same two state
+ * words - the right axis for a second quantity, and no third axis at all
+ * (lib/modules/bas/chart-lines.ts). The legend says which line is on which
+ * axis; the tiles, the breaks and the gaps describe the first line and say
+ * so. The URL carries the set (`point=` and `compare=`), so a chart is a link.
+ *
+ * THE PICKER (2026-11-20) replaced the Point dropdown, which listed 334
+ * points in one column on CEI_JCI_N2: an Equipment multi-select after the
+ * JACE, and a Point list grouped by equipment and searched by name or role
+ * (point-picker.tsx).
  */
 
 const POLL_INTERVAL_MS = 60_000;
@@ -92,7 +132,15 @@ const GAP_CAUSE_LABEL: Record<string, string> = {
   unknown: "Unknown",
 };
 
-export function PointExplorer() {
+/**
+ * `canAdminister` is the page's, from `hasModuleAdmin` - never inferred here.
+ * It changes one sentence (2026-12-07): where an empty chart sends the reader.
+ * Collection Health is the module admins' screen, so only they are pointed at
+ * it; everyone else is pointed at a module admin. Nothing else on this screen
+ * depends on it: the tiles, the breaks, the shaded gaps and the Known data
+ * gaps card are the same for every BAS user.
+ */
+export function PointExplorer({ canAdminister = false }: { canAdminister?: boolean } = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -102,7 +150,20 @@ export function PointExplorer() {
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const { siteId, windowDays, range, pointId, projectId, stationId } = filters;
+  const { siteId, windowDays, range, pointId, projectId, stationId, compareSlots } = filters;
+  // The other lines to load, in slot order, free slots skipped. Keyed by
+  // value for the effect below, as the range is.
+  const compareIds = slotIds(compareSlots);
+  const compareKey = compareIds.join(",");
+
+  /**
+   * The picker's working state, which is not the chart's and stays out of the
+   * URL: the equipment chosen, and whether the Point list is open. `null`
+   * means "open exactly when no point is shown" - a Projects card lands with
+   * the list open; a chart lands with it closed.
+   */
+  const [equipment, setEquipment] = useState<string[]>([]);
+  const [listOpen, setListOpen] = useState<boolean | null>(null);
   // The trend panel as the chart (default) or the raw readings behind it.
   // In the URL like every other choice here; read by nothing on the server.
   const view: TrendView = searchParams.get(VIEW_PARAM) === TABLE_VIEW ? "table" : "chart";
@@ -116,6 +177,7 @@ export function PointExplorer() {
         pointId: string | null;
         projectId: string | null;
         stationId: string | null;
+        compareIds: readonly string[];
       },
       options: { quiet?: boolean } = {},
     ) => {
@@ -147,16 +209,16 @@ export function PointExplorer() {
   const rangeKey = range === null ? null : `${range.from}..${range.to}`;
 
   useEffect(() => {
-    void load({ days: windowDays, range, siteId, pointId, projectId, stationId });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- range is keyed by rangeKey
-  }, [load, windowDays, rangeKey, siteId, pointId, projectId, stationId]);
+    void load({ days: windowDays, range, siteId, pointId, projectId, stationId, compareIds });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- range and the lines are keyed by value
+  }, [load, windowDays, rangeKey, siteId, pointId, projectId, stationId, compareKey]);
 
   // The ref carries the CURRENT selection, so a poll cannot revert the screen to
   // whatever was selected when the timer was installed.
   const pollRef = useRef<() => void>(() => {});
   pollRef.current = () => {
     void load(
-      { days: windowDays, range, siteId, pointId, projectId, stationId },
+      { days: windowDays, range, siteId, pointId, projectId, stationId, compareIds },
       { quiet: true },
     );
   };
@@ -221,12 +283,17 @@ export function PointExplorer() {
     router.replace(`${pathname}${withRange(searchParams, next)}`, { scroll: false });
   };
 
+  /** The chart's lines, as slots. One writer: plot, add and remove all go through it. */
+  const setLines = (slots: LineSlots) => {
+    router.replace(`${pathname}${withLines(searchParams, slots)}`, { scroll: false });
+  };
+
   if (loading && data === null) return <ExplorerSkeleton />;
 
   if (error !== null && data === null) {
     const refusedRange = error.code === "validation_failed" && range !== null;
     return (
-      <section className="rounded border border-red-300 bg-red-50 p-6">
+      <section className="rounded-[var(--radius-pane)] border border-red-300 bg-red-50 p-6">
         <h2 className="text-sm font-medium text-red-900">
           {error.code === "bas_unavailable"
             ? "Building automation data is not available"
@@ -239,7 +306,7 @@ export function PointExplorer() {
           <button
             type="button"
             onClick={() => setRange({ days: windowDays })}
-            className="mt-4 rounded border border-red-300 bg-white px-3 py-1.5 text-sm hover:bg-red-100"
+            className="mt-4 inline-flex h-9 items-center rounded-[var(--radius-control)] border border-red-300 bg-white px-4 text-[0.8125rem] font-medium hover:bg-red-100"
           >
             Back to the last {windowDays === 1 ? "24 hours" : `${windowDays} days`}
           </button>
@@ -247,9 +314,9 @@ export function PointExplorer() {
           <button
             type="button"
             onClick={() =>
-              void load({ days: windowDays, range, siteId, pointId, projectId, stationId })
+              void load({ days: windowDays, range, siteId, pointId, projectId, stationId, compareIds })
             }
-            className="mt-4 rounded border border-red-300 bg-white px-3 py-1.5 text-sm hover:bg-red-100"
+            className="mt-4 inline-flex h-9 items-center rounded-[var(--radius-control)] border border-red-300 bg-white px-4 text-[0.8125rem] font-medium hover:bg-red-100"
           >
             Try again
           </button>
@@ -269,6 +336,20 @@ export function PointExplorer() {
   const reading = (value: number | null): string =>
     states === null ? formatValue(value, unit) : (stateWord(value, states) ?? "—");
 
+  // The lines, as slots and as the points they are. A slot the server did not
+  // draw (unavailable, or a third axis - said in its note) is not a line.
+  const slots = chartSlots(filters, selectedPoint?.pointId ?? null);
+  const drawn = new Set([selectedPoint?.pointId, ...data.comparisons.map((c) => c.point.pointId)]);
+  const plotted: PointOption[] =
+    selectedPoint === null ? [] : [selectedPoint, ...data.comparisons.map((c) => c.point)];
+  const lineCount = plotted.length;
+  const slotOf = (id: string): number | null => {
+    const at = slots.indexOf(id);
+    return at === -1 || !drawn.has(id) ? null : at;
+  };
+  const chosenEquipment = pruneEquipment(equipment, data.points);
+  const open = listOpen ?? selectedPoint === null;
+
   return (
     <div className="space-y-6">
       {/* ------------------------------------------------------- controls */}
@@ -276,59 +357,40 @@ export function PointExplorer() {
       <div className="flex flex-wrap items-center gap-3">
         {/*
           Project -> Building -> JACE, and here they narrow WHICH POINTS ARE
-          SELECTABLE: the point list below is built from the same intersection,
-          so picking a JACE shortens the picker rather than just annotating the
-          chart. Changing a level clears the ones under it, the point included -
-          a point belongs to a station in a building, so narrowing above it can
-          strand it.
+          SELECTABLE: the Equipment options and the Point list are built from
+          the same intersection. Changing a level clears the ones under it and
+          every line - a point belongs to a station in a building, so narrowing
+          above it can strand it.
         */}
         <Picker
           label="Project"
           value={data.selectedProjectId}
           onChange={(v) => setCascade(PROJECT_PARAM, v)}
-          options={data.projects.map((row) => [row.projectId, row.name])}
+          options={data.projects.map((row) => ({ value: row.projectId, label: row.name }))}
         />
         <Picker
           label="Building"
           value={data.selectedSiteId}
           onChange={(v) => setCascade(SITE_PARAM, v)}
-          options={data.sites.map((row) => [row.siteId, row.name])}
+          options={data.sites.map((row) => ({ value: row.siteId, label: row.name }))}
         />
         <Picker
           label="JACE"
           value={data.selectedStationId}
           onChange={(v) => setCascade(STATION_PARAM, v)}
-          options={data.stations.map((row) => [row.stationId, row.name])}
+          // Tree order: a via-parent JACE indented under the JACE whose
+          // import carries it, its own last pass beside it (2026-11-20).
+          options={stationPickerOptions(data.stations)}
         />
-
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-[var(--muted)]">Point</span>
-          <select
-            value={selectedPoint?.pointId ?? ""}
-            onChange={(event) => setParam(POINT_PARAM, event.target.value)}
-            disabled={data.points.length === 0}
-            className="min-w-56 rounded border border-[var(--border)] bg-white px-2 py-1 text-sm disabled:opacity-50"
-          >
-            {data.points.length === 0 && <option value="">No points</option>}
-            {/*
-              Arrived from a Projects card (`?point=none`): the list is
-              there and nothing is chosen. A disabled placeholder holds the
-              empty value so the select does not display the first point as
-              though it were selected. Choosing one writes `point=<id>`.
-            */}
-            {data.points.length > 0 && selectedPoint === null && (
-              <option value="" disabled>
-                Choose a point
-              </option>
-            )}
-            {data.points.map((point) => (
-              <option key={point.pointId} value={point.pointId}>
-                {point.pointName}
-                {point.pointRole === null ? "" : ` (${point.pointRole})`}
-              </option>
-            ))}
-          </select>
-        </label>
+        <EquipmentSelect
+          points={data.points}
+          value={chosenEquipment}
+          onChange={(next) => {
+            setEquipment(next);
+            // Choosing equipment is choosing what to look through: open the list.
+            setListOpen(true);
+          }}
+        />
 
         <RangePicker
           range={data.range}
@@ -348,6 +410,7 @@ export function PointExplorer() {
         {selectedPoint === null
           ? "No point selected"
           : `${selectedPoint.pointName} at ${selectedPoint.siteName}`}
+        {lineCount > 1 && ` and ${lineCount - 1} more line${lineCount === 2 ? "" : "s"}`}
         {" · "}
         {states !== null
           ? `${states.on} / ${states.off}`
@@ -377,13 +440,73 @@ export function PointExplorer() {
           {describeClockOffset(data.stationClockOffsetS, data.stationClockMeasuredAt)}
         </p>
       )}
+      {new Set(plotted.map((p) => p.stationId)).size > 1 && (
+        <p className="-mt-4 text-xs text-[var(--muted)]" data-testid="bas-stations-note">
+          The lines come from {new Set(plotted.map((p) => p.stationId)).size} JACEs, and each is stamped by its own
+          station&apos;s clock - a station whose clock is off moves its line by that much.
+        </p>
+      )}
+      <ViaParentStationNote stations={data.stations} selectedStationId={data.selectedStationId} />
+      <HiddenCopyNote note={data.hiddenDuplicate ?? null} />
+
+      {/* -------------------------------------------------------- points */}
+
+      <section className="card overflow-hidden" aria-label="Points" data-testid="bas-point-picker">
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3">
+          <h2 className="eyebrow text-[var(--muted)]">Point</h2>
+          {selectedPoint === null ? (
+            <span className="text-sm text-[var(--muted)]">
+              {data.points.length === 0 ? "No points" : "Choose a point"}
+            </span>
+          ) : (
+            <span className="inline-flex min-w-0 items-center gap-2 text-sm">
+              <span className="truncate font-medium" data-testid="bas-selected-point">{selectedPoint.pointName}</span>
+              <span className="text-xs text-[var(--muted)]">{selectedPoint.pointRole ?? "role not set"}</span>
+              {lineCount > 1 && (
+                <span className="text-xs text-[var(--muted)]">
+                  + {lineCount - 1} more line{lineCount === 2 ? "" : "s"}
+                </span>
+              )}
+            </span>
+          )}
+          {data.points.length > 0 && (
+            <Button
+              size="sm"
+              className="ml-auto"
+              onClick={() => setListOpen(!open)}
+              ariaExpanded={open}
+              testId="bas-point-list-toggle"
+            >
+              {open ? "Hide list" : selectedPoint === null ? "Show list" : "Choose another point"}
+            </Button>
+          )}
+        </header>
+        {open && data.points.length > 0 && (
+          <PointList
+            points={data.points}
+            equipment={chosenEquipment}
+            plotted={plotted}
+            slotOf={slotOf}
+            hotkey
+            onPick={(id) => {
+              // One point: opens it, as the dropdown did - the other lines go.
+              setListOpen(false);
+              setCascade(POINT_PARAM, id);
+            }}
+            onPlot={(ids) => {
+              setListOpen(false);
+              setLines(ids);
+            }}
+          />
+        )}
+      </section>
 
       {selectedPoint === null ? (
         data.points.length > 0 ? (
           // Nothing loaded, by request: a Projects card lands here. Points
           // exist and the person picks one; nothing is drawn until they do.
           <section
-            className="rounded border border-[var(--border)] p-8 text-center"
+            className="card p-8 text-center"
             data-testid="bas-choose-point"
           >
             <p className="text-sm font-medium">Choose a point</p>
@@ -393,7 +516,7 @@ export function PointExplorer() {
             </p>
           </section>
         ) : (
-          <section className="rounded border border-[var(--border)] p-8 text-center">
+          <section className="card p-8 text-center">
             <p className="text-sm font-medium">No active points</p>
             <p className="mt-1 text-sm text-[var(--muted)]">
               {data.sites.length === 0
@@ -406,9 +529,20 @@ export function PointExplorer() {
         <>
           {/* ---------------------------------------------------- tiles */}
 
+          {/*
+            One block with the tiles, so the note sits on them: space-y sets
+            margin-block-end on every child in Tailwind v4, and a negative
+            margin on the note itself pulled the tiles up over it.
+          */}
+          <div className="space-y-2">
+          {lineCount > 1 && (
+            <p className="flex items-center gap-1.5 text-xs text-[var(--muted)]" data-testid="bas-showing-note">
+              <LineSwatch slot={0} /> The tiles are showing {selectedPoint.pointName}, the first line on the chart.
+            </p>
+          )}
           <section
             aria-label="Point summary"
-            className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+            className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
           >
             <Tile
               label="Latest"
@@ -440,28 +574,21 @@ export function PointExplorer() {
               }
               tone="neutral"
             />
-            {/* Boolean: 1 or 2 is the healthy count, so the numeric thresholds do not apply (see the function). */}
-            <Tile
-              label="Readings / null records"
-              value={`${formatCount(stats.readings)} / ${formatCount(stats.nullRecords)}`}
-              tone={stats.nullRecords > 0 ? "warn" : "neutral"}
-              detail={describeNullRecords(stats.readings, stats.nullRecords)}
-            />
-            <Tile
-              label="Distinct values"
-              value={formatCount(stats.distinctValues)}
-              tone={distinctValuesTone(
-                stats.distinctValues,
-                stats.readings,
-                selectedPoint.valueKind,
-              )}
-              detail={describeDistinctValues(
-                stats.distinctValues,
-                stats.readings,
-                selectedPoint.valueKind,
-              )}
-            />
+            {/*
+              Data health (2026-11-20), in place of "Readings / null records"
+              and "Distinct values": the expected interval and where it came
+              from, the share of the period missing, the station's history
+              with "assumed" or "measured" beside an assumed or measured
+              number, and the stuck-sensor and physical-range warnings in the
+              stuck-sensor colour. Null records stay, as a line.
+            */}
+            <DataHealthTile data={data} />
           </section>
+          </div>
+
+          {/* -------------------------------------------- trend summary */}
+
+          <TrendSummaryCard data={data} lines={lineCount} onAdd={(id) => setLines(addSlot(slots, id))} />
 
           {/* ---------------------------------------------------- trend */}
 
@@ -470,6 +597,10 @@ export function PointExplorer() {
             unit={unit}
             view={view}
             onViewChange={(next) => setParam(VIEW_PARAM, next === "table" ? TABLE_VIEW : null)}
+            slots={slots}
+            onAdd={(id) => setLines(addSlot(slots, id))}
+            onRemove={(id) => setLines(removeSlot(slots, id))}
+            canAdminister={canAdminister}
           />
 
           {/* ----------------------------------------------------- gaps */}
@@ -477,6 +608,7 @@ export function PointExplorer() {
           <GapTable
             gaps={data.dataGaps}
             pointName={selectedPoint.pointName}
+            showing={lineCount > 1}
           />
         </>
       )}
@@ -503,7 +635,7 @@ export function Tile({
       className="card tile-wash px-5 py-4"
       style={{ ...TONE_STYLE[tone], ...TONE_WASH[tone] }}
     >
-      <p className="text-[0.625rem] font-medium uppercase tracking-[0.1em] text-[var(--muted)]">
+      <p className="eyebrow text-[var(--muted)]">
         {label}
       </p>
       <p
@@ -538,7 +670,7 @@ function Panel({
     <section className="card overflow-hidden">
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 pb-3 pt-4">
         <div>
-          <h2 className="font-display text-[0.8125rem] font-semibold uppercase tracking-[0.07em]">
+          <h2 className="eyebrow text-[var(--muted)]">
             {title}
             {count !== undefined && (
               <span className="font-normal text-[var(--muted)]"> ({formatCount(count)})</span>
@@ -558,36 +690,20 @@ function Panel({
 /** The trend panel's two faces. `chart` is the default and the URL's absent value. */
 export type TrendView = "chart" | "table";
 
-/** The Reset-zoom button's styling, shared by the view toggle and the download. */
-const SMALL_BUTTON =
-  "rounded border border-[var(--border)] bg-[var(--neutral-0)] px-2 py-0.5 text-[0.6875rem] hover:bg-[var(--neutral-100)] disabled:cursor-default disabled:opacity-40";
-
-/**
- * Chart / Table. A pair of pressed-state buttons rather than a tab bar or a
- * checkbox: two words, no sentence, and the pressed one says where you are.
- */
-function ViewToggle({
-  view,
-  onChange,
-}: {
-  view: TrendView;
-  onChange: (view: TrendView) => void;
-}) {
-  const option = (value: TrendView, label: string) => (
-    <button
-      type="button"
-      aria-pressed={view === value}
-      onClick={() => onChange(value)}
-      className={SMALL_BUTTON + (view === value ? " bg-[var(--neutral-100)] font-medium" : "")}
-    >
-      {label}
-    </button>
-  );
+/** Chart or table: the kit's segmented strip, announcing itself as the toggle group it always was. */
+function ViewToggle({ view, onChange }: { view: TrendView; onChange: (view: TrendView) => void }) {
   return (
-    <div role="group" aria-label="Show as" className="flex items-center gap-1">
-      {option("chart", "Chart")}
-      {option("table", "Table")}
-    </div>
+    <Segmented
+      semantics="pressed"
+      tone="light"
+      label="Show as"
+      options={[
+        { value: "chart", label: "Chart" },
+        { value: "table", label: "Table" },
+      ]}
+      value={view}
+      onChange={onChange}
+    />
   );
 }
 
@@ -605,6 +721,21 @@ function saveBlob(blob: Blob, filename: string): void {
   anchor.remove();
   URL.revokeObjectURL(url);
 }
+
+/**
+ * What an empty chart on a preset range suggests next, by reader (2026-12-07).
+ *
+ * The admin's sentence is the one this screen has always shown. Collection
+ * Health is the module admins' screen now, and a sentence that sends anyone
+ * else there sends them to a 404 - so they are sent to the person who can
+ * open it instead. Neither is a link: the admin has the tab, and for
+ * everyone else there is nowhere on the platform to link to.
+ */
+export const NO_READINGS_NEXT_STEP = {
+  admin: "Widen the range, or check Collection Health — this point may not be collecting at all.",
+  everyoneElse:
+    "Widen the range, or ask a Building Automation module admin — this point may not be collecting at all.",
+} as const;
 
 /**
  * The trend, with the line BROKEN wherever there is no data.
@@ -647,22 +778,50 @@ export function TrendPanel({
   unit,
   view = "chart",
   onViewChange,
+  slots,
+  onAdd,
+  onRemove,
+  canAdminister = false,
 }: {
   data: PointExplorerData;
   unit: string | null;
   /** Chart (default) or the raw readings behind it. */
   view?: TrendView;
   onViewChange?: (view: TrendView) => void;
-}) {
+  /** The chart's lines as slots (chart-lines.ts); absent, each line takes its position. */
+  slots?: LineSlots;
+  /** "Add point": a point id to draw as another line. Absent, no button. */
+  onAdd?: (pointId: string) => void;
+  /** The legend's remove button. */
+  onRemove?: (pointId: string) => void;
   /**
-   * The count and the longest are invisible from the chart; that the line stops
-   * at a break is not - it is the thing you are looking at. No breaks needs no
-   * sentence at all, and nothing here describes the shading.
+   * Whether the reader is a BAS module admin. Decides where the empty state
+   * sends them (`NO_READINGS_NEXT_STEP`) and nothing else. Defaults to the
+   * version that names no screen the reader may not have.
+   */
+  canAdminister?: boolean;
+}) {
+  const plotted: PointOption[] =
+    data.selectedPoint === null ? [] : [data.selectedPoint, ...data.comparisons.map((c) => c.point)];
+  const several = plotted.length > 1;
+  const slotFor = (pointId: string, position: number): number => {
+    const at = slots?.indexOf(pointId) ?? -1;
+    return at === -1 ? position : at;
+  };
+  const showingName = several && data.selectedPoint !== null ? data.selectedPoint.pointName : null;
+  /**
+   * The count, the longest and the share missing are invisible from the
+   * chart; that the line stops at a break is not. The definition of a break
+   * is interval.ts's, and the same sentence heads the list under the chart.
+   * With several lines they are the first line's, and the heading says so.
    */
   const gapSummary =
-    data.trendGaps.length === 0
+    data.breaks.count === 0
       ? undefined
-      : `${formatCount(data.trendGaps.length)} break${data.trendGaps.length === 1 ? "" : "s"} · longest ${formatHours(Math.max(...data.trendGaps.map((g) => g.hours)))}`;
+      : `${describeBreaks(data.breaks, data.expectedInterval)}${showingName === null ? "" : ` · showing ${showingName}`}`;
+  const [adding, setAdding] = useState(false);
+  // The chart's own width, for how many x-axis ticks fit (2026-11-23).
+  const [chartBox, chartWidth] = useMeasuredWidth<HTMLDivElement>();
 
   /**
    * Drag across the plot to zoom into a range; Reset goes back.
@@ -710,10 +869,13 @@ export function TrendPanel({
     setDownloading(true);
     setDownloadNote(null);
     try {
+      // Every line on the chart: with more than one, the file is a column
+      // per point aligned on timestamp (lib/modules/bas/csv.ts).
       const download = await downloadPointReadingsCsv({
         pointId: data.selectedPoint.pointId,
         from: data.range.from,
         to: data.range.to,
+        compareIds: data.comparisons.map((c) => c.point.pointId),
       });
       saveBlob(download.blob, download.filename);
       const capped = describeCappedExport(download);
@@ -734,16 +896,23 @@ export function TrendPanel({
   const panelActions =
     data.selectedPoint === null ? undefined : (
       <>
+        {/* Add point (2026-11-20): another line from anywhere; the URL carries the set. */}
+        {view === "chart" && onAdd !== undefined && (
+          <Button
+            size="sm"
+            onClick={() => setAdding((open) => !open)}
+            ariaExpanded={adding}
+            disabled={plotted.length >= MAX_CHART_LINES && !adding}
+            title={plotted.length >= MAX_CHART_LINES ? `The chart holds ${MAX_CHART_LINES} lines. Remove one from the legend to add another.` : undefined}
+            testId="bas-add-point-button"
+          >
+            Add point
+          </Button>
+        )}
         <ViewToggle view={view} onChange={(next) => onViewChange?.(next)} />
-        <button
-          type="button"
-          onClick={() => void downloadCsv()}
-          disabled={downloading}
-          className={SMALL_BUTTON}
-          data-testid="bas-download-csv"
-        >
+        <Button size="sm" onClick={() => void downloadCsv()} disabled={downloading} testId="bas-download-csv">
           {downloading ? "Downloading…" : "Download CSV"}
-        </button>
+        </Button>
       </>
     );
 
@@ -772,7 +941,7 @@ export function TrendPanel({
     data.pointExtent,
     data.stats.readings,
     // The same slack the line breaks on, so the notice and the break agree.
-    Math.max((data.collectionIntervalS ?? 0) * 3, 900) * 1000,
+    data.expectedInterval.breakThresholdS * 1000,
   );
   const recordedGaps = data.dataGaps
     .map((gap) => ({
@@ -808,6 +977,29 @@ export function TrendPanel({
           {downloadNote.text}
         </p>
       )}
+      {adding && onAdd !== undefined && view === "chart" && (
+        <AddPointPanel
+          start={data}
+          windowDays={data.windowDays}
+          lines={plotted}
+          onAdd={(id) => {
+            setAdding(false);
+            onAdd(id);
+          }}
+          onClose={() => setAdding(false)}
+        />
+      )}
+      {view === "chart" &&
+        data.comparisonNotes.map((note) => (
+          <p key={note} className="border-b px-4 py-2 text-xs" style={noticeStyle} role="note" data-testid="bas-compare-note">
+            {note}
+          </p>
+        ))}
+      {view === "table" && showingName !== null && (
+        <p className="border-b px-4 py-2 text-xs text-[var(--muted)]" data-testid="bas-table-showing">
+          The table is showing {showingName}, the first line. Download CSV has every line, a column each.
+        </p>
+      )}
       {view === "table" && data.selectedPoint !== null ? (
         <ReadingsTable
           point={data.selectedPoint}
@@ -815,7 +1007,7 @@ export function TrendPanel({
           extent={data.pointExtent}
           onTotal={(total) => setTableTotal({ key: tableKey, total })}
         />
-      ) : data.trend.length === 0 ? (
+      ) : data.trend.length === 0 && data.comparisons.every((c) => c.trend.length === 0) ? (
         <p
           className="px-4 py-8 text-center text-sm text-[var(--muted)]"
           data-testid="bas-no-readings"
@@ -824,7 +1016,7 @@ export function TrendPanel({
             ? "No point selected."
             : describeNoReadings(data.selectedPoint.pointName, data.range, data.pointExtent)}
           {data.range.kind === "preset" &&
-            " Widen the range, or check Collection Health — this point may not be collecting at all."}
+            ` ${canAdminister ? NO_READINGS_NEXT_STEP.admin : NO_READINGS_NEXT_STEP.everyoneElse}`}
         </p>
       ) : (
         <>
@@ -842,7 +1034,15 @@ export function TrendPanel({
               role="note"
               data-testid="bas-sampling-notice"
             >
+              {showingName === null ? "" : `${showingName}: `}
               {samplingNotice}
+              {several && data.sampling.kind === "bucketed" &&
+                ` With ${plotted.length} lines on the chart, each is drawn reading by reading up to ${formatCount(data.sampling.maxRaw)} readings and averaged past that.`}
+            </p>
+          )}
+          {data.trend.length === 0 && data.selectedPoint !== null && (
+            <p className="border-b px-4 py-2 text-xs" style={noticeStyle} role="note" data-testid="bas-no-readings">
+              {describeNoReadings(data.selectedPoint.pointName, data.range, data.pointExtent)}
             </p>
           )}
           {extentNotices.map((notice) => (
@@ -864,17 +1064,24 @@ export function TrendPanel({
                 {formatTimestamp(new Date(zoom.from).toISOString(), undefined, timeZone ?? undefined)} –{" "}
                 {formatTimestamp(new Date(zoom.to).toISOString(), undefined, timeZone ?? undefined)}
               </span>
-              <button
-                type="button"
-                onClick={() => setZoom(null)}
-                className="rounded border border-[var(--border)] bg-[var(--neutral-0)] px-2 py-0.5 text-[0.6875rem] hover:bg-[var(--neutral-100)]"
-              >
+              <Button size="sm" onClick={() => setZoom(null)}>
                 Reset zoom
-              </button>
+              </Button>
             </div>
           )}
 
-          <div className="h-[22rem] select-none px-3 pb-3 pt-1">
+          {several && data.selectedPoint !== null && (
+            <LinesLegend
+              lines={[
+                { point: data.selectedPoint, slot: 0, axis: "left", sampling: data.sampling },
+                ...data.comparisons.map(
+                  (c, i): LegendLine => ({ point: c.point, slot: slotFor(c.point.pointId, i + 1), axis: c.axis, sampling: c.sampling }),
+                ),
+              ]}
+              onRemove={onRemove}
+            />
+          )}
+          <div ref={chartBox} className="h-[22rem] select-none px-3 pb-3 pt-1">
             {/*
               ResponsiveContainer hands its measured size to the chart through
               context, so the chart component in between needs no width or
@@ -890,7 +1097,20 @@ export function TrendPanel({
                 zoom={zoom}
                 range={rangeMs}
                 timeZone={timeZone}
+                boxWidth={chartWidth}
                 sampled={data.sampling.kind === "bucketed"}
+                primaryName={data.selectedPoint?.pointName ?? ""}
+                primaryWithinMs={data.expectedInterval.breakThresholdS * 1000}
+                others={data.comparisons.map((c, i) => ({
+                  pointId: c.point.pointId,
+                  trend: c.trend,
+                  unit: c.point.unit,
+                  states: c.point.states,
+                  name: c.point.pointName,
+                  axis: c.axis,
+                  slot: slotFor(c.point.pointId, i + 1),
+                  withinMs: breakThresholdS(c.expectedInterval.seconds) * 1000,
+                }))}
                 selection={selection}
                 onDragStart={setDragFrom}
                 onDragMove={(at) => {
@@ -902,23 +1122,15 @@ export function TrendPanel({
           </div>
 
           {/*
-            The written list of breaks: both timestamps and a duration, which
-            is the one form that survives being read out over the phone. The
-            recorded gaps get no sentence here - their outline on the chart
-            carries the cause and a tooltip, and the table below lists them.
+            The breaks, written down: the summary line, the five longest with
+            both timestamps and a duration - the form that survives being read
+            out over the phone - and the rest behind "Show all" (2026-11-20).
+            One line per break was 280 lines a week on a point nobody had
+            entered an interval for. The recorded gaps get no sentence here -
+            their outline on the chart carries the cause, and the table below
+            lists them.
           */}
-          {data.trendGaps.length > 0 && (
-            <ul className="border-t border-[var(--border)] px-4 py-2.5 text-xs text-[var(--muted)]">
-              {data.trendGaps.map((gap) => (
-                <li key={gap.fromMs}>
-                  No readings from{" "}
-                  {formatTimestamp(new Date(gap.fromMs).toISOString(), undefined, timeZone ?? undefined)}{" "}
-                  to {formatTimestamp(new Date(gap.toMs).toISOString(), undefined, timeZone ?? undefined)} —{" "}
-                  {formatHours(gap.hours)}
-                </li>
-              ))}
-            </ul>
-          )}
+          <BreaksList breaks={data.breaks} expected={data.expectedInterval} timeZone={timeZone} showing={showingName} />
         </>
       )}
     </Panel>
@@ -951,6 +1163,10 @@ export function TrendChart({
   range = null,
   timeZone = null,
   sampled = false,
+  boxWidth = null,
+  others = [],
+  primaryName = "",
+  primaryWithinMs = Number.POSITIVE_INFINITY,
   selection,
   onDragStart,
   onDragMove,
@@ -987,6 +1203,17 @@ export function TrendChart({
   timeZone?: string | null;
   /** Whether `value` is an average with `min`/`max` beside it. Names the tooltip rows. */
   sampled?: boolean;
+  /**
+   * The chart's other lines (2026-11-20): each over the same range, on the
+   * left axis when it is the first line's quantity and on the right axis
+   * otherwise. Their samples keep their own timestamps and their own breaks;
+   * the shared cursor reads each line's value at it from them.
+   */
+  others?: ChartLine[];
+  /** The first line's name, for the shared cursor's readout. */
+  primaryName?: string;
+  /** How far from the cursor the first line's sample may be and still be "its value then". */
+  primaryWithinMs?: number;
   /** The drag in progress, or null when the pointer is up. */
   selection: TrendZoom | null;
   onDragStart: (atMs: number) => void;
@@ -995,6 +1222,11 @@ export function TrendChart({
   /** Only a test sets these. In the page the ResponsiveContainer supplies both. */
   width?: number;
   height?: number;
+  /**
+   * The measured width of the box the chart fills (2026-11-23), for how many
+   * x-axis ticks fit. A test passes `width` instead; with neither, 900px.
+   */
+  boxWidth?: number | null;
   /**
    * Opens the tooltip on one sample without a pointer. Only a test sets it:
    * jsdom lays nothing out, so no synthetic mouse event can land on the plot,
@@ -1044,13 +1276,21 @@ export function TrendChart({
    * shows the -40. Drop `min`/`max` here and
    * tests/bas-range-chart.test.tsx fails.
    */
+  const inView = (point: { tsMs: number }) =>
+    zoom === null || (point.tsMs >= zoom.from && point.tsMs <= zoom.to);
+  const valuesOf = (line: ChartLine) =>
+    line.trend
+      .filter(inView)
+      .map((point) => point.value)
+      .filter((value): value is number => value !== null);
+  const leftOthers = others.filter((line) => line.axis === "left");
+  const rightLines = others.filter((line) => line.axis === "right");
   const visibleValues = trend
-    .filter(
-      (point) =>
-        zoom === null || (point.tsMs >= zoom.from && point.tsMs <= zoom.to),
-    )
+    .filter(inView)
     .flatMap((point) => [point.value, point.min ?? null, point.max ?? null])
-    .filter((value): value is number => value !== null);
+    .filter((value): value is number => value !== null)
+    // Every line on the left axis is the first line's quantity: all must fit on it.
+    .concat(leftOthers.flatMap(valuesOf));
   /**
    * A boolean point gets the state axis: two ticks at 0 and 1, labelled with
    * its words, whatever is on screen - a day that was "On" throughout still
@@ -1068,10 +1308,38 @@ export function TrendChart({
    * value it cannot have. Numeric points keep `monotone` - see the Area below.
    */
   const lineType = states !== null ? "stepAfter" : "monotone";
+  // The right axis: the second quantity, labelled by the first line drawn on
+  // it, fitted to every line on it.
+  const rightOwner = rightLines[0] ?? null;
+  const rightAxis =
+    rightOwner === null
+      ? null
+      : rightOwner.states !== null
+        ? stateAxis(rightOwner.states, { fontSize: CHART_FONT_SIZE })
+        : valueAxis(rightLines.flatMap(valuesOf), rightOwner.unit, { fontSize: CHART_FONT_SIZE });
+  /**
+   * The x-axis ticks (2026-11-23), chosen on the building's clock by
+   * `timeAxisTicks` and handed to Recharts whole: a date once per day, on
+   * its midnight, and times between where the width allows. Recharts placed
+   * them itself before, and printed each as a bare date - two on one day read
+   * "Nov 17 Nov 17". Null (a span of a minute or two, or no data) leaves
+   * Recharts to place them with the old formatter.
+   */
+  const xFrom = typeof domain[0] === "number" ? domain[0] : trend[0]?.tsMs;
+  const xTo = typeof domain[1] === "number" ? domain[1] : trend[trend.length - 1]?.tsMs;
+  const plotWidth = (width ?? boxWidth ?? 900) - axis.width - (rightAxis?.width ?? 0) - 16;
+  const xTicks = xFrom !== undefined && xTo !== undefined ? timeAxisTicks(xFrom, xTo, { maxTicks: maxTicksFor(plotWidth), timeZone: zone }) : null;
+  const xLabels = new Map((xTicks ?? []).map((t) => [t.ms, t.label]));
+  // What the cursor walks: the first line's samples, or - when it has none in
+  // the range - the busiest other line's, so the readout still works.
+  const track =
+    trend.length > 0 || others.length === 0
+      ? trend
+      : others.reduce((a, b) => (b.trend.length > a.trend.length ? b : a)).trend;
 
   return (
     <AreaChart
-      data={trend}
+      data={track}
       width={width}
       height={height}
       margin={{ top: 8, right: 12, bottom: 4, left: 4 }}
@@ -1119,10 +1387,13 @@ export function TrendChart({
         // than a suggestion.
         allowDataOverflow
         domain={domain}
-        tickFormatter={(ms: number) => formatChartTick(ms, undefined, zone, spanMs)}
+        ticks={xTicks === null ? undefined : xTicks.map((t) => t.ms)}
+        // Every chosen tick is drawn: the density was decided from the width.
+        interval={xTicks === null ? "preserveEnd" : 0}
+        tickFormatter={(ms: number) => xLabels.get(ms) ?? formatChartTick(ms, undefined, zone, spanMs)}
         stroke="var(--muted)"
         tick={{ fontSize: CHART_FONT_SIZE }}
-        minTickGap={48}
+        minTickGap={xTicks === null ? 48 : 0}
       />
       <YAxis
         stroke="var(--muted)"
@@ -1152,6 +1423,49 @@ export function TrendChart({
               }
         }
       />
+      {rightOwner !== null && rightAxis !== null && (
+        <YAxis
+          yAxisId="right"
+          orientation="right"
+          stroke="var(--muted)"
+          tick={{ fontSize: CHART_FONT_SIZE }}
+          width={rightAxis.width}
+          domain={rightAxis.domain}
+          ticks={rightAxis.ticks}
+          interval={0}
+          tickFormatter={(value: number) =>
+            rightOwner.states !== null
+              ? formatStateTick(value, rightOwner.states)
+              : formatAxisTick(value, rightAxis.decimals)
+          }
+          label={
+            rightOwner.states !== null
+              ? undefined
+              : {
+                  value: axisLabel(rightOwner.unit),
+                  angle: 90,
+                  position: "insideRight",
+                  style: { fontSize: CHART_FONT_SIZE, fill: "var(--muted)" },
+                }
+          }
+        />
+      )}
+      {others.length > 0 ? (
+        <Tooltip
+          defaultIndex={tooltipIndex}
+          content={(props: { active?: boolean; label?: unknown }) => (
+            <LinesTooltip
+              active={props.active === true}
+              label={typeof props.label === "number" ? props.label : null}
+              lines={[
+                { trend, unit, states, name: primaryName, slot: 0, withinMs: primaryWithinMs },
+                ...others,
+              ]}
+              zone={zone}
+            />
+          )}
+        />
+      ) : (
       <Tooltip
         defaultIndex={tooltipIndex}
         labelFormatter={(ms) =>
@@ -1202,6 +1516,7 @@ export function TrendChart({
           borderRadius: "0.625rem",
         }}
       />
+      )}
       {/*
         Drawn before the Line so the shading sits underneath it. Each
         band covers a stretch with no readings at all.
@@ -1283,6 +1598,7 @@ export function TrendChart({
       */}
       {sampled && (
         <Area
+          data={trend}
           type={lineType}
           name="range"
           dataKey={(point: PointExplorerData["trend"][number]) =>
@@ -1305,11 +1621,12 @@ export function TrendChart({
           samples, so the curve never draws a peak the sensor did not
           record. A boolean point steps instead - see `lineType`.
         */
+        data={trend}
         type={lineType}
         dataKey="value"
         name="value"
-        // One accent, and it is the module's. Sensor data is the content.
-        stroke="var(--module-accent, var(--phb-cyan))"
+        // One accent, and it is the module's: the first line is slot 0.
+        stroke={lineStyle(0).stroke}
         strokeWidth={1.75}
         fill="url(#basTrendFill)"
         dot={false}
@@ -1324,25 +1641,102 @@ export function TrendChart({
         connectNulls={false}
         isAnimationActive={false}
       />
+      {/*
+        The other lines: each in its slot's colour and dash, no fill, on its
+        own data so its timestamps and its breaks are its own - an explicit
+        null breaks it exactly as it breaks the first line.
+      */}
+      {others.map((line) => (
+        <Area
+          key={line.pointId}
+          data={line.trend}
+          yAxisId={line.axis === "left" ? 0 : "right"}
+          type={line.states !== null ? "stepAfter" : "monotone"}
+          dataKey="value"
+          name={`line-${line.slot}`}
+          stroke={lineStyle(line.slot).stroke}
+          strokeDasharray={lineStyle(line.slot).dash}
+          strokeWidth={1.75}
+          fill="none"
+          fillOpacity={0}
+          dot={false}
+          activeDot={false}
+          connectNulls={false}
+          isAnimationActive={false}
+        />
+      ))}
     </AreaChart>
+  );
+}
+
+/** One of the chart's other lines, as TrendChart draws it. */
+export interface ChartLine {
+  pointId: string;
+  trend: PointExplorerData["trend"];
+  unit: string | null;
+  states: BooleanStates | null;
+  name: string;
+  axis: AxisSide;
+  /** Its colour and dash (chart-lines.ts LINE_STYLES). */
+  slot: number;
+  /** How far from the cursor its sample may be and still be "its value then". */
+  withinMs: number;
+}
+
+/**
+ * The shared cursor's readout with several lines: one time, every line's value
+ * at it, each in its own unit or state words, each beside its swatch. A
+ * line's value is its nearest sample within its own break rule - never one
+ * from the far side of a hole. Exported for tests.
+ */
+export function LinesTooltip({
+  active,
+  label,
+  lines,
+  zone,
+}: {
+  active: boolean;
+  label: number | null;
+  lines: ReadonlyArray<Pick<ChartLine, "trend" | "unit" | "states" | "name" | "slot" | "withinMs">>;
+  zone: string | undefined;
+}) {
+  if (!active || label === null) return null;
+  const word = (value: number | null, u: string | null, s: BooleanStates | null) =>
+    value === null ? "no reading" : s !== null ? formatStateTooltip(value, s) : formatTooltipValue(value, u);
+  return (
+    <div
+      className="rounded-[0.625rem] border border-[var(--border)] bg-white px-3 py-2 text-xs shadow-sm"
+      data-testid="bas-lines-tooltip"
+    >
+      <p className="font-medium">{formatTimestamp(new Date(label).toISOString(), undefined, zone)}</p>
+      {lines.map((line) => (
+        <p key={`${line.slot}-${line.name}`} className="flex items-center gap-1.5">
+          <LineSwatch slot={line.slot} />
+          <span>
+            {line.name}: {word(comparisonValueAt(line.trend, label, line.withinMs), line.unit, line.states)}
+          </span>
+        </p>
+      ))}
+    </div>
   );
 }
 
 function GapTable({
   gaps,
   pointName,
+  showing = false,
 }: {
   gaps: DataGapRow[];
   pointName: string;
+  /** Several lines on the chart: the title names the point these gaps are of. */
+  showing?: boolean;
 }) {
   const overwritten = gaps.filter((gap) => gap.cause === "roll_overwrite");
 
   return (
     <Panel
-      title="Known data gaps — periods we did not collect"
+      title={showing ? `Known data gaps for ${pointName} — periods we did not collect` : "Known data gaps — periods we did not collect"}
       count={gaps.length}
-      // Same misreading, same one line, same wording as the health screen.
-      description="A gap means we were not watching, not that equipment was off."
     >
       {gaps.length === 0 ? (
         <p className="px-4 py-8 text-center text-sm text-[var(--muted)]">
@@ -1364,19 +1758,19 @@ function GapTable({
             stays outside the box so it cannot scroll away from the rows.
           */}
           <div className="max-h-72 overflow-auto">
-            <table className="w-full min-w-[42rem] border-collapse text-sm">
+            <table className="w-full min-w-[42rem] border-collapse text-[0.8125rem]">
               <thead className="sticky top-0 z-10 bg-[var(--surface)] text-left">
                 <tr>
-                  <th className="px-3 py-2 font-medium">From</th>
-                  <th className="px-3 py-2 font-medium">To</th>
-                  <th className="px-3 py-2 text-right font-medium">Hours lost</th>
-                  <th className="px-3 py-2 font-medium">Cause</th>
-                  <th className="px-3 py-2 font-medium">Notes</th>
+                  <th className="eyebrow px-3 py-2.5 text-[var(--muted)]">From</th>
+                  <th className="eyebrow px-3 py-2.5 text-[var(--muted)]">To</th>
+                  <th className="eyebrow px-3 py-2.5 text-right text-[var(--muted)]">Hours lost</th>
+                  <th className="eyebrow px-3 py-2.5 text-[var(--muted)]">Cause</th>
+                  <th className="eyebrow px-3 py-2.5 text-[var(--muted)]">Notes</th>
                 </tr>
               </thead>
               <tbody>
                 {gaps.map((gap) => (
-                  <tr key={gap.gapId} className="border-t border-[var(--border)]">
+                  <tr key={gap.gapId} className="border-t border-[var(--divider-soft)]">
                     <td className="px-3 py-2 text-[var(--muted)]">
                       {formatTimestamp(gap.gapStart)}
                     </td>
@@ -1389,7 +1783,7 @@ function GapTable({
                     <td className="px-3 py-2">
                       <span
                         className={
-                          "inline-block rounded border px-1.5 py-0.5 text-xs font-medium " +
+                          "inline-block rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium " +
                           (gap.cause === "roll_overwrite"
                             ? "border-red-300 bg-red-50 text-red-900"
                             : "border-amber-300 bg-amber-50 text-amber-900")
@@ -1415,18 +1809,18 @@ function GapTable({
 function ExplorerSkeleton() {
   return (
     <div className="space-y-6" aria-hidden="true">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        {Array.from({ length: 5 }, (_, i) => (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {Array.from({ length: 4 }, (_, i) => (
           <div
             key={i}
-            className="rounded border border-[var(--border)] bg-[var(--surface)] p-4"
+            className="card p-4"
           >
             <div className="h-2.5 w-2/3 animate-pulse rounded bg-[var(--border)]" />
             <div className="mt-3 h-6 w-1/3 animate-pulse rounded bg-[var(--border)]" />
           </div>
         ))}
       </div>
-      <div className="rounded border border-[var(--border)]">
+      <div className="card overflow-hidden">
         <div className="h-10 border-b border-[var(--border)] bg-[var(--surface)]" />
         <div className="h-72 animate-pulse bg-[var(--surface)]" />
       </div>
@@ -1434,6 +1828,64 @@ function ExplorerSkeleton() {
   );
 }
 
+
+/**
+ * When the chosen JACE is a via-parent station (2026-11-20): that it is read
+ * through its parent, and ITS OWN last pass - the parent's pass being ok says
+ * nothing about whether this station's folder was there. Nothing for a direct
+ * station or no selection. Exported for tests.
+ */
+export function ViaParentStationNote({
+  stations,
+  selectedStationId,
+}: {
+  stations: ReadonlyArray<{
+    stationId: string;
+    name: string;
+    viaParent: boolean;
+    parentName: string | null;
+    lastPass: { status: string; at: string } | null;
+  }>;
+  selectedStationId: string | null;
+}) {
+  const station = stations.find((row) => row.stationId === selectedStationId);
+  if (station === undefined || !station.viaParent) return null;
+  const pass = describeStationPass(station.lastPass);
+  return (
+    <p className="-mt-4 text-xs text-[var(--muted)]" data-testid="bas-via-parent-note">
+      {station.name} is collected through {station.parentName ?? "its parent station"}
+      {" · "}
+      <span style={{ color: pass.tone === "ok" ? undefined : TONE_INK[pass.tone] }}>{pass.label}</span>
+    </p>
+  );
+}
+
+/**
+ * The point asked for is a dead copy the platform hid (2026-11-23): what it
+ * reads, and a link to the live point it copies. A small note above the
+ * picker, not an error - the copy is still collected, and the live reading
+ * is one click away. A point a person hid is still refused with the red box.
+ * Exported for tests.
+ */
+export function HiddenCopyNote({ note }: { note: HiddenDuplicateNote | null }) {
+  if (note === null) return null;
+  return (
+    <p
+      className="-mt-2 rounded-[var(--radius-row)] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs"
+      data-testid="bas-hidden-duplicate-note"
+      role="status"
+    >
+      <span className="font-medium">{note.pointName}</span>
+      <span className="text-[var(--muted)]"> on {note.stationName}</span>
+      {" · "}
+      {describeHiddenDuplicateNote(note)}{" "}
+      <Link href={liveCopyHref(note.live)} className="font-medium underline">
+        {note.live.stationName}/{note.live.name}
+      </Link>
+      .
+    </p>
+  );
+}
 
 /**
  * One level of the Project -> Building -> JACE cascade.
@@ -1451,27 +1903,23 @@ function Picker({
 }: {
   label: string;
   value: string | null;
-  options: Array<[string, string]>;
+  options: DropdownOption[];
   onChange: (value: string | null) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 text-sm">
+    <div className="flex items-center gap-2 text-sm">
       <span className="text-[var(--muted)]">{label}</span>
-      <select
+      <Dropdown
+        label={label}
         value={value ?? ALL_SITES}
-        onChange={(event) =>
-          onChange(event.target.value === ALL_SITES ? null : event.target.value)
-        }
+        onChange={(next) => onChange(next === ALL_SITES ? null : next)}
         disabled={options.length === 0}
-        className="rounded border border-[var(--border)] bg-white px-2 py-1 text-sm disabled:opacity-50"
-      >
-        <option value={ALL_SITES}>All</option>
-        {options.map(([key, text]) => (
-          <option key={key} value={key}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
+        options={[
+          { value: ALL_SITES, label: "All" },
+          ...options,
+        ]}
+        className="min-w-44"
+      />
+    </div>
   );
 }

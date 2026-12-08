@@ -81,6 +81,9 @@
     "authUrl": {
       "value": ""
     },
+    "appMinReplicas": { "value": 0 },
+    "appMaxReplicas": { "value": 3 },
+    "appHttpConcurrentRequests": { "value": 10 },
     "customDomainName": {
       "value": ""
     },
@@ -104,6 +107,12 @@
       "value": false
     },
     "coAnthropicApiKeyInKeyVault": {
+      "value": false
+    },
+    "kbAnthropicApiKeyInKeyVault": {
+      "value": false
+    },
+    "fpAnthropicApiKeyInKeyVault": {
       "value": false
     },
     "basCredentialKeyInKeyVault": {
@@ -132,6 +141,25 @@
       "value": "ids:<driveId>/<itemId>"
     },
 
+    "enableKbWorker": {
+      "value": false
+    },
+    "kbAppTenantId": {
+      "value": ""
+    },
+    "kbAppClientId": {
+      "value": ""
+    },
+    "kbSharePointLibraryUrl": {
+      "value": ""
+    },
+    "kbEmbeddingEndpoint": {
+      "value": ""
+    },
+    "kbEmbeddingDeployment": {
+      "value": ""
+    },
+
     "coReviewAppTenantId": {
       "value": ""
     },
@@ -142,6 +170,24 @@
       "value": ""
     },
 
+    "enableBasReports": {
+      "value": false
+    },
+    "basReportsSchedulerCron": {
+      "value": "*/15 * * * *"
+    },
+    "basMailClientId": {
+      "value": ""
+    },
+    "basMailTenantId": {
+      "value": ""
+    },
+    "basMailbox": {
+      "value": ""
+    },
+    "basReportsAllowSend": {
+      "value": false
+    },
     "enableDbBackup": {
       "value": false
     },
