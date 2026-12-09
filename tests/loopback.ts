@@ -26,8 +26,16 @@
  * rewritten.
  */
 export function loopbackLiteral(url: string): string {
-  return url.replace(
-    /^(postgres(?:ql)?:\/\/(?:[^@/?#]*@)?)localhost(?=[:/?#]|$)/i,
-    (_whole, before: string) => `${before}127.0.0.1`,
-  );
+  // scheme://authority/rest, where authority is [userinfo@]host[:port]. The
+  // host is what follows the LAST "@" of the authority, so a user, a password
+  // or a database that happens to be called localhost is never touched.
+  const parts = /^(postgres(?:ql)?:\/\/)([^/?#]*)(.*)$/is.exec(url);
+  if (parts === null) return url;
+  const [, scheme, authority, rest] = parts as unknown as [string, string, string, string];
+  const at = authority.lastIndexOf("@");
+  const userinfo = authority.slice(0, at + 1);
+  const hostAndPort = authority.slice(at + 1);
+  const host = /^localhost(?=:|$)/i.exec(hostAndPort);
+  if (host === null) return url;
+  return `${scheme}${userinfo}127.0.0.1${hostAndPort.slice(host[0].length)}${rest}`;
 }
