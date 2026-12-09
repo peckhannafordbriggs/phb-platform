@@ -17302,6 +17302,48 @@ against the jobs' real history, which is where the shadow collector's band
 was found an hour too long (*What silence means per job*, below).
 *Testing the alerts* below is the list of what remains.
 
+### Where Phase 13 stands (2026-12-09): the alerts off, the check job parked
+
+**As of 2026-12-09 production has Phase 13's Azure alerts OFF and the
+collector check job parked.** Read that day: the resource group holds no
+`Microsoft.Insights` resource, and `<baseName>-bas-collector-check` exists
+on the schedule `0 0 1 1 *`, which does not fire before 1 January. The
+owner's local parameters file is set to match - `enableAlerts` false and
+`basCollectorCheckCron` `"0 0 1 1 *"`, with `alertContactEmails` and
+`enableBasCollectorCheck` left as they were - **so a plain template
+deployment changes neither**: a what-if with the file as it stands and only
+the running images on the command line showed nothing to create, nothing to
+delete and no schedule change.
+
+**Why.** The `Microsoft.Insights` resource provider is not registered on
+the subscription (`az provider show -n Microsoft.Insights --query
+registrationState` read `NotRegistered`), so the 21 alert resources - the
+action group, three metric rules and seventeen log rules - cannot be
+created yet. **A what-if does not catch that**: with `enableAlerts` true it
+listed all 21 as resources to create and raised nothing. Registration is
+subscription-scoped and is IT's (*Who can fix what: the labels*).
+`Microsoft.AlertsManagement` read `NotRegistered` the same day; whether the
+rules need it was not established.
+
+**To bring Phase 13 live, once Vitis has registered `Microsoft.Insights`:**
+in the parameters file set `enableAlerts` to true and take the
+`basCollectorCheckCron` line out, then follow *Testing the alerts* below in
+its own order, with what it says first about the backup image and the times
+to avoid: **Deployment one**, the two tests (**The silence**, **The forced
+failure**), **Deployment two**, then **Write down what happened**. Read
+against today's state that section differs in two places:
+`alertContactEmails` and `enableBasCollectorCheck` are already in the file,
+and the check job already exists, so Deployment one creates the 21 alert
+resources and no job. The parked schedule still goes on the command line
+for Deployment one, as its step 1 says, and Deployment two is the routine
+command without it; with the line left in the file, Deployment two would
+leave the job parked.
+
+**Separate from Phase 13:** the platform's own two alerts from PR #171,
+collector silent and backup missing, are live since 2026-12-09 and need
+neither `Microsoft.Insights` nor anything above (*Platform alerts
+(2026-12-09): the two emails the platform itself sends*).
+
 ### Where the alerts go
 
 `alertContactEmails` in the gitignored parameters file. **In production it is
