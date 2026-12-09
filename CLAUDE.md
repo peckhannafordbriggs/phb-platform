@@ -571,6 +571,26 @@ explained as *the laptop-side record is not classifier output, with
 evidence* - first used to exclude `ZZ-PMTEST-0001` and `ZZ FIX2 DT-01`,
 which the reports still print. As of 2026-12-04 there is no day one yet.
 `WINDOW.md`'s day count knows neither rule; the record is the count.
+**Amended by the owner on 2026-12-07 (plan § 14c): the floor is four
+counted weekdays, ending Thursday 2026-12-10**, for the calendar before
+the owner's departure, giving up one quiet day; and the other exit
+conditions have a deadline - by Thursday's 23:00 UTC report every path
+observed or exercised synthetically, no STOP, every FAIL explained, or
+that condition and not the calendar decides the close. **Day one was
+2026-12-07.** Read that day, three paths were uncovered and the report's
+table was wrong in four places; `phb-co-engine` #28 carries the two
+`ZZSHADOW` exercises (near-duplicate keys, a duplicate CO Key), the replay
+of a resubmission with the form the laptop kept at each attempt (the
+engine re-scrubs on the form's bytes, not on a new intake file), and the
+collector's corrections. **Merged, built and deployed the same day as
+`part-e-shadow-ab9c3a3`, and by that day's 23:00 UTC report every path
+was observed or exercised**: both exercises held three runs of three and
+the chain replayed EQUIVALENT through Graph. The record's *Week 2* has
+each run and what it does not show; the count stood at one of four that
+evening and **two of four after Tuesday 2026-12-08**, a day with no new
+item, the laptop's two runs each after a snapshot, and `CCHMC 18` scrubbed
+by the laptop and replayed EQUIVALENT.
+`runbook.md` → *The synthetic exercises*.
 
 **Two findings from cutover prep, 2026-11-02, both true today.** (1) The
 `phb-co-engine` image never carried `infra/`: the three shadow jobs in the
@@ -2524,7 +2544,7 @@ either anywhere else — point at them.
 | `docs/bas-plausibility-verification.md` | **The value-plausibility check against live data:** both dead sensors flagged, nothing else, the thresholds defended by the longest healthy runs, the cost measured, four mutations |
 | `docs/phase-12-part-c-verification.md` | **Part C's record, 2026-10-28:** the bar, the five comparison runs including the four that failed and why, what eight-of-eight proves and does not, what was kept and deleted, and how to re-run |
 | `docs/phase-12-part-d-verification.md` | **Part D's record, step by step:** D0's capture (20 laptop answers, three excluded with evidence); D1's harness and the first replay — every reproducible deterministic item equivalent, no FAIL, no STOP, no model call made; D2's bid leader — the scorer against the live master names, the first real call and the two things it found (the schema keywords the API refuses; a refusal on a toy prompt), the cache read back; D3's classification — the first replay on the real emails, 13 of 15 labels exact three of three, the injection fixture answered as a plain quote, and the internal-sender rule the owner decided the same day — a named divergence from the laptop, decided by code before the model, after which both unstable internal items come out the same way every run; D4's Q&A log — code keeps the record in the laptop's own shape, the model adds the writer's words, one prompt change after a consistent miss, the owner's two Q&A decisions built the same day; D5's match by body inference — 15 of 17 equivalent, every item the laptop declined declined by the container too, no STOP, no instability across three runs, the two gaps both closed COs the container was never offered; D6's plumbing — the archive sweep through the store held to the shipped script by a differential, the tracker-unreadable rule, the image with the scripts, the job spec |
-| `docs/phase-12-part-e-plan.md` | **Part E, the plan, approved 2026-10-29:** a read-only reader identity with Read on the live tree, the state snapshot before each laptop run, both halves (the classifier as a scheduled shadow, the intake engine as a post-hoc replay with the Part C instrument), Phase 13's schedule without its alerts, the STOP file, the daily report, exit by path coverage with a five-laptop-weekday floor (ten until 2026-11-30), the cost, what `PHASE-13.md` now gets wrong, the owner's eight decisions (§ 14), the floor amended on 2026-11-30 (§ 14a) and the dates counting the IT grant (§ 15, the forecast of 2026-10-29) |
+| `docs/phase-12-part-e-plan.md` | **Part E, the plan, approved 2026-10-29:** a read-only reader identity with Read on the live tree, the state snapshot before each laptop run, both halves (the classifier as a scheduled shadow, the intake engine as a post-hoc replay with the Part C instrument), Phase 13's schedule without its alerts, the STOP file, the daily report, exit by path coverage with a floor of four counted weekdays (five until 2026-12-07, ten until 2026-11-30), the cost, what `PHASE-13.md` now gets wrong, the owner's eight decisions (§ 14), the floor amended on 2026-11-30 (§ 14a), § 8 amended on 2026-12-04 (§ 14b), the floor amended again on 2026-12-07 with a deadline for the other exit conditions and the plan for the paths the mail has not brought (§ 14c), and the dates counting the IT grant (§ 15, the forecast of 2026-10-29) |
 | `docs/phase-12-part-e-equivalence.md` | **Part E: what counts as equivalent**, written 2026-09-22 before any comparison ran so the bar cannot be set to fit a disagreement; recovered and re-checked 2026-10-28 |
 | `docs/phase-12-part-e-verification.md` | **Part E's record:** what E1–E6 built and where it is held, the one finding from the real engine on the way, then day one, the weeks, every disagreement, the path coverage table at close, what the window proves and does not |
 | `docs/BAS Health Report Build Spec.md` | **Jim's spec for the BAS health report** (27 October 2026): the twenty questions with their sections, applies-to and points required, the persistence rules, the Not Applicable / Not Monitored rule and the template every report follows |
