@@ -11821,7 +11821,7 @@ name. That note is the collector's record of what it did, not a fault: it is
 the entry with `"stage": "discovery"` in `bas_ingest_runs.errors`, and it
 names the histories added and marked. (Until 2026-12-09 the screen counted it
 with the errors and printed *1 error* in red; *A collector run reads "1
-note"*, below.) About half an hour after the rename the old point is on the
+note"*, above.) About half an hour after the rename the old point is on the
 *No longer reported by the station* card, and the station's row in Settings →
 General shows *N points look renamed*. The two points now OVERLAP where they
 used to leave a hole: the new point's first readings are the same records the
