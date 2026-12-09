@@ -695,6 +695,7 @@ describe("the Points list", () => {
     needsDecision: true,
     hiddenSource: null,
     hiddenReason: null,
+    stoppedSince: null,
     duplicateOf: null,
   });
   const list = (p: SettingsPoint): StationPointsList => ({

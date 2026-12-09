@@ -5,14 +5,105 @@
 Read this first. It is deliberately short and deliberately honest — about what works, what
 doesn't, what will break, and what you can safely ignore.
 
-Three other documents matter, in this order:
+Other documents, by when you need them:
 
 | When | Read |
 |---|---|
-| Something is broken right now | `runbook.md` |
-| You are about to change something | `WHY-ITS-BUILT-THIS-WAY.md` |
+| Something is broken right now | `runbook.md`. It is organised by symptom: search it for the words on your screen |
+| You want the picture: how a request flows, every job, every identity | `ARCHITECTURE.md` |
 | You need to run it locally | `DEVELOPER-SETUP.md` |
-| You are about to build a module | `PLATFORM-CONTEXT.md` |
+| You are about to change something | `WHY-ITS-BUILT-THIS-WAY.md`, then `docs/14-adding-a-feature.md` |
+| You are about to build a module | `PLATFORM-CONTEXT.md`, then `docs/10-adding-a-module.md` |
+| It is cutover day for the change-order engine | `docs/PHASE-14.md` |
+
+`README.md` maps every other document in the repository.
+
+---
+
+## Where things stand on 7 December 2026
+
+The newest section. Where it disagrees with an older paragraph further down,
+this one is right. The first table was **read from the running resources on
+7 December 2026**, not from the template or from memory, except where a row
+gives another date.
+
+**The address is `https://platform.phb1899.com`.** The original
+`azurecontainerapps.io` address still answers.
+
+### What is live
+
+| Piece | State on 7 December 2026 |
+|---|---|
+| Web app | Runs the image built from the latest merge to `main`. One replica always on, three at most. Sign-in works |
+| Modules | All five are registered, by migration, and deployed: Change Orders, BAS, Cost Intelligence, Knowledge Base, Freeze Protection |
+| Change Orders send gate | Open (`PHB_ALLOW_SEND` is `true`) since 14 October 2026. Still one person, one draft, one click |
+| Needs Review tab | Its settings are on the running app. Replies from a note and the Trash view merged on 1 December |
+| Jobs that run by themselves | Cost Intelligence worker · Knowledge Base worker · BAS Reports scheduler and worker · nightly database backup · the change-order shadow run's feed and collector |
+| Nightly backup | Failed every night from 23 November to the morning of 4 December; fixed that day. **Succeeded on 4 (by hand), 5, 6 and 7 December**, read from the job's executions |
+| Jobs that only run when a person starts them | The classifier job. Two one-off probe jobs from 30 November are also still there and do nothing; they can be deleted |
+| Database | PostgreSQL Flexible Server in `eastus2`, 35 days of point-in-time restore (read 4 December). The deploy applies every migration on `main` when it merges: 56 as of today |
+| The change-order engine | **Still runs on the owner's laptop**, twice each weekday, exactly as before. Nothing in Azure is the live engine yet |
+
+`ARCHITECTURE.md` § 5 has every job with its schedule, and § 7 every Microsoft
+identity and what it may touch.
+
+### What is in flight this week
+
+**The shadow run's window is open and is due to end on Thursday 10 December.**
+The cloud copy of the change-order engine runs beside the laptop, reads the
+live folders with an identity that cannot write, and is compared with what the
+laptop did. Day one was Monday 7 December. By the owner's decision of 7
+December the window ends with Thursday's 23:00 UTC report **if every exit
+condition holds by then**: every path observed or exercised, no STOP file, no
+unexplained FAIL. If one does not hold, the window is not over, whatever the
+date. § 6 below was written while the read-only grant was still pending; the
+grant landed and was proven on 30 November.
+
+- The record, and the authority on whether the window passed:
+  `docs/phase-12-part-e-verification.md`. The rules: `docs/phase-12-part-e-plan.md`
+  § 14 onward.
+- How to operate it: `runbook.md` → *The change-order shadow run*.
+- **Do not tidy, move or reformat those documents, or the `WINDOW.md` and
+  report files the jobs write, while the window runs.**
+
+**Cutover is planned and has not happened.** After the window passes, the
+cloud engine takes over from the laptop. That is Phase 14, and
+`docs/PHASE-14.md` is the one checklist for the day: every item any document
+says must happen at, before or after cutover, each with its source. Until
+cutover the laptop is the live engine. After it, keep the laptop's setup
+documented as the rollback for at least a month. **Never run both against the
+live folders at once.**
+
+**One open pull request is marked HOLD in its title and must not be merged
+early:** #107, the production engine jobs behind `enableCoLive` (hold until the
+shadow run passes). Its description says what it waits for.
+
+### What nobody will be told
+
+**The platform has one automatic alert: the Azure budget email.** Nothing
+tells anyone that a deploy failed, the nightly backup failed, sign-in broke,
+a shadow job stopped, the laptop slept through a run, or a model key was
+revoked. The backup failing thirteen nights running, unnoticed, is what that
+looks like. The Phase 13 alerts are in the template behind `enableAlerts`;
+until they are deployed (`runbook.md` → *Alerts (Phase 13 Part B)* →
+*Turning the alerts on, once*), the monitoring is a person: § 7 below is the
+routine, and `ARCHITECTURE.md` § 9 lists what to look at and where.
+
+### What still depends on the person who is leaving
+
+The owner (Mahi Sheth) leaves in December 2026. These are bound to that
+person or that person's machine, and each needs a new home before the last
+day:
+
+| Thing | Where it is now | What to do |
+|---|---|---|
+| The live change-order engine and classifier | Scheduled tasks on the owner's laptop, under their Windows account | Cutover (`docs/PHASE-14.md`) is what ends this. If cutover has not happened, the tasks must be recreated on another machine first: the change-order corpus in SharePoint, `CO Process Handoff`, says how |
+| `infra/main.parameters.json` | On the owner's machine only. It is gitignored, because it names the subscription and the resource group | Get the file. Without it a template deployment cannot be run. If it is lost, rebuild it from `infra/main.parameters.example.json` and the running resources: `infra/README.md` → *Deploy* shows how to read the live values a deployment must be told |
+| The Azure budget email | Goes to the owner and to one other administrator | Put current addresses in `budgetContactEmails` and run a template deployment (§ 5) |
+| The classifier's replay fixtures | A folder on the owner's laptop, outside every repository, because they are derived from real vendor email | Needed only to re-measure the classifier against the laptop's answers. `docs/phase-12-part-d-verification.md` → D0 says what they are and how they were captured |
+| Merging to `main`, and the right to bypass its protection | The owner's GitHub account | A GitHub organisation owner names the next person. Bypass is for emergencies only (`CLAUDE.md` → *Working rules*) |
+| Template deployments and every by-hand Azure step | The owner's Azure account | Vitis Technologies grants the next person the same roles (`runbook.md` → *What to ask IT for* → Request 1 lists them) |
+| The model keys for BAS and Change Orders | Personal Anthropic keys linked to Jim, not to the owner | Nothing now. They stop the day **Jim** leaves (§ 5) |
 
 ---
 
@@ -21,8 +112,8 @@ Three other documents matter, in this order:
 An internal web platform for Peck Hannaford + Briggs. Employees sign in with their PH+B
 Microsoft account and see whichever internal systems an admin has granted them.
 
-Two modules are in service, Change Orders and BAS. Karthik's two are built in the same
-repository and deployed beside them.
+Five modules are deployed. Change Orders and BAS came first; Cost Intelligence, Knowledge
+Base and Freeze Protection are built in the same repository and deployed beside them.
 
 **Change Orders** — a company-owned interface to the `changeorder@phb1899.com` mailbox. The
 change-order automation (eleven Power Automate flows, SharePoint, and two scheduled AI
@@ -107,14 +198,19 @@ Next.js app (Azure Container Apps, eastus2) — https://platform.phb1899.com
       └──► Key Vault ── secrets, by reference, never in the template
 
 Container Apps Jobs, same identity and database, no web traffic:
-      Cost Intelligence worker · BAS Reports scheduler and worker
+      Cost Intelligence worker · Knowledge Base worker
+      · BAS Reports scheduler and worker
       · nightly database backup (on since 23 Nov 2026; check it weekly — § 7)
+      · the change-order shadow run (feed, collector, classifier; phb-co-engine's image)
 
 Separately, and independently:
 
 Building controllers ──► Python collector on the office PC (phb-bas) ──► same PostgreSQL
 Change-order automation (11 Power Automate flows) ──► same mailbox
 ```
+
+`ARCHITECTURE.md` is the longer version of that picture: one request traced through
+every layer, every job with its schedule, every identity and what it may touch.
 
 **Deployed as of 9 September 2026, in `eastus2`.** That diagram is the shape of the
 running system rather than a plan. All seven Azure resources are up, the migrations are
@@ -165,10 +261,13 @@ first sign in. This is intentional.
 ### The five admins
 
 The list below is what production's `BOOTSTRAP_ADMIN_EMAIL` held when this was written,
-not a statement of who should be an admin: to change it, edit the variable on the
-container app and redeploy (the seed adds admins, it never removes them), and
-add or remove the admin flag on the Admin screen. Remember the platform refuses
-to leave zero active admins.
+not a statement of who should be an admin. **To make someone an admin or remove one, use
+the Admin screen.** The variable only feeds the seed, which adds admins and never removes
+them, and which ran in production once, on 9 September 2026; it is run again only to
+recover from having no admin at all (`runbook.md` → *Zero admins after seeding*). To
+change the variable itself, change `bootstrapAdminEmails` in the parameters file and run a
+template deployment: edited on the container app by hand, it is drift (§ 7). Remember the
+platform refuses to leave zero active admins.
 
 Seeded from the `BOOTSTRAP_ADMIN_EMAIL` environment variable:
 - `krachamolla@phb1899.com`
@@ -198,12 +297,13 @@ names them):
 |---|---|---|
 | SSO | Employee sign-in | Client ID `220921c1-f23e-4d01-b354-736884ba3d00`. Client secret expires **13 August 2028** |
 | Change Order Mail | Graph access to the mailbox | Client ID `d1795907-d017-4a5e-9da3-033c4bee4ec1`. Scoped by Exchange policy to that one mailbox. **No SharePoint access, by design** |
-| phb-platform-co-review | Read-only Graph access to ONE SharePoint folder, `_needs_review`, for the Needs Review tab | Client ID `b9e81eed-5153-4d73-a72a-1f729e37ad21`, created 2026-10-21. `Files.SelectedOperations.Selected` consented and granted Read on that folder only - proven as the app on 2026-11-30: read 200, write 403, the parent folder 404. Signs in with the managed identity through a federated identity credential (added 2026-11-19); no secret. The three template parameters are in the parameters file from 2026-11-30, so the tab goes live at the next template deployment. `runbook.md` → *What to ask IT for* → *Request 5 status*; `docs/needs-review-verification.md` |
+| phb-platform-co-review | Read-only Graph access to ONE SharePoint folder, `_needs_review`, for the Needs Review tab | Client ID `b9e81eed-5153-4d73-a72a-1f729e37ad21`, created 2026-10-21. `Files.SelectedOperations.Selected` consented and granted Read on that folder only - proven as the app on 2026-11-30: read 200, write 403, the parent folder 404. Signs in with the managed identity through a federated identity credential (added 2026-11-19); no secret. The three template parameters are in the parameters file from 2026-11-30, and the settings were read on the running app on 2026-12-07. `runbook.md` → *What to ask IT for* → *Request 5 status*; `docs/needs-review-verification.md` |
 | phb-platform-bas-mail | Sends BAS report email from `controlls@phb1899.com` | **Requested, not confirmed** (Request 7). `Mail.Send` only, fenced by its own Exchange policy to that one mailbox, managed identity and no secret. Until it exists, and `BAS_REPORTS_ALLOW_SEND` is opened (§ 8), report email does not go and each delivery says why. `runbook.md` → *Turning report email on* |
 
-The change-order engine's registrations, including the read-only reader the shadow run is
-waiting on (Request 6), belong to `phb-co-engine`; `runbook.md` → *What to ask IT for* has
-every request and its status.
+The change-order engine's registrations, including the read-only reader the shadow run
+uses (Request 6, granted and proven as the app on 2026-11-30), belong to `phb-co-engine`;
+`runbook.md` → *What to ask IT for* has every request and its status, and
+`ARCHITECTURE.md` § 7 lists every registration, what it may touch and how it signs in.
 
 **The mailbox fence is load-bearing.** Graph application permissions reach every mailbox in
 the tenant by default. An Exchange ApplicationAccessPolicy restricts this app to
@@ -237,7 +337,8 @@ will break the mailbox **on developer machines only**. That is in `runbook.md` �
 
 **None of these fail loudly.** That's the pattern across this whole system — the
 characteristic bug isn't a crash, it's something that quietly didn't happen. `runbook.md`
-is organized around symptoms for exactly that reason.
+is organized around symptoms for exactly that reason. The only automatic alert anywhere
+is the budget email in the table above; `ARCHITECTURE.md` § 9 lists what nothing watches.
 
 ---
 
@@ -251,13 +352,17 @@ verified end to end against the live mailbox. Reply, reply-all, forward, compose
 delete. Conversation grouping. Pictures in a message body are shown.
 
 A **Needs Review** tab lists the notes the change-order classifier leaves in SharePoint's
-`_needs_review` folder, beside the email each one is about. It is read-only by
-construction — a handled note is still moved by a person in SharePoint — and it says "not
-connected" until its app registration can sign in (§ 4).
+`_needs_review` folder, beside the email each one is about. Since 1 December 2026 a person
+can reply to or forward that email from the note (through the mailbox's own editor and
+send route: one editing surface, one send path), and can move a note to a Trash view as
+trashed, done or replied. **SharePoint is still only read**: the note's state is the
+platform's own row, the file stays where the automation put it, and a handled note is
+still archived by a person in SharePoint. `docs/13-needs-review.md` is the plain-language
+reference. The tab says "not connected" if its app registration cannot sign in (§ 4).
 
-3,018 automated tests across the platform as of 18 November 2026, plus verification
-records in `docs/` for Phases 1, 8, 9, 11 and 12 Parts B–D, BAS Analyze, the
-value-plausibility check and Reports Phase 2.
+4,116 automated tests across the platform as of 7 December 2026 (a full run takes about
+fifteen minutes on a laptop), plus verification records in `docs/` for Phases 1, 8, 9, 11
+and 12 Parts B–E, BAS Analyze, the value-plausibility check and Reports Phase 2.
 
 **The UI redesign shipped too**, across several phases rather than as one. The palette is
 sampled from the logo and every value carries the WCAG measurement that justifies it;
@@ -332,7 +437,7 @@ Part A built the Dockerfile, the CI pipeline and the Bicep. Part B deployed them
 
 | | |
 |---|---|
-| Running | Seven resources in `eastus2` at the first deployment, with Container Apps Jobs added since (§ 3). Every migration on `main` is applied by the deploy job on merge — 39 as of 18 November 2026; the count is in `prisma/migrations/`, not here. The production seed ran once, by hand, on 9 September, and never again: a module row reaches production by migration |
+| Running | Seven resources in `eastus2` at the first deployment, with Container Apps Jobs added since (§ 3). Every migration on `main` is applied by the deploy job on merge — 56 as of 7 December 2026; the count is in `prisma/migrations/`, not here. The production seed ran once, by hand, on 9 September, and never again: a module row reaches production by migration |
 | Address | `https://platform.phb1899.com` since 22 October 2026, with a managed certificate; the original `azurecontainerapps.io` address still answers, and a sign-in started there finishes on the new one |
 | Region | `eastus2`, not `eastus` — PostgreSQL Flexible Server is **offer-restricted** in `eastus` for this subscription. A restriction, not a quota, so more capacity cannot be requested |
 | Sign-in | Works, and has for weeks: the admins, Mahi and two testers use the deployed site. The production redirect URI is therefore in place |
@@ -386,7 +491,8 @@ app log settles that, and the crons match what `09 Scheduled Task Prompts VERBAT
 recorded — that is a document in the SharePoint `CO Process Handoff` corpus (see § 9),
 not a file in this repository. Moving them into Azure is Phases 12–14.
 
-**Phase 12 Parts A to D are done, and Part E is built and waiting on one grant.** The
+**Phase 12 Parts A to D are done, and Part E, the shadow run, opened its window on
+7 December 2026** (*Where things stand*, at the top, is current). The
 engine is in version control for the first time
 (`phb-co-engine`), the inventory that every later part depends on is written
 (`docs/12-ai-layer-inventory.md`), a dormant `Bid Tracker.xlsx` write was found and
@@ -396,16 +502,20 @@ Azure, and produced output equivalent to the local store's on all eight fixture 
 (2026-10-28; `docs/phase-12-part-c-verification.md`). The two before-cutover decisions
 were closed the same day: the intake rule is in the repository, and the sentinel flows'
 trigger was observed firing on files the engine's identity wrote through Graph
-(`docs/phase-12-part-c-plan.md` → *Before cutover*). Part D (29 October) turned the
+(`docs/phase-12-part-c-verification.md` → *Before cutover*). Part D (29 October) turned the
 laptop's classifier into tested code with four model judgments, each of which may decline
 to a person, and replayed it against the laptop's own live answers
 (`docs/phase-12-part-d-verification.md`). Part E, the shadow run beside the laptop, is
 built; it waits on a read-only app registration requested on 29 October (Request 6), and
-its window — at least five laptop weekdays (counted, since 2026-12-04, as the plan's § 14b says: a clean batch for day one, then any weekday whose snapshot preceded the laptop's run), and longer until every exit condition holds —
+its window — at least four counted weekdays since 2026-12-07, five before that (counted, since 2026-12-04, as the plan's § 14b says: a clean batch for day one, then any weekday whose snapshot preceded the laptop's run), and longer until every exit condition holds —
 starts the business day after that lands (`docs/phase-12-part-e-verification.md`). The
 floor was ten until the owner cut it to five on 2026-11-30, because the grant has consumed
 the calendar and Part C already proved equivalence eight for eight
-(`docs/phase-12-part-e-plan.md` § 14a).
+(`docs/phase-12-part-e-plan.md` § 14a). On 2026-12-07 the owner cut it again, to four
+counted weekdays ending Thursday 2026-12-10, for the calendar before the owner's departure,
+and gave the other exit conditions that day's 23:00 UTC report as their deadline (§ 14c).
+Day one was 2026-12-07. If a path is still uncovered, a STOP has been written or a FAIL is
+unexplained on Thursday, the window is not done, whatever the date.
 
 It's the only work in this project that can break a pipeline the business depends on daily,
 so the sequence matters: extract a file-access layer from a ~196 KB Python script,
@@ -440,12 +550,20 @@ merges; nobody has a standing personal branch. Someone other than the author rev
 merges. On merge to `main`, CI runs the tests, builds the container image and boots it,
 and compiles the Bicep. Nothing deploys from a personal machine.
 
-`deploy.yml` triggers on `main` and is gated on the `AZURE_*` repository variables. All
-seven are set — `AZURE_CLIENT_ID` was the last, on 16 September 2026 — so **a merge to
-`main` deploys to production**: image build, migration, revision rollout. The job skips
+`deploy.yml` triggers on `main` and is gated on the `AZURE_*` repository variables. The
+seven the web app needs are set — `AZURE_CLIENT_ID` was the last, on 16 September 2026 —
+so **a merge to `main` deploys to production**: image build, migration, revision rollout.
+Four more variables name the worker jobs, and each one that is set makes the same merge
+rebuild and roll out that job's image too. The job skips
 itself, as a **grey** check rather than a red one, only when one of the first three
 variables is empty. Since all are set, a grey check is no longer the gate working; it
 means somebody cleared a variable. `runbook.md` → *A deploy fails*.
+
+**The deploy does not wait for the tests.** CI and the deploy are two separate workflows
+that both start on the merge. The green tick on the pull request, before it is merged, is
+the only automatic check between a change and production. After a merge, look at the
+*Deploy* run in the repository's Actions tab: its last step asks the live site's
+`/api/health` and fails the run if it does not answer. Nothing emails anyone when it is red.
 
 **Changing the Azure resources themselves** is a template deployment, run by hand, and it
 replaces the whole container app with what the template and the gitignored parameters file
@@ -523,14 +641,17 @@ Nothing to do with the platform. Worth understanding if you ever work on that fl
 
 ## 9 · Who to ask
 
-| Topic | Who |
-|---|---|
-| Azure, Entra, app registrations, Microsoft licensing | Vitis Technologies |
-| Mailbox permissions, M365 access | Brenda Bolten |
-| The change-order process itself | Whoever is operating it |
-| BAS / Niagara / the building controller | Building Controls & Solutions (the lab station's licence holder) |
-| Cost Intelligence, Knowledge Base, Freeze Protection, Wire Sheets | Karthik (`krachamolla@phb1899.com`); after he leaves, § 11 and `TODO.md` |
-| What a BAS health report should ask | Jim, the author of `docs/BAS Health Report Build Spec.md` |
+| Topic | Who | How |
+|---|---|---|
+| Azure, Entra, app registrations, federated credentials, Exchange policies, Microsoft licensing | **Vitis Technologies**, the company's outside IT provider | By ticket. Every request made so far is in `runbook.md` → *What to ask IT for*, word for word with its status; copy the closest one. They do exactly what the ticket says, so say exactly what you need and how you will check it |
+| Mailbox permissions, M365 access | Brenda Bolten | |
+| The change-order process itself | Whoever is operating it | |
+| What a BAS health report should ask, and what a finding should be called | **Jim**, the author of `docs/BAS Health Report Build Spec.md` | One is still open: `runbook.md` → *Data Health rolled up to Watch with half the building offline* |
+| The model keys for BAS and Change Orders | **Jim**: both are personal Anthropic keys linked to Jim (§ 5) | Replace them before Jim leaves, not after |
+| A building's controls: a history to add on a controller, a station's clock, what a point is | **The Controls team**, `controlls@phb1899.com` (two L's; it is also the address BAS report email is sent from) | |
+| Niagara itself, and the lab station's licence | Building Controls & Solutions | |
+| Cost Intelligence, Knowledge Base, Freeze Protection, Wire Sheets | Karthik (`krachamolla@phb1899.com`); after Karthik leaves, § 11 and `TODO.md` | |
+| Who merges, who deploys, who holds the parameters file | Until December 2026, Mahi Sheth. After that, whoever the company names: *Where things stand*, at the top, lists what has to be handed to them | |
 
 The change-order automation has its own nineteen-document handoff set in SharePoint under
 `CO Process Handoff`. Start with `00 START HERE` and `08 WHY ITS BUILT THIS WAY`. That
@@ -549,6 +670,14 @@ corpus is about the automation; this repository's `docs/` is about the platform.
    in *Admin → Employees*.
 3. **Read `WHY-ITS-BUILT-THIS-WAY.md` before your first change.** Most of what looks odd is
    odd on purpose.
+4. **Look at last night's backup**, and put it in your week (§ 7). It failed thirteen
+   nights in a row once and nobody was told.
+5. **Find out whether cutover has happened.** If the change-order engine still runs on a
+   laptop, find out whose, and read `docs/PHASE-14.md` before touching anything near it.
+6. **Go down the table in *What still depends on the person who is leaving*** and make
+   sure each row has a new home.
+7. **Run it locally** (`DEVELOPER-SETUP.md`) and make one small change through a pull
+   request, end to end, before you need to make one in a hurry.
 
 ---
 
@@ -589,14 +718,110 @@ merge to `main` rebuild the worker's image. The KB requests are in `runbook.md` 
 
 ### Not merged
 
-- Wire Sheets (Tridium Niagara), on the branch `feat/wire-sheets`.
-- Admin -> Usage (AI spend per module), PR #152.
+- Wire Sheets (Tridium Niagara), on the branch `feat/wire-sheets`. It is in `TODO.md`.
 
-Both are in `TODO.md`.
+Admin -> Usage (AI spend per module), PR #152, merged on 4 December 2026.
+
+---
+
+## 12 · Standing decisions, with their dates and reasons
+
+Each of these was decided on purpose, and each has been questioned at least
+once since. Before reopening one, read the entry named in the last column:
+it says what breaks if the decision is undone. `§` numbers are sections of
+`WHY-ITS-BUILT-THIS-WAY.md`.
+
+### The platform
+
+| Decision | When | Why | Where |
+|---|---|---|---|
+| One repository, one Next.js app, one PostgreSQL. No microservices, message queue, Redis or staging environment | August 2026 | Whoever inherits this is one person. Background work is Container Apps Jobs whose queues are database rows | `CLAUDE.md` → *Stack* |
+| Sign-in is Microsoft Entra ID only. The platform stores no password and creates no account | August 2026 | Identity is IT's job; a second user store is a second thing to forget to disable | § 4, § 5 |
+| Employees appear by signing in, with no access. Admins grant; they never create | August 2026 | Onboarding is a toggle, and nobody is granted something by default | § 4 |
+| Grants are read from the database on every request, never from the session | August 2026 | A revoked grant takes effect on the next request, not at sign-out | § 6 |
+| A missing grant answers 404, not 403 | August 2026 | A module you cannot use should not be discoverable | § 7 |
+| A module admin is not a platform admin | September 2026 | Someone can run a module's settings without being able to grant access | § 37 |
+| Bootstrap admins come from the seed, never from a migration. Migrations contain no email addresses | August 2026 | A migration is permanent and public; a list of people is neither | § 8 |
+| A module row reaches production by migration, never by seed | 1 October 2026 | The production seed ran once. Two modules had pages and no row, so nothing could be granted | `docs/10-adding-a-module.md` |
+| `migrate dev` has a database of its own, enforced by the Prisma config | 17 September 2026 | It once offered to reset the only copy of the BAS readings | § 46 |
+| No credential that expires in production. Every Microsoft sign-in from Azure is the managed identity with a federated credential; production refuses to start with a client secret | Mail: August 2026. Sign-in: 17 September 2026 | An expiring secret is an outage with a date on it and nobody left who remembers it | `CLAUDE.md` prohibition 7, § 56 |
+| Nothing is bound to one person's account: owners are groups | August 2026 | People leave | `CLAUDE.md` prohibition 6 |
+| One branch per change, a pull request for everything, the owner merges, an agent never does | Ruleset since September 2026; the agent rule 2 November 2026 | A merge to `main` is a production deploy | `CLAUDE.md` → *Working rules* |
+| The audit screen shows account and access events only; everything is still recorded | 26 October 2026 | The screen is for "who can see what"; mail sends and questions are read with SQL | § 73 |
+| One model key per module, each under its own name, none falling back to another | 16 October 2026 (Change Orders); 4 November (Freeze Protection); 11 November (Knowledge Base) | Billed, limited and revoked separately. The SDK's default name would silently use the BAS key | § 68 |
+| The BAS and Change Orders model keys are personal keys linked to Jim | 29 October 2026 | An accepted risk, chosen by the owner over waiting for an organisation key. They stop the day Jim leaves | § 5 above; `runbook.md` → *Both Anthropic keys fail at once* |
+
+### Change Orders
+
+| Decision | When | Why | Where |
+|---|---|---|---|
+| Outlook stays a complete, working path forever. Nothing is built that only the platform can do | August 2026 | If the platform is down for a week, the change orders still went out | § 2 |
+| Nothing is ever sent automatically from `changeorder@`. One person, one draft, one click | Inherited from the automation; held since August 2026 | It is the whole safety model: `sendMail` appears in none of the eleven flows | § 11, § 13 |
+| The mail identity is app-only, fenced to the one mailbox by an Exchange policy. No delegated access | August 2026; fence verified 19 August | No per-employee mailbox grant, and a token when nobody is signed in | § 10 |
+| Exchange is the source of truth. No message is stored; no index, no webhooks, no sync | August 2026 | A second copy of mail is a second thing to keep right, and a privacy problem | § 9 |
+| Two send guards in the mail service: the send gate, and `ZZTEST`-only writes outside production | August 2026 | Development runs against the live mailbox. A send cannot be undone | § 12 |
+| The send gate is open in production | 14 October 2026, after the supervised test send of 29 September | The module is for sending reviewed drafts | `runbook.md` → *Verify the deployment before migrating*, item 4 |
+| Change notifications (webhooks) evaluated and declined; the screen polls every 20 seconds | Phase 9, September 2026 | Exchange answers in 250 ms; a subscription lifecycle was not worth 20 seconds for three users | § 19 |
+| A conversation list collects the whole folder to a cap and groups it; no paging | Phase 9 | A group built from one page states a count that is false | § 18 |
+| Delete is a move to Deleted Items. Permanent delete is exposed nowhere | Phase 8 | Graph's own delete goes somewhere Outlook cannot easily reach | § 20 |
+| Search is subject-only | Phase 8 | Full-text search returns ids that go stale when a message moves | § 17 |
+| Needs Review reads one SharePoint folder through its own identity, and never writes to SharePoint. Trash, done and replied are the platform's own rows | 21 October and 1 December 2026 | The mail identity's fence must not widen; the notes are the automation's files | § 69, § 99 |
+| The context panel (a draft beside its change-order record) was not built | August 2026 | It was the one feature with no Outlook equivalent | § 6 above |
+
+### The change-order engine (Phases 12 to 14)
+
+| Decision | When | Why | Where |
+|---|---|---|---|
+| The engine's dormant `Bid Tracker.xlsx` write was removed | Phase 12 Part B, September 2026 | Writing the workbook from a library breaks the flows' table binding without an error | § 40 |
+| `Bid Tracker.xlsx` is read by downloading its bytes; never written, never through the workbook API | 30 November 2026 | The workbook API refused a folder-scoped read. A download writes nothing | `CLAUDE.md` prohibition 4 |
+| The cloud engine reaches SharePoint as its own identity, limited to one site, and refuses the live folder by name | Part C, complete 28 October 2026 | A copy can be wrong safely; the live tree cannot | § 74, `docs/phase-12-part-c-verification.md` |
+| An intake is chosen by the time stamped in its file name, not the file system's clock | 28 October 2026 | SharePoint and a container disagree about modified times. The laptop keeps the old rule until cutover | `docs/phase-12-part-c-verification.md` → *Before cutover* |
+| The certificate another tool left on the engine's app registration stays | 2 November 2026 | An accepted exposure, written down, cheaper than the outage risk of removing it | `runbook.md` → *Decision — the `PnP.Powershell` certificate on `phb-co-engine` stays* |
+| The classifier is tested code with four model judgments; any judgment may decline to a person | Part D, 29 October 2026 | Most of the task was a rule the old prompt stated outright; a model should decide only what is a judgment | § 75 |
+| Three named differences from the laptop's classifier (an internal sender is never a vendor reply; one Q&A entry per commitment; `answers_note`) | 29 October 2026 | Decided by the owner during the replay, to be carried into the live prompt at cutover | `docs/phase-12-part-e-equivalence.md` |
+| The shadow run reads live with an identity that cannot write, and one STOP file halts it | Part E, plan approved 29 October 2026 | The comparison must be unable to disturb what it measures | § 76 |
+| The shadow window's minimum length: ten laptop weekdays, cut to five, then counted differently, then cut again to end on 10 December | 29 October, 30 November, 4 December and 7 December 2026 | The read-only grant took a month, and Part C had already shown the engine equivalent. Every other exit condition was kept each time | `docs/phase-12-part-e-plan.md` § 14 onward |
+
+### Infrastructure
+
+| Decision | When | Why | Where |
+|---|---|---|---|
+| Production is in `eastus2` | 9 September 2026 | PostgreSQL Flexible Server is offer-restricted in `eastus` for this subscription | `runbook.md` → *Deploying to Azure (Phase 7 Part B)* |
+| The subscription id and resource group name are never written in the repository or the documents | September 2026 | A test fails the build if either appears | `tests/deploy-guards.test.ts` |
+| A template deployment is told which image to keep | 13 October 2026 | The template and the deploy workflow each own half of the container app; a default image once replaced the running one | § 66 |
+| The two secure template parameters are optional; left out means unchanged | 21 October 2026 | A mistyped value at a prompt rotated the production database password | § 70 |
+| A change made by hand in Azure is drift until the parameters file says the same | 11 and 12 November 2026 | The next deployment silently reverts it; it nearly did twice | § 7 above |
+| Secrets a person sets are Key Vault secrets the template knows by name and never writes | 1 October 2026 | The value is in one place and in no deployment history | § 62 |
+| The custom domain is in the template, bound in two passes | 21 and 22 October 2026 | Azure will not issue a certificate for a name no app carries | § 71 |
+| The nightly backup runs as the database administrator, to storage outside the server | Built 21 October, on since 23 November, working since 4 December 2026 | The server's own backups are lost with the server; a narrower role cannot be granted on this service | § 72 |
+| The web app keeps one replica always on | 12 November 2026, by hand, then put in the parameters file | Found as drift and kept. About ten dollars a month. **Never confirmed as intended**: an open question, below | `runbook.md` → *Keeping one replica warm* |
+
+**Building Automation** has as many decisions again, and they are that module's
+own: `docs/08-bas-and-niagara.md`, `docs/09-bas-what-is-built.md` and the BAS
+entries of `WHY-ITS-BUILT-THIS-WAY.md`. The two that reach outside the module
+are in this document already: the database must never be stopped (§ 2), and
+report email is the one automatic sender, from its own mailbox behind its own
+gate (§ 8).
+
+### Open questions, not decisions
+
+- **Is one always-on replica intended?** It was found, not chosen
+  (`runbook.md` → *Keeping one replica warm*).
+- **The two Exchange admin checks from Phase 11** have never been run: the
+  operator's Full Access on the mailbox, and `Test-ApplicationAccessPolicy`
+  from the Exchange side (`docs/phase-11-verification.md`).
+- **`CO Intake 3` logged ten runs and one sent message on 26 August 2026**
+  (§ 8). Unexplained, and nothing to do with the platform.
+- **Key Vault purge protection is off**, left that way so the first
+  deployments could be repeated. `runbook.md` → *A key vault name cannot be
+  reused, and `list-deleted` will lie to you* says to turn it on once the
+  deployment has settled. It has settled; nobody has turned it on.
 
 ---
 
 *First written 28 August 2026; revised 14 September 2026, when the platform was deployed
 and a second developer joined; last revised 18 November 2026, to match what is running:
-the data in Azure, Reports and the jobs, the Admin screen, and the drift rule. Where I wasn't sure, I said so rather than
+the data in Azure, Reports and the jobs, the Admin screen, and the drift rule; and on
+7 December 2026, for the handover itself: *Where things stand*, who to ask, and the
+standing decisions in § 12. Where I wasn't sure, I said so rather than
 guessing — that convention runs through the whole `docs/` folder and is worth keeping.*

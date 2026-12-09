@@ -53,10 +53,14 @@ Two words that come up constantly:
 
 ## 2. Where each piece goes — Cost Intelligence as the worked example
 
-Cost Intelligence (`cost-intelligence`) is the smallest module in the
-repository: a row, a constants file, a page that shows a placeholder card, and
-an accent entry. It is the minimum that makes a module visible and grantable.
-Copy its shape; substitute your key.
+Cost Intelligence (`cost-intelligence`) was registered on 2026-09-23 as the
+smallest possible module: a row, a constants file, a page that shows a
+placeholder card, and an accent entry. That is the minimum that makes a
+module visible and grantable, and it is what this section shows. Cost
+Intelligence has grown into a full module since, so its page no longer looks
+like 2b; the placeholder component is still there for a new module's first
+page. Copy the shape below; substitute your key. Section 7 is what comes
+after.
 
 ### 2a. The constants file — `lib/modules/cost-intelligence/constants.ts`
 
@@ -344,6 +348,41 @@ What a grant does, and does not do:
 So the full path from "merged" to "a person sees it" is: migration applied by
 the deploy → row exists → admin opens `/admin`, finds the employee, turns the
 module on → the employee's next page load shows it in the sidebar.
+
+---
+
+## 7. After the five pieces: what a working module adds
+
+The five pieces make a module exist and open. Everything a module then does
+follows the same path as any other change, which is
+`docs/14-adding-a-feature.md`: read it next. This section is the list of what
+a real module adds, where each thing goes, and the test that will stop the
+build if it is done wrong. Freeze Protection is the smallest complete module
+in the repository and the one to copy from; `docs/15-freeze-protection.md` is
+its map.
+
+| What you add | Where it goes | The rule | What stops you if you get it wrong |
+|---|---|---|---|
+| **API routes** | `app/api/modules/<key>/…/route.ts` | Every handler begins with `requireModuleAccess(<KEY>)` and returns `denialResponse(access.denial)` when it fails: 404 without a grant, never 403. The body is parsed with a strict zod schema (422 on anything unexpected). Answers go through `ok`, `fail`, `validationFailed` and `serverError` in `lib/api/response.ts`. Write one wrapper for the module and use it in every route: `app/api/modules/freeze-protection/handle.ts` is the model | Your own route tests. A route test must mock `@/auth` or it will not load. The middleware already answers 401 to an unauthenticated `/api/*` request (`tests/middleware-http.test.ts`) |
+| **A service layer** | `lib/modules/<key>/` | Routes and pages are thin. Prisma is called only from here, so a rule lives in one place and is tested without HTTP | A `'use client'` file that imports anything reaching `@/lib/db` breaks `npm run build` and nothing earlier: keep constants a client needs in a file with no Prisma import |
+| **Tables** | `prisma/schema.prisma` and a migration, tables prefixed for the module (`fp_`, `kb_`, `bas_`) | `docs/14-adding-a-feature.md` § 2. Never edit a migration that has been applied anywhere | The suite refuses to start when the test database is behind: `npm run db:test:setup` |
+| **The module's chrome and tabs** | A shell **component** beside the pages (`fp-shell.tsx`), built from `PageFrame`, `ModuleHeader` and `moduleAccentStyle` | A component, not a `layout.tsx`, so it never wraps a 404. Every page still calls `requireModuleAccess` itself | `tests/page-frame.test.tsx`, `tests/module-header.test.tsx` |
+| **A settings screen, and module admins** | The page, plus one line in `MODULE_SETTINGS_SURFACES` in `lib/module-settings.ts`, in the same pull request | The settings page and its routes use `requireModuleAdmin`. The line is what makes the admin screen offer the settings switch for your module | `tests/module-settings-surface.test.ts` fails if a declared route has no page. Granting module admin on a module with no line answers 422 |
+| **Audit rows** | A new action in the union in `lib/audit.ts`, written in the same transaction as the change | `docs/14-adding-a-feature.md` § 6. Wording goes in `lib/admin/audit-describe.ts` | `KNOWN_ACTIONS` is a total record: an action without wording fails typecheck |
+| **A figure on the Home card** | A resolver in `lib/home/service.ts` | Optional. Without one the card still appears, with no figure. A figure must be real and must turn its own failure into "unavailable" | `runbook.md` → *Home shows a module with no figure* |
+| **A model key** | Its own variable name in `lib/env-names.ts`, its own lazy reader under `lib/modules/<key>/`, its own Key Vault secret behind a `…InKeyVault` flag in `infra/main.bicep` | One key per module, passed to the client explicitly, never a fallback to another module's. `ANTHROPIC_API_KEY` is the SDK's default name, so a client built without `apiKey` silently uses Building Automation's key | Copy `tests/fp-anthropic-key.test.ts` for your module. `tests/deploy-guards.test.ts` fails unless the new flag is named in **both** `infra/README.md` and `runbook.md` |
+| **Any other variable** | `lib/env-names.ts`, `.env.example`, and `infra/main.bicep` if production needs it | `docs/14-adding-a-feature.md` § 7. Read lazily, so the app boots without it and the module says *not configured* | `tests/deploy-guards.test.ts` holds readers, names and template to each other |
+| **Work that outlives a request** | A queue table, and a Container Apps Job that drains it (`scripts/<job>.ts`, its own Dockerfile, a job in `infra/main.bicep` behind an `enable…` flag, a build step and a variable in `deploy.yml`) | `PLATFORM-CONTEXT.md`, decision 6. A job script must never import `lib/env.ts`, which parses the web app's whole boot schema. The job's full name must fit Azure's 32 characters | `tests/bas-reports-jobs-env.test.ts` is the model for the import-graph test. `tests/deploy-guards.test.ts` computes every job name with the production values |
+| **Nothing in the admin screens** | — | The admin pages read modules from the `modules` table and never name one | `tests/admin-lists-and-modules.test.ts` fails on a literal module key under `app/(platform)/admin` |
+| **Runbook entries** | `runbook.md`, one per new failure mode: symptom, cause, fix, who can fix it | Written in the same pull request. A module whose failure modes live in its author's head is not finished | Nothing automatic. This is the one a reviewer has to ask for |
+
+Then the pull request, the merge and the deploy are
+`docs/14-adding-a-feature.md` §§ 9 and 10. Two things from there that
+matter more for a module than for a small change: a merge to `main` **is** a
+production deployment, migration included, and it does not wait for the
+tests; and the row your migration inserts makes the module grantable in
+production the moment it lands, so merge the registration only when the page
+behind it is fit to be seen by whoever an admin grants it to.
 
 ---
 

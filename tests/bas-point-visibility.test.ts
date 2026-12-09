@@ -384,6 +384,7 @@ describe("the Points list renders the checkbox", () => {
     needsDecision: true,
     hiddenSource: null,
     hiddenReason: null,
+    stoppedSince: null,
     duplicateOf: null,
   });
 

@@ -1,143 +1,266 @@
 # Getting set up on the PHB platform
 
-Everything you need to get the platform running on your machine and start building.
-Should take about an hour, most of it waiting on installs.
+From nothing to the app running on your machine and the tests passing. Written
+for someone who has never seen this codebase or this company.
+
+**Every step below was run in order on 7 December 2026**, from a fresh clone
+into an empty folder with a brand-new database, on Windows 11 with Node 24.
+Where a step says how long it takes, that is what it took. What was *not* run
+that day is said where it applies.
+
+Budget an hour. About twenty minutes of it is waiting: four for the install,
+fifteen for the first full test run.
 
 ---
 
-## What you're setting up
+## What you are setting up
 
-The platform is a Next.js app with a PostgreSQL database. You'll run both locally. Sign-in
-goes to Microsoft with your real PH+B account, so you log in as yourself — there are no
-test accounts and no passwords stored anywhere.
+A Next.js app and a PostgreSQL database, both on your machine. Nothing else:
+no queue, no cache, no second service.
 
-Your module will live in this same repo alongside Change Orders and Building Automation.
+Two things about it are unusual, and both are deliberate:
+
+- **Sign-in is real.** It goes to the company's Microsoft tenant, with your own
+  `@phb1899.com` account. There are no test accounts and no passwords stored
+  anywhere. Until you have a company account and one secret (step 4), the app
+  runs and every test passes, but you cannot get past the sign-in page.
+- **Some of what your local app talks to is production.** The Change Orders
+  module reads the real `changeorder@phb1899.com` mailbox. Read *Things that
+  will bite you* at the end before you configure that module.
 
 ---
 
 ## 1 · Install what you need
 
-- **Node.js 20 or newer** — `node --version` to check
-- **PostgreSQL 16 or newer** — the installer will ask you to set a password for the
-  `postgres` user. Write it down, you'll need it in step 3
-- **Git**
-- **Chromium for Playwright**, after step 5's `npm install`: `npx playwright install chromium`
-  (about 170 MB, into your user profile). The BAS Reports worker prints a report to PDF
-  with it, and `tests/bas-reports-pdf.test.ts` does the same; until it is there that test
-  fails with *Executable doesn't exist*, which is the message and not a bug
-- **Optional, only for the module you work on:**
-  - Knowledge Base: **LibreOffice**, to read old Word `.doc` files. Found on `PATH` or in
-    its default install folder; without it those files fail with a sentence saying so
-  - Cost Intelligence worker: **Python 3** with `pip install openpyxl reportlab pypdf Pillow`,
-    **poppler** (`pdftotext`), and `npm install -g docx pptxgenjs`. The skills call these;
-    it is what `Dockerfile.cip-worker` installs
+| Tool | Version | Check | Notes |
+|---|---|---|---|
+| **Git** | any recent | `git --version` | |
+| **Node.js** | 20 or newer. CI uses **24**; use that if you have the choice | `node --version` | Comes with `npm` |
+| **Docker Desktop** | any recent | `docker --version` | The easy way to get the database (step 2). Not needed if you install PostgreSQL yourself |
 
-## 2 · Clone the repo
+A shell: every command here is written for **bash** (Git Bash on Windows,
+which comes with Git). They also work in PowerShell unless a step says
+otherwise.
+
+Later, and only if you need them:
+
+- **Chromium for Playwright**, after step 5's install:
+  `npx playwright install chromium` (about 170 MB, into your user profile).
+  One test prints a PDF with it. Without it `tests/bas-reports-pdf.test.ts`
+  fails with *Executable doesn't exist*, which is that message and not a bug.
+- **`psql`**, the PostgreSQL command-line client. Four tests drive SQL scripts
+  through it and **skip themselves** when it is not installed. You only have
+  it if you installed PostgreSQL natively.
+- For one module only:
+  - Knowledge Base: **LibreOffice**, to read old Word `.doc` files. Found on
+    `PATH` or in its default install folder; without it those files fail with
+    a sentence saying so.
+  - Cost Intelligence worker: **Python 3** with
+    `pip install openpyxl reportlab pypdf Pillow`, **poppler** (`pdftotext`),
+    and `npm install -g docx pptxgenjs`. The skills call these; it is what
+    `Dockerfile.cip-worker` installs.
+
+---
+
+## 2 · Start a database
+
+The app needs **PostgreSQL 17 with the pgvector extension**. The Knowledge
+Base migration creates a `vector` column, and without the extension both
+`migrate deploy` and the test setup stop at `20261027120000_add_kb_index`.
+
+### The easy way: one container
 
 ```bash
-git clone https://github.com/peckhannafordbriggs/phb-platform.git
-cd phb-platform
-npm install
+docker run -d --name phb-pg -e POSTGRES_PASSWORD=devpass \
+  -p 127.0.0.1:5432:5432 pgvector/pgvector:pg17
+
+docker exec phb-pg createdb -U postgres phb_platform
+docker exec phb-pg createdb -U postgres phb_platform_dev
 ```
 
-## 3 · Create your databases
+That is the image CI uses. On 7 December it gave PostgreSQL 17.12 with
+pgvector 0.8.7.
 
-Three of them: one your app runs against, one that `prisma migrate dev` may reset as
-often as it likes, and one the test suite wipes between runs.
+- `devpass` is a password for a database only your machine can reach
+  (`127.0.0.1`). Pick your own if you like; you will type it in step 4.
+- **Port 5432 already taken?** You have another PostgreSQL running. Map a
+  different port, `-p 127.0.0.1:55432:5432`, and use `55432` in step 4.
+- The container keeps its data until you remove it. `docker stop phb-pg` and
+  `docker start phb-pg` are safe. `docker rm -f -v phb-pg` deletes everything
+  in it.
 
-```bash
-createdb phb_platform
-createdb phb_platform_dev
-```
+Three databases are used, and they must be three different ones:
 
-The test database is created for you in step 5.
-
-## 4 · Write your `.env.local`
-
-Copy `.env.example` to `.env.local`, then fill it in. **`runbook.md` has a full section on
-this** — *"Filling in `.env.local` on a new machine"* — which says exactly where each value
-comes from. Short version:
-
-**You generate these yourself:**
-
-| Variable | What to put |
-|---|---|
-| `DATABASE_URL` | `postgresql://postgres:YOURPASSWORD@localhost:5432/phb_platform` |
-| `TEST_DATABASE_URL` | Same but ending `/phb_platform_test` |
-| `MIGRATE_DEV_DATABASE_URL` | Same but ending `/phb_platform_dev` |
-| `AUTH_SECRET` | Run `npx auth secret` — yours alone, doesn't need to match anyone's |
-| `AUTH_URL` | `http://localhost:3000` |
-| `BOOTSTRAP_ADMIN_EMAIL` | Your own `@phb1899.com` address. This makes you admin on your own machine |
-| `ALLOWED_EMAIL_DOMAINS` | `phb1899.com` |
-| `PHB_ALLOW_SEND` | `false` — leave it false, see the warning below |
-| `BAS_ASK_DATABASE_URL` | **Optional.** Only for the BAS Analyze tab. Run `npm run bas:analyze:role` and paste what it prints; leave it out and the tab says it is not configured while everything else works. Needs `ANTHROPIC_API_KEY` beside it. `runbook.md` → *Analyze says it is not configured* |
-| `CO_MAILBOX` | `changeorder@phb1899.com` |
-
-**Ask the platform owner for these.** They're the same for everyone, just not in the repo:
-
-- `AUTH_MICROSOFT_ENTRA_ID_ID` (client ID, not secret)
-- `AUTH_MICROSOFT_ENTRA_ID_TENANT_ID`
-- `AUTH_MICROSOFT_ENTRA_ID_SECRET` — get this over Teams, not email
-
-The `GRAPH_*` variables are only needed if you're working on the Change Orders mailbox.
-Leave them empty otherwise — the app runs fine without them and that module just reports
-itself as not configured.
-
-### Module settings (optional)
-
-Only for the module you work on. Leave the rest empty: each module says it is not
-configured and everything else works. Values come from the platform owner over Teams;
-`.env.example` explains every variable.
-
-| Module | Set | Without it |
+| Database | What it is for | Created by |
 |---|---|---|
-| Cost Intelligence | `CIP_SKILLS_DIR` and `CIP_PROJECTS_DIR` (your OneDrive copies), or `CIP_SHAREPOINT_SKILLS_FOLDER`, `CIP_SHAREPOINT_PROJECTS_FOLDER` and `PHB_PLATFORM_CIP_APP_*`. The worker also needs `ANTHROPIC_API_KEY` | Sync says not configured; runs stay Queued |
-| Knowledge Base | Source: `KB_LOCAL_SOURCE_DIR` (your OneDrive `KB` folder), or `KB_SHAREPOINT_LIBRARY_URL` and `PHB_PLATFORM_KB_APP_*`. Search: `KB_EMBEDDING_ENDPOINT`, `KB_EMBEDDING_DEPLOYMENT`, `KB_EMBEDDING_API_KEY`. Answers: `KB_ANTHROPIC_API_KEY` | Nothing to index; search by words only; no answers |
-| Freeze Protection | `FP_ANTHROPIC_API_KEY` | The schedule import is off; add equipment by hand |
+| `phb_platform` | The one your running app uses | you, above |
+| `phb_platform_dev` | A scratch database that `prisma migrate dev` may reset whenever it likes | you, above |
+| `phb_platform_test` | Wiped between test files | `npm run db:test:setup`, in step 5 |
 
-## 5 · Set up the database
+### The other way: PostgreSQL installed on your machine
+
+Install PostgreSQL 17 (16 also works), remember the password you give the
+`postgres` user, then:
 
 ```bash
-npx prisma migrate deploy      # creates the tables
-npm run db:test:setup          # creates and migrates the test database
-npm run seed                   # departments, positions, modules, your admin row
-npm run seed:dev               # 130 fake employees so lists and filters have volume
+createdb -U postgres phb_platform
+createdb -U postgres phb_platform_dev
 ```
 
-`npx prisma migrate dev` is not in that list on purpose. It goes to `phb_platform_dev` and
-nowhere else — the CLI refuses to run it against anything holding BAS readings, or against
-the database `DATABASE_URL` names. Author a migration there, then `migrate deploy` it to
-`phb_platform`. `runbook.md` → *Which command touches which database* has the loop.
-
-### pgvector
-
-The Knowledge Base migration creates the `vector` extension, so your PostgreSQL
-needs pgvector installed **before** `migrate deploy` or `db:test:setup`, or both stop
-at `20261027120000_add_kb_index`. Check with:
+You must also install **pgvector** into it. Check whether you have it:
 
 ```sql
 SELECT name, default_version FROM pg_available_extensions WHERE name = 'vector';
 ```
 
-No row means it is not installed. On Windows, pgvector's own instructions build it
-with the Visual Studio C++ build tools, from an *x64 Native Tools Command Prompt*
-run as Administrator:
+No row means it is not installed. On macOS, `brew install pgvector`. On
+Windows, pgvector's own instructions build it with the Visual Studio C++ build
+tools, from an *x64 Native Tools Command Prompt for VS* run as Administrator,
+with the *Desktop development with C++* workload installed:
 
 ```cmd
-set "PGROOT=C:\Program Files\PostgreSQL\18"
+set "PGROOT=C:\Program Files\PostgreSQL\17"
 git clone --branch v0.8.7 https://github.com/pgvector/pgvector.git pgvector-0.8.7
 cd pgvector-0.8.7
 nmake /F Makefile.win
 nmake /F Makefile.win install
 ```
 
-Set `PGROOT` to your installed version, and build a pgvector release that
-supports it: **PostgreSQL 18 needs pgvector 0.8.1 or later** (0.8.0 stops with
-`vacuum_delay_point: too few arguments`). The prompt must be *x64 Native Tools
-Command Prompt for VS*, run as administrator, with the *Desktop development with
-C++* workload installed. On macOS, `brew install pgvector`. Then
-re-run step 5. `runbook.md` -> *A migration fails with "extension "vector" is not
-allow-listed"*.
+Set `PGROOT` to your installed version. PostgreSQL 18 needs pgvector 0.8.1 or
+later (0.8.0 stops with `vacuum_delay_point: too few arguments`).
+
+*The native path was not re-run on 7 December; the Docker path was. If the
+native build fights you, use the container.*
+
+---
+
+## 3 · Get the code
+
+```bash
+git clone https://github.com/peckhannafordbriggs/phb-platform.git
+cd phb-platform
+```
+
+You need to be a member of the `peckhannafordbriggs` organisation on GitHub to
+clone it. `HANDOVER.md` § 9 says who can add you.
+
+---
+
+## 4 · Write your `.env.local`
+
+```bash
+cp .env.example .env.local
+```
+
+`.env.local` is ignored by Git. **Never commit it, and never paste a value
+from it anywhere.**
+
+`.env.example` names more than fifty variables. You need **seven** of them to
+run the app and the tests, and **one more** to sign in. Everything else stays
+blank until you work on the module that reads it.
+
+### The seven: enough to run and test
+
+| Variable | What to put | Where the value comes from |
+|---|---|---|
+| `DATABASE_URL` | `postgresql://postgres:<password>@127.0.0.1:5432/phb_platform?schema=public` | You: the password from step 2 |
+| `TEST_DATABASE_URL` | `postgresql://postgres:<password>@127.0.0.1:5432/phb_platform_test` | You. **No `?schema=public` on this one**: see the note below |
+| `MIGRATE_DEV_DATABASE_URL` | `postgresql://postgres:<password>@127.0.0.1:5432/phb_platform_dev?schema=public` | You |
+| `AUTH_SECRET` | The output of `npx auth secret` | You generate it. It signs session cookies on your machine only and does not need to match anyone else's |
+| `BOOTSTRAP_ADMIN_EMAIL` | Your own `@phb1899.com` address | You. It makes you an administrator in *your* database and nowhere else |
+| `AUTH_MICROSOFT_ENTRA_ID_ID` | The SSO application's client id | `runbook.md` → *Filling in `.env.local` on a new machine* → *Copy from this runbook*. An identifier, not a secret |
+| `AUTH_MICROSOFT_ENTRA_ID_TENANT_ID` | The company's tenant id | Same place |
+
+Four more already have the right value in `.env.example`. Leave them:
+`AUTH_URL` (`http://localhost:3000`), `ALLOWED_EMAIL_DOMAINS` (`phb1899.com`),
+`CO_MAILBOX`, and `PHB_ALLOW_SEND` (`false`, **always**, on a developer's
+machine).
+
+Notes that save an hour each:
+
+- **Use `127.0.0.1`, not `localhost`**, in the three URLs. On Windows,
+  `localhost` tries IPv6 first and every connection from `psql` waits two
+  seconds for it to fail.
+- **`TEST_DATABASE_URL` takes no `?schema=public`.** A few tests hand that URL
+  to `psql`, and `psql` refuses the parameter. With it there, and `psql`
+  installed, four tests fail with `invalid URI query parameter: "schema"`.
+  This happened on the 7 December run; removing the parameter fixed all four.
+- **The two Microsoft ids only have to be non-empty for the app to start.**
+  With placeholder text in both, the app boots, the sign-in page renders and
+  the whole suite passes. Real values are needed only to sign in.
+- The app checks exactly five variables when it starts (`lib/env.ts`):
+  `DATABASE_URL`, `AUTH_SECRET`, the two Microsoft ids and
+  `ALLOWED_EMAIL_DOMAINS`. A missing one stops the boot and names itself.
+
+### One more: to sign in
+
+| Variable | What it is | Where the value comes from |
+|---|---|---|
+| `AUTH_MICROSOFT_ENTRA_ID_SECRET` | The SSO application's client secret, for local development only. Production never has one and refuses to start with one | A person. `runbook.md` → *Filling in `.env.local` on a new machine* → *Request from IT* says who, and gives wording that gets the right thing. Receive it over Teams, never email |
+
+Signing in also needs **you** to have a `@phb1899.com` Microsoft account, and
+the app to be on **port 3000**: the address Microsoft sends you back to,
+`http://localhost:3000/api/auth/callback/microsoft-entra-id`, is registered on
+the application and another port is refused.
+
+The secret expires on 13 August 2028 and can only ever affect developers'
+machines (`runbook.md` → *What expires, and when*).
+
+### Everything else: one module at a time
+
+Leave these blank until you work on the module. Each module then says it is
+not configured, and everything else works. `.env.example` explains every
+variable in a comment above it, and `runbook.md` → *Filling in `.env.local` on
+a new machine* says who holds each value.
+
+| Module | Set | Without it |
+|---|---|---|
+| Change Orders mailbox | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID`, `GRAPH_CLIENT_SECRET` | The Mailbox tab says it is not connected |
+| Change Orders, Needs Review | `PHB_PLATFORM_CO_REVIEW_APP_*` and `CO_REVIEW_SHAREPOINT_FOLDER` | The tab says it is not connected |
+| BAS Analyze | `BAS_ASK_DATABASE_URL`: run `npm run bas:analyze:role` and paste what it prints. Needs `ANTHROPIC_API_KEY` beside it. `runbook.md` → *Analyze says it is not configured* | The tab says it is not configured |
+| BAS report email | `BAS_MAIL_*`; `BAS_REPORTS_ALLOW_SEND` stays `false` | Every report email is recorded as not configured |
+| Cost Intelligence | `CIP_SKILLS_DIR` and `CIP_PROJECTS_DIR` (your OneDrive copies), or `CIP_SHAREPOINT_SKILLS_FOLDER`, `CIP_SHAREPOINT_PROJECTS_FOLDER` and `PHB_PLATFORM_CIP_APP_*`. The worker also needs `ANTHROPIC_API_KEY` | Sync says not configured; runs stay Queued |
+| Knowledge Base | Source: `KB_LOCAL_SOURCE_DIR` (your OneDrive `KB` folder), or `KB_SHAREPOINT_LIBRARY_URL` and `PHB_PLATFORM_KB_APP_*`. Search: `KB_EMBEDDING_ENDPOINT`, `KB_EMBEDDING_DEPLOYMENT`, `KB_EMBEDDING_API_KEY`. Answers: `KB_ANTHROPIC_API_KEY` | Nothing to index; search by words only; no answers |
+| Freeze Protection | `FP_ANTHROPIC_API_KEY` | The schedule import is off; add equipment by hand |
+
+There is one model key **per module**, and none falls back to another. That
+is deliberate (`WHY-ITS-BUILT-THIS-WAY.md` § 68).
+
+---
+
+## 5 · Install, create the tables, load the reference data
+
+```bash
+npm ci                         # 4 minutes. Also generates the Prisma client
+npx prisma migrate deploy      # 12 seconds. Creates every table in phb_platform
+npm run db:test:setup          # 12 seconds. Creates and migrates phb_platform_test
+npm run seed                   # 5 seconds. Modules, positions, departments, your admin row
+npm run seed:dev               # 3 seconds. 130 fake employees, so lists have volume
+```
+
+Use `npm ci`, not `npm install`: it installs exactly what `package-lock.json`
+says and never rewrites it.
+
+What you should see:
+
+- `migrate deploy` ends with *All migrations have been successfully applied*
+  (56 of them on 7 December).
+- `db:test:setup` prints `[test-db] 56/56 migrations applied`.
+- `seed:dev` refuses to run against any database that is not on your own
+  machine. That is the guard working.
+
+**`npx prisma migrate dev` is not in that list on purpose.** It is the command
+that *authors* a migration, and it may reset the database it runs against. So
+it only ever reaches `MIGRATE_DEV_DATABASE_URL`, and the CLI refuses it
+otherwise. You write a migration there, then `migrate deploy` it to
+`phb_platform`. `runbook.md` → *Which command touches which database, and
+what to do when they disagree* has the loop, and `docs/14-adding-a-feature.md`
+§ 2 has the rules for a migration.
+
+If `migrate deploy` stops on `extension "vector"`, your PostgreSQL has no
+pgvector: go back to step 2.
+
+---
 
 ## 6 · Run it
 
@@ -145,82 +268,144 @@ allow-listed"*.
 npm run dev
 ```
 
-Open `http://localhost:3000`, sign in with your PH+B account, complete your profile.
+Ready in about four seconds. Then check, in a browser or with `curl`:
 
-You should land on Home as an admin. Go to Admin, find yourself, and toggle on whichever
-modules you want to look at.
+| Address | You should get |
+|---|---|
+| `http://localhost:3000/api/health` | `{"status":"ok"}` |
+| `http://localhost:3000/signin` | The sign-in page |
+| `http://localhost:3000/` | A redirect to `/signin` |
+| `http://localhost:3000/api/me` | `401` with a JSON body. An API route never answers with a sign-in page |
 
-Two modules do their work in a background worker. Run it in a second terminal only when
-you need it:
+All four were checked on 7 December with placeholder Microsoft ids.
+
+**With the sign-in secret in place** (*not re-run on 7 December; this is how
+it has worked for every developer since August*): press *Sign in with
+Microsoft*, use your company account, fill in the short profile form. You land
+on Home as an administrator, because your address is in
+`BOOTSTRAP_ADMIN_EMAIL`. An administrator has no module access by default, on
+purpose: go to **Admin**, find yourself, and switch on the modules you want to
+see.
+
+If sign-in fails, the message on screen is rarely the cause. Search
+`runbook.md` for the exact words: *Nobody can sign in*, *SSO is
+misconfigured*, and *Sign-in lands on `{"message":"Not found"}`* cover almost
+all of it.
+
+Two modules do their work in a background worker. Run one in a second terminal
+only when you need it:
 
 | Command | Does |
 |---|---|
 | `npm run cip:worker` | Cost Intelligence runs. Without it a new run stays Queued |
 | `npm run kb:worker` | Knowledge Base **Index now** and **Check now**. `npm run kb:source:check -- "<folder URL>"` checks the SharePoint source first |
 
-## 7 · Check the tests pass
+---
+
+## 7 · Check your setup the way CI does
 
 ```bash
+npm run typecheck
+npm run lint
 npm test
 ```
 
-About 3,800 of them as of December 2026, against your real test database. If they pass,
-you're set up correctly. One file prints a PDF with Chromium: if
-`tests/bas-reports-pdf.test.ts` says the executable doesn't exist, run
-`npx playwright install chromium` once (step 1) and run it again.
+`npm test` is the whole suite, against the real `phb_platform_test` database.
+On 7 December: **210 files, 4,116 tests, 14 minutes 51 seconds** on a laptop.
+The files run one after another, never in parallel, because they share that
+database.
 
----
+What a first run can show that is not a bug in your change:
 
-## Before you start building
+| You see | Cause | Fix |
+|---|---|---|
+| Four failures: `psql: error: invalid URI query parameter: "schema"` | `?schema=public` on `TEST_DATABASE_URL` | Remove it (step 4) |
+| `tests/bas-reports-pdf.test.ts`: *Executable doesn't exist* | Playwright's Chromium is not installed | `npx playwright install chromium` |
+| The run stops before any test: *TEST_DATABASE_URL is not set. The suite truncates every table and refuses to run without a database of its own* | The variable is missing or blank | Step 4 |
+| A test of yours passes alone and fails in the full run | It left rows behind, or depends on rows another file left | `docs/14-adding-a-feature.md` § 8 |
+| Every database test fails after you pull | A new migration arrived | `npm run db:test:setup` again |
 
-**Read `WHY-ITS-BUILT-THIS-WAY.md`.** It's the reasoning behind every design decision in
-here. Most of what looks odd is odd for a reason, and the document says which.
+One file while you work: `npx vitest run tests/<file>`.
 
-`PLATFORM-CONTEXT.md` covers what the platform already provides — auth, employees, grants,
-the admin screen — so you don't rebuild any of it, plus the four-part contract a new module
-has to satisfy.
+**Do not run `npm test` and `npm run build` at the same time.** Two test files
+start Next.js themselves and write into the same `.next` folder a build uses.
 
-`CLAUDE.md` is the short version of the rules.
+### Building
+
+```bash
+AUTH_MICROSOFT_ENTRA_ID_SECRET= GRAPH_CLIENT_SECRET= npm run build
+```
+
+A production build refuses to run with a client secret present, because
+production must never hold one. Your `.env.local` has them, so blank both for
+the one command. In PowerShell, set `$env:AUTH_MICROSOFT_ENTRA_ID_SECRET = ''`
+and `$env:GRAPH_CLIENT_SECRET = ''` first. `runbook.md` → *`npm run build`
+fails locally with `SsoConfigurationError`* is the entry for this.
+
+Run a build before you push anything that changes imports between `lib/`,
+`app/` and a `'use client'` file. Two kinds of mistake pass typecheck, lint and
+every test, and fail only in the build (`docs/14-adding-a-feature.md` § 5).
 
 ---
 
 ## Things that will bite you if nobody tells you
 
-**Your local app talks to the real change-order mailbox.** There is no test mailbox. Two
-guards protect it: `PHB_ALLOW_SEND` must be `true` for anything to send, and outside
-production the app will only modify messages whose subject starts with `ZZTEST`. Leave both
-alone. If you need to test something in the mailbox, make a draft in Outlook with a
-`ZZTEST` subject.
+**Your local app talks to the real change-order mailbox.** There is no test
+mailbox. Two guards protect it: `PHB_ALLOW_SEND` must be `true` for anything
+to send, and outside production the app will only change messages whose
+subject starts with `ZZTEST`. Leave both alone. To test something in the
+mailbox, make a draft in Outlook with a `ZZTEST` subject.
 
-**Never write `Bid Tracker.xlsx` from code**, and never write these four filenames
-anywhere: `scrub_result.json`, `vendor_drafts.json`, `transfer_ready.json`,
-`classification_result.json`. They're live triggers for Power Automate flows that run the
-change-order process daily.
+**Never write `Bid Tracker.xlsx` from code**, and never write a file with one
+of these four names anywhere: `scrub_result.json`, `vendor_drafts.json`,
+`transfer_ready.json`, `classification_result.json`. They are live triggers
+for the Power Automate flows that run the change-order process every day.
 
-**The SharePoint path is misspelled** — `CO Managment Process`, one A. Eleven flows depend
-on the exact string. Don't fix it.
+**The SharePoint path is misspelled**: `CO Managment Process`, one *a*. Eleven
+flows depend on the exact string. Do not fix it.
 
-**Nothing sends email automatically, ever.** Every outbound message is a draft a human
-reads and sends. Don't build bulk send, send-all, multi-select send, or anything that sends
-more than one message per click.
+**Nothing sends change-order email automatically, ever.** Every message from
+`changeorder@phb1899.com` is a draft that a person reads and sends. Do not
+build bulk send, send-all, multi-select send, or anything that sends more than
+one message per click. (The one automatic sender in the platform is the BAS
+report email, from a different mailbox; prohibition 1 in `CLAUDE.md` → *Hard
+prohibitions* draws the line.)
 
-**The database schema is shared.** Your tables live in the same `prisma/schema.prisma` and
-the same migration history as everything else, so a broken migration blocks the whole
-platform's deploy. Prefix your tables consistently — Building Automation uses `bas_`.
+**The database schema is shared.** Your tables live in the same
+`prisma/schema.prisma` and the same migration history as everything else, so a
+broken migration stops the whole platform's deploy. Prefix your tables:
+`bas_`, `fp_`, `kb_`, `cip_`.
 
-**`migrate dev` has its own database, and the CLI enforces it.** On the machine that runs
-the BAS collector, `phb_platform` holds two and a half years of building readings that
-exist nowhere else, and `migrate dev` once offered to reset it. So `migrate dev`,
-`migrate reset` and `db push` only ever reach `MIGRATE_DEV_DATABASE_URL`, and refuse to run
-if that is unset or points at anything holding `bas_readings`. Don't work around the
-refusal; read what it says.
+**`migrate dev` has its own database, and the CLI enforces it.** On the
+machine that ran the BAS collector, `phb_platform` held two and a half years
+of building readings that existed nowhere else, and `migrate dev` once offered
+to reset it. So `migrate dev`, `migrate reset` and `db push` only reach
+`MIGRATE_DEV_DATABASE_URL`, and refuse to run if that is unset or points at
+anything holding `bas_readings`. Do not work around the refusal; read what it
+says.
+
+**`npm ci` fails on Windows while `npm run dev` is running.** The dev server
+holds Next's compiler binary open and npm cannot replace it. Stop the server,
+install, start it again.
+
+**A merge to `main` deploys to production**, a few minutes later, without
+waiting for anything. See the next section.
 
 ---
 
-## How we're working in the repo
+## How we work in the repository
 
-One branch per change. Branch from an up-to-date `main`, commit, push, open a pull
-request, and delete the branch once it merges. Platform admin review and approves.
+**One branch per change. Nothing goes straight to `main`.** Branch from an
+up-to-date `main`, commit, push, open a pull request, and delete the branch
+once it merges.
+
+```bash
+git checkout main && git pull
+git checkout -b fix/short-name-of-the-change
+# ...work, commit...
+git push -u origin fix/short-name-of-the-change
+gh pr create --base main
+```
 
 Name the branch for what the change is:
 
@@ -232,18 +417,37 @@ Name the branch for what the change is:
 | `chore/` | tooling, dependencies, config, documentation |
 | `release/` | release preparation |
 
-Documentation goes under `chore/` — there is no separate `docs/` prefix.
+Documentation goes under `chore/`. There is no `docs/` prefix.
 
-CI runs the full test suite on every push, on every branch, not only on pull requests. A
-failing test in your branch blocks your PR; a failing test on `main` blocks everyone's
-deploy.
+**What checks your change, and when:**
+
+- **CI** (`.github/workflows/ci.yml`) runs on every pull request and on every
+  push to `main`: typecheck, lint, the whole suite, the image builds, the
+  infrastructure template. It does **not** run on a branch that has no pull
+  request, so open the pull request to get the checks.
+- **Deploy** (`.github/workflows/deploy.yml`) runs on every push to `main`. It
+  **does not wait for CI**. The green tick on the pull request, before the
+  merge, is the only automatic check standing between a change and
+  production.
+
+**Who merges:** the platform owner. `main` is protected by a repository
+ruleset: pull request required, no force-push, no deletion. If a direct push
+to `main` ever prints `remote: - Changes must be made through a pull request.`
+and then succeeds, that is not a warning; it is the protection being bypassed
+by an account allowed to. Say so, do not carry on. `CLAUDE.md` → *Working
+rules* has the whole of it.
 
 ---
 
-## If something doesn't work
+## Where to go next
 
-`runbook.md` is organized by symptom — find what you're seeing, it'll say what causes it
-and what to do. The sign-in failures in particular have unhelpful error messages, and the
-runbook translates them.
+| You want to | Read |
+|---|---|
+| See how the pieces fit | `ARCHITECTURE.md` |
+| Know the rules that are not negotiable | `CLAUDE.md` → *Hard prohibitions*, *Development safety* |
+| Add a route, a table or a screen | `docs/14-adding-a-feature.md` |
+| Add a module | `PLATFORM-CONTEXT.md`, then `docs/10-adding-a-module.md` |
+| Know why something odd is that way | `WHY-ITS-BUILT-THIS-WAY.md` |
+| Fix something that is broken | `runbook.md`. It is organised by symptom: search it for the words on your screen |
 
-If it's not in there, ask.
+If it is not in any of those, ask. `HANDOVER.md` § 9 says who.

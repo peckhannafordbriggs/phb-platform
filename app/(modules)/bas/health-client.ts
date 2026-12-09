@@ -5,6 +5,7 @@ import {
   atRiskCount,
   isAtRisk,
   isHistoryUnknown,
+  isStoppedAtStation,
 } from "@/lib/modules/bas/types";
 import { formatInterval } from "@/lib/modules/bas/interval";
 import type { TrendSummaryResult } from "@/lib/modules/bas/trend-summary/types";
@@ -414,6 +415,12 @@ export function basRiskTone(risk: RollRisk): Tone {
       // green either, because green here means "collected inside half a
       // known horizon" and this point has no horizon to be inside of.
       return "neutral";
+    case "stopped_at_station":
+    case "empty_at_station":
+      // Muted (2026-12-07). Nothing is being lost, so not red or amber; and
+      // never green, because a history that records nothing is not healthy -
+      // it is switched off, and that is said in words.
+      return "neutral";
   }
 }
 
@@ -425,6 +432,8 @@ export const RISK_LABEL: Record<RollRisk, string> = {
   buffer_not_full: "Not full yet",
   roll_horizon_unknown: "History size unknown",
   never_collected: "Never collected",
+  stopped_at_station: "Stopped at the station",
+  empty_at_station: "Empty at the station",
 };
 
 export const RISK_EXPLANATION: Record<RollRisk, string> = {
@@ -440,7 +449,62 @@ export const RISK_EXPLANATION: Record<RollRisk, string> = {
   roll_horizon_unknown:
     "How much history the station keeps cannot be worked out: no full buffer has been seen, no interval is entered or measured to multiply the capacity by, and the station reports no record count. Not a measured risk, and not safe either. Check the history in Workbench; enter its capacity, and its interval if it is an interval trend - a change-of-value trend has none.",
   never_collected: "No record has ever been collected for this point.",
+  stopped_at_station:
+    "The history stopped recording on the station. The station still answers for it and its newest record is the one already collected, so nothing is being lost and it is not counted at risk. Hidden automatically: still collected, left out of reports, Analyze and the stuck-value check. Shown again automatically when a new reading arrives. To record again, restart the trend on the station.",
+  empty_at_station:
+    "The station has listed this history for over 30 days and it holds no records. Nothing to collect and nothing lost, so it is not counted at risk. Hidden automatically, and shown again automatically when a reading arrives.",
 };
+
+/**
+ * A date with its year: "Jan 8, 2026". The stopped line needs it - these
+ * histories ended months ago, and formatTimestamp's "Jan 8, 23:21" would read
+ * as last week. Locale and zone are parameters so a test can pin them.
+ */
+export function formatDay(value: string | null, locale?: string, timeZone?: string): string {
+  if (value === null) return "\u2014";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "\u2014";
+  return date.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric", timeZone });
+}
+
+/**
+ * One point's status in words (2026-12-07): "Stopped at the station since
+ * Jan 8, 2026", or "Empty at the station". Wherever the risk badge would have
+ * said "Data lost" or "Never collected" for such a point, this is what it says.
+ */
+export function describeStoppedPoint(
+  point: { kind: "stopped" | "empty"; since: string | null },
+  locale?: string,
+  timeZone?: string,
+): string {
+  if (point.kind === "empty") return RISK_LABEL.empty_at_station;
+  return point.since === null
+    ? RISK_LABEL.stopped_at_station
+    : `${RISK_LABEL.stopped_at_station} since ${formatDay(point.since, locale, timeZone)}`;
+}
+
+/**
+ * Collection Health's line under the at-risk figure: "13 points stopped at
+ * the station", with "6 empty at the station" beside it when there are any.
+ * Null when there is neither - silence, not "0 stopped".
+ */
+export function describeStoppedAtStation(points: ReadonlyArray<{ kind: "stopped" | "empty" }>): string | null {
+  const stopped = points.filter((p) => p.kind === "stopped").length;
+  const empty = points.length - stopped;
+  if (points.length === 0) return null;
+  const plural = (n: number) => `${formatCount(n)} point${n === 1 ? "" : "s"}`;
+  if (stopped === 0) return `${plural(empty)} empty at the station`;
+  return `${plural(stopped)} stopped at the station` + (empty > 0 ? ` \u00b7 ${formatCount(empty)} empty at the station` : "");
+}
+
+/**
+ * The station row's count on Settings -> General (2026-12-07): "13 hidden:
+ * stopped at the station". Drawn only when there is one. Counts both
+ * findings; each row on the list says which it is.
+ */
+export function describeHiddenStopped(count: number): string {
+  return `${formatCount(count)} hidden: stopped at the station`;
+}
 
 // ---------------------------------------------------------------- horizon
 
@@ -688,7 +752,9 @@ export function riskBreakdown(
  * The badge and the tile must be the same claim, inverted.
  */
 export function reportingPoints(points: readonly { risk: RollRisk }[]): number {
-  return points.filter((point) => !isAtRisk(point.risk)).length;
+  // Not at risk, and not stopped at the station (2026-12-07): a history that
+  // records nothing is out of the at-risk figure and is not "reporting" either.
+  return points.filter((point) => !isAtRisk(point.risk) && !isStoppedAtStation(point.risk)).length;
 }
 
 // ---------------------------------------------------------- completeness
@@ -975,7 +1041,13 @@ export function computeHeadroom(points: PointHealthRow[]): Headroom {
   let unknown = 0;
   let notFull = 0;
 
-  for (const point of points) {
+  // A history stopped or empty at the station has nothing left to lose
+  // (2026-12-07): its "time since" is months and its horizon a day, and
+  // counting it would pin the badge at "No headroom left" for a loss that is
+  // not happening. It is on its own line under the figure.
+  const judged = points.filter((point) => !isStoppedAtStation(point.risk));
+
+  for (const point of judged) {
     /**
      * Both halves are required for a number. A null horizon is a point with
      * nothing to count down; a null `minutesAgo` is a point never collected
@@ -1003,7 +1075,7 @@ export function computeHeadroom(points: PointHealthRow[]): Headroom {
     if (hours === null || remaining < hours) hours = remaining;
   }
 
-  return { hours, known, unknown, notFull, total: points.length };
+  return { hours, known, unknown, notFull, total: judged.length };
 }
 
 /**

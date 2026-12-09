@@ -684,6 +684,30 @@ about lagging a horizon, and this is about a history that is gone. The four
 deliberate reasons stay out. `runbook.md` → *Collection Health says a point
 is no longer reported by the station*.
 
+**A history that stopped at the station is its own status, and hidden
+automatically (2026-12-07).** Thirteen CEI points with a newest reading from
+January, each with a measured buffer of one to four days, each on a station
+that still answers for it with nothing newer, read *Data lost* and counted
+at risk while losing nothing. The scheduler's point pass now ends with a
+step (`lib/modules/bas/auto-hide-stopped.ts`; the rules and every number in
+`lib/modules/bas/stopped-points.ts`) that hides such a point with the reason
+`stopped_at_station` - newest reading over 30 days old, silence at least 20
+measured horizons, and the collector's own record that the station was asked
+for that history and answered within a day - and shows it again when a new
+reading arrives. A history listed over 30 days that never had a record, with
+a station count of zero, is `empty_at_station`. One column,
+`bas_points.stopped_since`; no table; **no view changed**, so Grafana and
+`healthcheck.py` still say `data_lost`. What a screen shows is decided in
+one relation, `HEALTH_AS_SHOWN` (`lib/modules/bas/shown-risk.ts`), and holds
+only while the checkpoint's newest record still equals `stopped_since`.
+Neither status is in `AT_RISK_ROLL_RISKS`: Collection Health draws *N points
+stopped at the station* under the at-risk figure, with the list; Settings →
+General shows *N hidden: stopped at the station* per station, and the Points
+list filters to them, each with Unhide. A person's show or hide outranks the
+step for good, as for duplicate copies. `tests/bas-stopped-points.test.tsx`;
+`runbook.md` → *A point was hidden automatically and should not have been*;
+`WHY-ITS-BUILT-THIS-WAY.md` § 106.
+
 ### Reports — `/bas/reports` (Phase 1, 2026-11-10)
 
 **What exists.** A tab between Analyze and Collection Health. Opening it

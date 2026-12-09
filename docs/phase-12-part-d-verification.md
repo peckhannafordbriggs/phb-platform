@@ -1,10 +1,64 @@
 # Phase 12 Part D — verification record
 
 The record of what each Part D step built and what it was measured against,
-in the order the steps landed. `docs/phase-12-part-d-plan.md` is the plan
-this follows; `docs/phase-12-part-e-equivalence.md` Parts 2–4 are the bars
+in the order the steps landed. The owner's decisions on the plan are the
+next section. The plan itself was retired on 2026-12-07, at handover, after
+what it held that was still true and recorded nowhere else was moved: the
+decisions and two tables into this file, the model choice into
+`WHY-ITS-BUILT-THIS-WAY.md` § 75, and the key types, the flag and the
+federation assessment into `runbook.md` → *Secrets set by hand in Key
+Vault*. `docs/phase-12-part-e-equivalence.md` Parts 2–4 are the bars
 every replay below is scored by. Everything here is tagged the inventory's
 way: **[observed]** was measured or read, **[decision]** was chosen.
+
+---
+
+## The decisions Part D was built under — the owner's, 2026-10-28
+
+The plan for this part was written on 2026-10-28 from a read-only pass over
+`phb-co-engine` `main` (`1762a8a`) and approved by the owner the same day
+with the six answers below; D1 started that day.
+
+1. **The shape: approved.** Deterministic rules in code, four model
+   judgments, each behind a switch (`CO_CLASSIFIER_MODEL_STEPS`, a
+   comma-separated subset of `bid_leader,classify,qa,match`), undecided
+   steps declining.
+2. **Bid leader: model only on ambiguity.** The model is asked only when
+   code's scoring leaves more than one plausible master row, never when it
+   leaves zero or one, so it picks among candidates code already found,
+   never from the whole sheet.
+3. **Attachments: filenames only** in Part D, accepting the named
+   divergence on `amount_detected` for the Part E window. The laptop "skims
+   attachment filenames/first page when present" (spec § 1); the container
+   sends filenames and no attachment content. The fields that depend on
+   page content are `amount_detected` and the quote/non-quote reading of a
+   bare "see attached" body. `amount_detected` is advisory and undeclared
+   by Flow 2 (`FLOW_FACTS_VERIFIED_2026-08-04.md` § 8), and a filename like
+   `Quote_48823.pdf` carries the class. PDF first-page text, as a
+   `document` block marked as data, is a later decision with its own
+   injection surface; it has not been made.
+4. **Model: `claude-opus-5-5` at `high`**, revisited with Part E data.
+5. **The key:** checked in the Console on 2026-10-28: both keys are
+   personal keys linked to Jim. Replacing both with service-account keys
+   was made cutover item 0.6 in `docs/PHASE-14.md`; the flag
+   (`coAnthropicApiKeyInKeyVault`) stays false and the job carries the
+   reference; federation after Part E. **Revised 2026-10-29:** the keys
+   stay as they are, an accepted risk; item 0.6 records the decision and
+   the risk, not a swap.
+6. **The classifier's copy of the Step 2 tree** lives under
+   `phb-co-engine scratch/`, beside the Part C one, built by a sibling of
+   `tests/build_copy.py` that refuses the four sentinel names the same way.
+
+Two notes on those answers, added when the plan was retired (2026-12-07):
+
+- **Item 3 is called a named divergence here, and
+  `docs/phase-12-part-e-equivalence.md` → *Named divergences* does not list
+  it.** Under that document as written, a label disagreement caused by
+  attachment content scores as a FAIL in the shadow run. Adding it there
+  would change the bar, so it is the owner's call; it has not been added.
+- **Item 6 as built.** Part E made the copy with a batch builder on
+  `GraphFileStore`, not a sibling of `tests/build_copy.py`; its root is
+  recorded in `docs/phase-12-part-e-verification.md`.
 
 ---
 
@@ -36,7 +90,8 @@ step reads the store:
   and neither has a pm_thread index entry. The third (`ZZ MIG|PR-01`) is a
   real conversation-id match from 2026-07-16 whose tracker row **no longer
   exists**: the 2026-10-28 snapshot holds no such key and no row carries
-  that conversation id. That is the plan's § 9a limit in a sharper form —
+  that conversation id. That is the replay's standing limit (it reads today's
+  tracker, not the tracker of the laptop's day) in a sharper form —
   test rows do get removed, so "rows are never deleted" holds for real COs
   and not for ZZ ones. All three are in `classifier/excluded.json` with the
   evidence beside each id; the replay processes them (the copy stays
@@ -60,7 +115,8 @@ holds only the shared preamble, so **D1 made no model call anywhere**.
 
 ### What is code now
 
-Every rule in plan § 2a, in `rules.py` and `tracker.py`, each with a test
+Every deterministic rule in the table at the end of this section, in
+`rules.py` and `tracker.py`, each with a test
 that states the rule as examples (`tests/test_classifier_rules.py`, 15):
 the pm_thread first-check with the highest attempt winning; the three-signal
 fallback; the conversation-id lookup on the lower-case `conversation IDs`
@@ -73,13 +129,48 @@ true for quote and declined only and never for a revision or a repeat;
 body excerpt that stops at a quoted reply; the note template; the locked
 run-summary format with the Archive line last; `classified_utc` as true UTC.
 
+Which part of the spec each coded rule implements:
+
+| Rule in code | Source |
+|---|---|
+| Queue walk: every folder under `_to_classify/`, skip any with `classification_result.json` | live prompt → QUEUE |
+| Skip cancelled | live prompt only |
+| PM completeness first-check: exact `conversation_id` match against `_index/*.json` entries with `type == "pm_thread"`; CO identity verbatim from the entry, never re-derived | spec § 2.0 steps 1–3 |
+| PM completeness fallback (subject prefix `^\[(.+?)\]`, `@phb1899.com` sender, CO on the awaiting-PM list) | spec § 2.0 step 4; built to decline, see below |
+| CO match, primary: `conversation_id` in a tracker row's `conversation IDs` cell → that row's `CO Key`, `high`, method `conversation_id` | spec § 2 |
+| CO match, PA-confident: `pa_match.status == "confident"` → `pa_match.co_key`, method `pa_confident` | spec § 2 table |
+| Duplicate `CO Key`: still resolve, force `needs_human`, both rows' `Date sent` and `Expected respondents` in the note | spec § 2 (2026-08-04 banner item 4) |
+| `increment_received`: true for `quote` and `declined` only; false when `is_revision` or the company is already in `Responded emails` | spec § 1.3, § 1.4, § 4.2 |
+| `is_revision`: the company already in `Responded emails`, "regardless of what the subject line says" | spec § 1.3 |
+| `mark_declined`: `classification == declined` | spec § 1.4 |
+| `respondent_type`: `vendor` when undetermined; `internal_pm` for `pm_completeness` | spec § 1.3, § 4.2 |
+| Rename target: `<Project> - <Instance> - <Company>.<ext>` from `co_key` split on `|`; ` (2)`, ` (3)` for a second file from one company | spec § 1.3 |
+| Bid leader lookup: first name from the matched master row's Bid Leader column; email from `bid_leaders.json`, case-insensitive, trimmed; unknown → null | spec § 3.3 steps 2–4 |
+| Completeness log: first entry per attempt synthesized verbatim from the index entry; status stays `awaiting PM` | spec § 3.4 rules 1, 3 |
+| Q&A and completeness PDFs: the shipped renderers, never a hand-built layout | spec § 3.1, § 3.4 |
+| `review_text`: a fixed template with named slots | spec § 4.2 |
+| `run_summary.md`: the LOCKED format, `Archive:` line last and verbatim | spec § 0 |
+| Archive sweep: `archive_handed_off_cos.py`'s logic, every pass | spec § 5.1 |
+
+**One rule has no source in the spec.** Skip-cancelled (a resolved CO whose
+tracker row has `Status = cancelled` gets no result and is named
+`skipped-cancelled` in the summary) was, on 2026-10-28, in the laptop's
+live scheduled-task prompt
+(`_live-scheduled-tasks/co-response-classifier/SKILL.md`, 9,299 B) and in
+neither the archived `AI Files/Schedlued/` copy nor
+`CO_Response_Agent_SKILL.md`. That is why the live prompt, not the archive,
+was the text versioned. Its implementation carries a comment naming the live prompt as its source
+(`co_classifier/orchestrator.py`, read on `phb-co-engine` `main`,
+2026-12-07), so a capture that drops the rule is a visible disagreement. At cutover (`docs/PHASE-14.md` 2.1) the spec alone
+does not carry this rule.
+
 Three conventions were taken from the laptop's own results rather than
 from the spec, because the results are the bar **[observed]**: the note's
 last line reads `Source: Change Order Step 2/_to_classify/<item>/` (the
 spec's text says `CO Intake/`); an internal sender's `vendor.company` is
 `PH+B (internal)`; a pm_completeness result carries `vendor.company: null`.
 One laptop-only key, `classified_utc_note`, is not emitted; the differ will
-need a listed rule for it (plan § 4).
+need a listed rule for it.
 
 ### Two decisions D1 made and the plan did not
 
@@ -144,7 +235,10 @@ says which item and why.
   result schema are closed; the § 4.2 cross-field rules refuse what a
   schema cannot state (the full `quote` block, a low confidence without
   `needs_human`, a decline with a proposed count, a revision that
-  increments, a rename target with a path, a pm result with a key).
+  increments, a rename target with a path, a pm result with a key). The
+  assembled result is spec § 4.2, `schema_version` `1.2`; the full `quote`
+  block is always present with all four keys because its omission crashed
+  Flow 2 on 2026-06-09.
 - `tests/test_classifier_prompts.py` (5): the version matches its manifest;
   an in-place edit is a mismatch; no step is enabled under the first
   version.
@@ -279,8 +373,8 @@ type preference. **[observed]**
 
 `bid_leader.md` tells the model what code has already done and what it is
 being asked; the rubric that follows it is `spec-extract.bid_leader.md`,
-§ 3.3 **cut verbatim** from the mirrored spec by `co_classifier.spec_extract`
-(plan § 3b). A test re-extracts the section from the mirror and compares,
+§ 3.3 **cut verbatim** from the mirrored spec by `co_classifier.spec_extract`.
+A test re-extracts the section from the mirror and compares,
 so a re-captured spec that changed § 3.3 makes the version stale rather
 than silently different. `common.md` is byte-identical to the first
 version's. The system text is 5,860 characters.
@@ -314,8 +408,8 @@ printed; `ANTHROPIC_API_KEY` was not set. **[observed]**
    with reasoning that named *Phase 2* as the word the CO key does not
    carry. 345 input tokens, 2,516 written to the cache, 692 output, 8.6 s.
    A second call fifty seconds later read 2,516 from the cache and wrote
-   none: the hour-long cache on the system block behaves as the plan
-   assumed. **[observed]**
+   none: the hour-long cache on the system block behaves as designed
+   (`WHY-ITS-BUILT-THIS-WAY.md` § 75). **[observed]**
 
 ### The replay
 
@@ -430,8 +524,8 @@ rerun:
   a repeat (`is_revision`, or a decline from a company already listed) and
   withholds the count exactly as § 1.3 says to. The decision now records
   `already_responded` and the scorer reports the row as not comparable,
-  naming the cause; a plain derivation drift still fails. This is the plan's
-  § 9a limit in a third form, after the open-CO set and the deleted test
+  naming the cause; a plain derivation drift still fails. This is the same
+  limit (today's tracker, not the laptop's day's) in a third form, after the open-CO set and the deleted test
   row.
 - **The laptop appended Q&A for a quote whose secondary intent was an
   answer** — § 1.2's "append any Q&A content to the log regardless of
@@ -774,8 +868,8 @@ $3. **[observed]**
 `P&G|SHARC Laser Exhaust` and a reminder reply it filed against
 `CCHMC|RFI 250`. Both COs are **closed** in the 2026-10-28 tracker
 snapshot, so the container was never offered them and declined, naming the
-open P&G and CCHMC keys it had weighed and why none fit. That is the plan's
-§ 9a limit in its fourth form — after the open-CO set, the deleted ZZ MIG
+open P&G and CCHMC keys it had weighed and why none fit. That is the same
+limit in its fourth form — after the open-CO set, the deleted ZZ MIG
 row and *Responded emails* — and the scorer now reads the tracker's keys
 and open keys and reports a one-null on a CO that is closed or gone today
 as not comparable, with the cause. A one-null on a CO that **is** open
@@ -802,7 +896,7 @@ to a person for the same reason went to a person for the same reason.
 
 ### What remains in Part D
 
-D6, per the plan: the archive sweep over the store, the Part 5 wrapper
+D6: the archive sweep over the store, the Part 5 wrapper
 checklist, the renderer scripts and `co_classifier` in the image, the
 classifier job spec, the runbook entries for every outcome word, the
 `PHASE-12.md` Part D boxes and `PHASE-14.md` item 0.1. Every judgment is
@@ -884,8 +978,8 @@ text.
 federated identity, the snapshot trackers beside the copy, the image's
 renderers — and `infra/classify-job.yaml.template` is the spec the owner
 fills and creates (Manual trigger; placeholders only; the Change Orders key
-as a Key Vault reference under the platform's identity, the shape plan
-§ 11b described). Neither has run in Azure: creating the job is the owner's
+as a Key Vault reference under the platform's identity, the shape
+`infra/main.bicep` now uses for the job's secret). Neither has run in Azure: creating the job is the owner's
 action, and the copy it reads is Part E's to build.
 
 ### What D6 does not prove
@@ -907,7 +1001,7 @@ action, and the copy it reads is Part E's to build.
   reports as not comparable — all to be expected on the shadow copy too.
 - Two open operational items, none code: the owner creates the job from
   the template; Part E builds and feeds the Step 2 copy (the scratch root
-  beside the Part C one, decision 6 of the plan).
+  beside the Part C one, decision 6 at the top of this record).
 - **The Anthropic keys: decided, not open.** On 2026-10-29 the owner decided
   to keep both keys as they are — personal keys linked to Jim — rather than
   replace them with service-account keys (`docs/PHASE-14.md` item 0.6).

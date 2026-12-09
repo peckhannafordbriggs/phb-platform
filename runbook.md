@@ -15,9 +15,375 @@ Assume the reader has never seen this codebase. The current operator leaves in
 December 2026.
 
 **Nothing in this file touches the existing change-order system.** The platform
-reads the mailbox through Graph and never touches the flows. Do not restart,
+works on the mailbox through Graph and never touches the flows. Do not restart,
 re-authorize, or edit a Power Automate flow while diagnosing a platform
 problem — they are unrelated.
+
+---
+
+## How to use this file
+
+**Search before you read.** Entries are titled by what a person sees, in the
+words on the screen or in the log. Copy the exact error text, code or
+sentence into your editor's search. Every API error the platform returns
+carries a short code (`mail_not_configured`, `review_not_configured`,
+`bas_unavailable`); search for the code.
+
+**No match? Use the index** two headings down. It lists the entries outside
+the Building Automation, Cost Intelligence and Knowledge Base parts by
+area, with who can act on each.
+
+**The file is in the order it was written, not sorted.** A part is named for
+the phase that produced it, and some entries sit in a part they do not
+belong to by subject (sign-in problems under *Change Orders — full email
+actions*, the IT requests under *Deploying to Azure*). Search finds them; do
+not rely on the part's name.
+
+**An entry is Symptom, Cause, Fix.** Older entries also record what was
+tried and what was measured, because the reasoning is what stops the same
+mistake being made again. Dates are when something was observed, not when it
+stopped being true: if a status line matters to you, check it live.
+
+**Placeholders.** `<resource-group>`, `<subscription-id>`, `<app>`,
+`<registry>`, `<vault-name>` and `<server>` stand for real values that are
+deliberately not in this repository. They are in the gitignored
+`infra/main.parameters.json`, in the repository's Actions variables, and in
+the Azure portal. `<baseName>` is `phbplat-prod`.
+
+## Who can fix what: the labels
+
+The index, and the entries added in December 2026, end with one or more of
+these.
+
+| Label | Who that is | What they can do that others cannot |
+|---|---|---|
+| DEV | Anyone with the repository running locally (`DEVELOPER-SETUP.md`) | Reproduce, read code, fix by pull request. Cannot merge and cannot reach production |
+| ADMIN | A platform administrator: an employee with the admin flag | The Admin screens: grant and revoke module access, enable and disable accounts, make another administrator |
+| MODULE ADMIN | An employee whose grant on a module includes its settings | That module's settings screens |
+| OWNER | The platform owner. Until December 2026 Mahi Sheth; after that whoever the company names | Merges pull requests. Holds the parameters file, the production database connection string, Contributor on the resource group and secret-setting rights on the vault, so: template deployments, restarts, job starts, production SQL, log queries |
+| IT | Vitis Technologies, the outside IT provider, by ticket | Everything in Entra and Exchange (app registrations, federated credentials, access policies, redirect URIs), Azure role assignments and provider registration, DNS |
+| JIM | Jim | The Anthropic Console for the Building Automation and Change Orders keys, which are personal keys linked to Jim; the Building Automation health-report specification |
+| OPERATOR | Whoever runs the change-order process day to day in Outlook and SharePoint | Things done by hand in the mailbox and the SharePoint folders: reload a draft, recover a message from Deleted Items, move a handled note to `_archive/` |
+| INFO | Nobody | Nothing is broken. The entry explains what you are looking at |
+
+`HANDOVER.md` § 9 has names and how to reach each. **Most production fixes
+need OWNER.** A developer without that access can diagnose from the code and
+from whatever logs they are sent, and no further.
+
+## Production is misbehaving: the first ten minutes
+
+Do these in order before opening any specific entry. Each is read-only.
+On Windows, set `PYTHONUTF8=1` first; in Git Bash also `MSYS_NO_PATHCONV=1`,
+and keep every `--analytics-query` on one line.
+
+**1. Is the process serving?**
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" https://platform.phb1899.com/api/health
+```
+
+`200` means the container is up and answering. The endpoint does not touch
+the database on purpose, so `200` says nothing about the database. Anything
+else, or a timeout: *The container starts and immediately exits*, and *A
+template deployment fails activation*.
+
+**2. What changed last?** Most outages follow a change.
+
+```bash
+gh run list --branch main --limit 6        # every merge runs CI and Deploy; look for red, and for the time
+gh pr list --state merged --limit 6        # what those merges were
+```
+
+A red **Deploy** names its failing step: *A deploy fails*. A red **CI**
+beside a green Deploy: *CI is red on `main` and production is running that
+commit*. Nothing recent: somebody may have changed the container app by hand
+or run a template deployment, neither of which shows here; ask, and see *A
+template what-if shows the container app losing a secret, gaining blank
+variables, or changing its probes*.
+
+**3. What is running?**
+
+```bash
+az containerapp revision list -n <app> -g <resource-group> --all -o table \
+  --query "[].{name:name, created:properties.createdTime, active:properties.active, replicas:properties.replicas, state:properties.runningState, image:properties.template.containers[0].image}"
+```
+
+The image tag is the commit: `phb-platform:<sha>`. `git show <sha>` is what
+production is running.
+
+**4. Read the logs.** The app writes one JSON object per line: `level`,
+`event`, `time`, and where they apply `requestId`, `employeeId`, `route`,
+`status`, `outcome`, `reason`. Message bodies, tokens and secrets are never
+logged. When a person sees the error page, it shows *Reference:* and a short
+code; search the log for that code.
+
+```bash
+WS=$(az containerapp env show -n <baseName>-env -g <resource-group> --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv)
+
+# The app's own lines, newest first: errors and warnings in the last hour.
+az monitor log-analytics query -w "$WS" --timespan PT1H -o table --analytics-query "ContainerAppConsoleLogs_CL | where ContainerAppName_s == '<app>' | where Log_s has '\"level\":\"error\"' or Log_s has '\"level\":\"warn\"' | project TimeGenerated, Log_s | order by TimeGenerated desc | take 50"
+
+# What the platform did to the container: restarts, failed probes, kills. A kill prints nothing in the app's own log.
+az monitor log-analytics query -w "$WS" --timespan PT6H -o table --analytics-query "ContainerAppSystemLogs_CL | where ContainerAppName_s == '<app>' | project TimeGenerated, Type_s, Reason_s, Log_s | order by TimeGenerated desc | take 50"
+```
+
+Logs are kept 30 days. `az containerapp logs show -n <app> -g <resource-group> --follow`
+is the live tail.
+
+**5. Is the database there?**
+
+```bash
+az postgres flexible-server show -n <server> -g <resource-group> --query "{state:state, version:version, storageGb:storage.storageSizeGb}"
+```
+
+`Ready` is the only good answer. A stopped server is an emergency for
+Building Automation data, not only an outage: *The app is up but the
+database is unreachable*.
+
+**6. Is it a job, not the site?** Reports, Cost Intelligence runs, Knowledge
+Base indexing, the nightly backup and the change-order shadow run are
+Container Apps Jobs. Each has its own history:
+
+```bash
+az containerapp job list -g <resource-group> -o table
+az containerapp job execution list -n <job> -g <resource-group> -o table
+```
+
+`ARCHITECTURE.md` § 5 lists every job, what starts it and what it writes.
+
+**7. Stop the bleeding, then diagnose.** If a deploy broke the site, put the
+previous image back; the commands are under *CI is red on `main` and
+production is running that commit*. That does not undo a migration.
+
+**What nothing will tell you.** There is no uptime check, no error alert and
+no failed-job alert. The one automatic message is the budget email (*An
+Azure budget email arrived*). `ARCHITECTURE.md` § 9 lists what nobody is
+watching.
+
+**Who can do this.** OWNER. Steps 1 and 2 need no Azure access.
+
+## Index: where to look, and who can act
+
+Entries outside the Building Automation, Cost Intelligence and Knowledge
+Base parts, in file order. The name is the entry's heading: search for it.
+
+**The first part: setup, the mailbox, drafts and sending**
+
+| Entry | Who can act |
+|---|---|
+| Filling in `.env.local` on a new machine | DEV, IT, JIM |
+| The mailbox is not connected | DEV, OWNER, IT |
+| The mailbox health endpoint fails | DEV, OWNER, IT |
+| The Change Orders tab shows a problem | INFO, OPERATOR |
+| A complete CO scrubs but `vendor_drafts.json` never appears | DEV, INFO |
+| The Change Orders screen feels slow | DEV |
+| The dev overlay says `[object Event]` and the page keeps reloading | DEV |
+| The folder tree looks wrong or incomplete | DEV, OWNER, OPERATOR |
+| Images in a message body — three kinds, and how each is shown | INFO, DEV |
+| A message opens on a blank screen, with its text further down | INFO, DEV |
+| A message looks different in the pane than in Outlook | DEV, INFO |
+| Folder listing fails with 400 BadRequest | DEV |
+| `mail_access_denied` — the access policy | IT, DEV |
+| Graph throttling | INFO, DEV |
+| Who sent a message, and when | OWNER |
+| Nothing sends, and that is correct | INFO, OWNER |
+| How draft editing preserves the message | INFO, DEV |
+| Editing a draft goes wrong | OPERATOR, OWNER |
+| A write was refused outside production — `mail_write_disabled` | DEV |
+
+**Change Orders — full email actions (Phase 8)**
+
+| Entry | Who can act |
+|---|---|
+| Reply and forward must come from Exchange, never from string assembly | INFO, DEV |
+| A reply draft opens in the same editor as everything else | INFO |
+| Moving a message | OPERATOR, DEV, OWNER |
+| Deleting a message — it is not permanent, and it never will be | INFO, OPERATOR |
+| Folder search: subject-only, sorted here, and capped | INFO, DEV, OPERATOR |
+| Attachments | INFO, DEV |
+| Who moved, deleted or attached — the audit trail | OWNER |
+| The service write allowlist — read this before adding a write | DEV |
+| Nobody can sign in — "not authorized for this application" | OWNER, ADMIN, IT, DEV |
+| SSO is misconfigured | IT, OWNER, DEV |
+| Sign-in lands on `{"message":"Not found"}` | DEV |
+| What expires, and when | INFO, DEV, IT, JIM, OWNER, ADMIN |
+| The only admin is locked out | OWNER; DEV on a local database |
+| A migration fails | DEV; OWNER for production |
+
+**Deploying to Azure (Phase 7 Part B)**
+
+| Entry | Who can act |
+|---|---|
+| Contributor on the resource group is not enough to deploy this | IT, then OWNER |
+| Needs Review | OWNER, IT, OPERATOR, DEV, INFO |
+| What to ask IT for, and when | OWNER, IT |
+| Decision — the `PnP.Powershell` certificate on `phb-co-engine` stays (2026-11-02) | INFO, OWNER, IT |
+| The engine cannot reach the library (Phase 12 Part C) | DEV, OWNER, IT |
+| Deploy order | INFO; OWNER + IT on a first deployment only |
+| Verify the deployment before migrating | OWNER |
+| The Postgres server fails with `Version should be in: []` | OWNER (move `location`); IT (CSP exception) |
+| A key vault name cannot be reused, and `list-deleted` will lie to you | IT (subscription-scope purge); OWNER diagnoses |
+| An Azure budget email arrived | OWNER |
+| GitHub Actions variables | OWNER (repo admin) |
+| A deploy fails | OWNER; DEV (Dockerfile or migration by PR); IT (federated credential subject) |
+| The custom domain answers with a certificate warning, or does not answer at all | OWNER (template deployment); IT (DNS records, redirect URI) |
+| A template deployment fails with `ContainerAppInvalidName` | DEV (shorten suffix by PR); OWNER (redeploy) |
+| A template deployment fails activation, and the console log says `Listening on :80...` | OWNER |
+| A template deployment rotated the database administrator password | OWNER |
+| A template what-if shows the container app losing a secret, gaining blank variables, or changing its probes | OWNER (parameters file); DEV (template gap); IT (role-assignment wall) |
+| A static file 404s in production and works locally | DEV; OWNER merges |
+| Secrets set by hand in Key Vault: the Anthropic API key, the BAS credential key and the Analyze database URL | OWNER (vault, flags, office PC `.env`); JIM (Anthropic keys); IT (if Secrets Officer role missing); DEV (classifier parts, engine repo) |
+| The container starts and immediately exits | OWNER; IT (missing role assignment); DEV (image) |
+| A migration fails on deploy | DEV (fix by PR); OWNER (production DB, stray firewall rule) |
+| The app is up but the database is unreachable | OWNER |
+| Zero admins after seeding | OWNER (production DB and parameters file) |
+| Deployment: check this when the Azure database is created | INFO; OWNER on a rebuild |
+| A cold start takes about 30 seconds | INFO |
+| Keeping one replica warm — what `appMinReplicas: 1` costs | INFO; OWNER (parameter; decision to confirm with Jim) |
+| The database is unreachable | DEV (local); OWNER (production) |
+| "audit_events is append-only" errors | ADMIN (disable, not delete); DEV (a specified erasure) |
+| Someone was revoked but still has access | ADMIN; OWNER for the SQL checks |
+| npm install warns about install scripts | DEV |
+| `npm audit` reports findings that no upgrade removes | INFO; DEV at the next Next upgrade |
+| A download from the platform shows no file size or progress | INFO |
+| `next build` warns about CompressionStream in the Edge Runtime | INFO |
+
+**Development workflow, CI and the repository**
+
+| Entry | Who can act |
+|---|---|
+| `npm test` fails four tests with `invalid URI query parameter: "schema"` | DEV |
+| The test suite refuses to start, naming `TEST_DATABASE_URL` | DEV |
+| One test file reports "failed" and every test in it passed | DEV |
+| `tests/deploy-guards.test.ts` loads no tests, or fails naming an id in a document | DEV |
+| Ten Knowledge Base tests fail on Windows with `Invalid factory url` | DEV |
+| `npm ci` or `npm install` cannot replace Next's compiler while the dev server runs | DEV |
+| `npm audit fix` moved a package backwards | DEV |
+| A push to `main` printed "Changes must be made through a pull request" and succeeded | OWNER |
+| CI is red on `main` and production is running that commit | DEV (the fix); OWNER (rollback, merge) |
+| The Deploy workflow fails at once and no step ran | OWNER |
+| After a merge, `tsc` stops with `TS1109` or `TS1005` in a file nobody edited by hand | DEV |
+| The notes say a feature shipped, and production does not have it | OWNER |
+| A test is failing and it is not obvious what it protects | DEV |
+
+**Change Orders — failures in the pipeline around the platform**
+
+| Entry | Who can act |
+|---|---|
+| Emails sit in `_to_classify` and every classifier run says "nothing to process" | The flows' owner; OPERATOR |
+| A flow stops writing rows to `Bid Tracker.xlsx`, and the workbook looks fine | The flows' owner; OPERATOR |
+
+**Home**
+
+| Entry | Who can act |
+|---|---|
+| "You were last here …" is missing from the greeting | INFO; DEV if the migration is unapplied |
+| Home says "You were last here …" for a moment nobody was here | DEV |
+| The greeting never changes, or says the same day for weeks | DEV; OWNER for production logs and migration status |
+| Which timezone Home uses, and why it is not UTC | INFO |
+| The login columns still exist, and what they are now for | INFO |
+| Home renders but a module card says "Status unavailable" | INFO; OWNER / IT when the mailbox credential is the cause |
+| The red Change Orders card looks like an alarm | INFO |
+| Changing the Home card colours, the shade, or the watermark | DEV |
+| The watermark is a white square, or the logo has vanished | DEV |
+| Home shows a module with no figure | INFO; DEV to add a resolver |
+| What Home counts, stated plainly | INFO |
+| Rebuilding a development database needs BOTH seeds | DEV |
+
+**Change Orders — conversations, sync and reliability (Phase 9)**
+
+| Entry | Who can act |
+|---|---|
+| A conversation row shows a message count that looks wrong | DEV |
+| "Grouped from the newest 500 messages in this folder" | INFO (user turns grouping off) |
+| Two threads in one folder have the same subject | INFO |
+| A draft is inside a collapsed thread and I cannot see it | INFO; DEV if it regresses |
+| "This draft changed in Outlook" | OPERATOR (reloads the draft) |
+| Someone else is editing this draft — when does it free? | INFO |
+| The pane says "the mailbox was busy, that took an extra Ns" | INFO; OWNER if constant |
+| Older messages failed to load and I lost the ones I had | INFO (fixed defect) |
+| The mailbox pane says "Not connected to the mailbox" | OWNER (configuration); IT (federated credential, access policy); DEV (local secret) |
+| An error state with no button | DEV |
+| Re-running the Phase 9 checks | DEV (needs local Graph credential) |
+| Part B (Graph change notifications) was evaluated and DECLINED | INFO |
+
+**Admin panel (Phase 10)**
+
+| Entry | Who can act |
+|---|---|
+| "Who has access to this, and when did that change?" | ADMIN |
+| The audit log screen does not show a mail send, a BAS question or a profile change | INFO; OWNER runs the SQL on production |
+| An audit row says "unrecognised action" | DEV |
+| The audit date filter looks like it is dropping a day | INFO |
+| Bulk grant, revoke, enable, disable | ADMIN |
+| The employee list is empty | ADMIN |
+| Sorting | INFO |
+| The Access column, and a row's expanded panel | ADMIN |
+| Renaming or hiding a position or department | ADMIN |
+| Adding a third module | DEV |
+| A module works locally but is missing from production | DEV (migration); OWNER (merge, production query) |
+| The "Can change settings" checkbox is missing for a module | INFO; DEV adds the settings route |
+| Granting module admin answered 422 | INFO; DEV |
+| Testing admin changes | DEV |
+
+**Change Orders — verifying the automation is undisturbed (Phase 11)**
+
+| Entry | Who can act |
+|---|---|
+| Has the platform disturbed the automation? | DEV (steps 1–2); JIM (step 3, flow run history); OPERATOR (steps 4–5, SharePoint and the laptop); IT (step 6, Exchange) |
+
+**Under the heading "Cost Intelligence runs", after the Building Automation part: the shadow run, the nightly backup and others**
+
+| Entry | Who can act |
+|---|---|
+| A Building Automation or Change Orders screen no longer explains itself under a heading | INFO |
+| The change-order shadow run (Phase 12 Part E) | OWNER; DEV in `phb-co-engine` |
+| Nightly database backup | OWNER (image rebuild, deploy, job start, nightly check, restore); IT (data-plane role grants need Owner / User Access Administrator); DEV (`npm run db:backup:verify`) |
+| A run failed with "Credit balance is too low" | JIM (Anthropic Console billing); OWNER |
+
+**Freeze Protection**
+
+| Entry | Who can act |
+|---|---|
+| Freeze Protection says a job number is already a project | INFO (any FP user); OWNER for the SQL |
+| A unit cannot be added or renamed: "This project already has a unit named …" | INFO (any FP user) |
+| A reviewer is refused: "A different engineer has to review it" | INFO (another engineer signs) |
+| A report says "Changed after review" | INFO (re-review by a different engineer) |
+| The equipment schedule import (2026-11-03) | INFO |
+| The import says "Schedule import is not set up" | OWNER (vault, container app, parameters file); JIM (issues the key); DEV (local `.env.local`) |
+| The import finds no schedules, or says the PDF has no text | INFO (user supplies a text PDF) |
+| The import left units out | INFO (user adds by hand) |
+| A schedule "could not be read" | INFO (retry); OWNER / JIM if the key is rejected |
+| The verification form import (2026-11-10) | INFO |
+| The form import refuses the file | INFO (user re-saves the form) |
+| The form import says some answers differ | INFO (user settles on the unit); DEV for *Changing the form* |
+
+**In the Building Automation part, but about the whole platform**
+
+| Entry | Who can act |
+|---|---|
+| After `prisma migrate reset`, nobody can reach `/admin` | DEV |
+| Editing a migration that has already been applied | DEV |
+| `prisma generate` fails with a 403 from `binaries.prisma.sh` | DEV |
+| The test database is a separate database, and migrations do not reach it | DEV |
+| Which command touches which database, and what to do when they disagree | DEV |
+| An unauthenticated HTTP probe cannot tell you whether a route exists | DEV |
+| Asserting that a page 404s needs the digest, not just the throw | DEV |
+| A new module is registered and still nobody can see it | ADMIN; DEV |
+| Why an ungranted employee gets 404 and not 403 | INFO |
+| Prisma `///` comments are not SQL comments, and the AI can only see SQL ones | DEV |
+| A migration fails with `syntax error at or near "\|\|"` | DEV |
+| A migration marked `rolled_back` on live, and why an applied migration is never edited | OWNER; DEV |
+| `npm run build` fails with `PageNotFoundError: Cannot find module for page: /_document` | DEV |
+| `npm run build` fails locally with `SsoConfigurationError` | DEV |
+| The suite refuses to start when the test database is behind | DEV |
+| Timestamps written through Prisma were four hours out | DEV |
+
+**Not indexed here.** The Building Automation part (`# BAS — Building Automation
+module`, the largest in the file, with the Reports entries after it under
+*Cost Intelligence runs*), the Cost Intelligence entries and the Knowledge
+Base part are maintained by those modules' authors. Search inside them the
+same way.
 
 ---
 
@@ -26,15 +392,20 @@ problem — they are unrelated.
 `cp .env.example .env.local` gives you the variable names. This is where each
 value comes from.
 
-**You can generate most of them yourself.** Only three things have to be
-requested, and two of those are already written down below.
+**You can generate most of them yourself.** What has to be requested is the
+table under *Request from IT*, and the two ids you need first are already
+written down below. `DEVELOPER-SETUP.md` step 4 is the short version: the
+seven lines that are enough to run the app and the tests, and the one more
+that lets you sign in. Variables only one module reads (BAS Analyze, Cost
+Intelligence, Knowledge Base, Freeze Protection) are in that document's
+module table and in the comments of `.env.example`.
 
 ### Generate yourself
 
 | Variable | How |
 |---|---|
 | `DATABASE_URL` | Your own local Postgres. `createdb phb_platform`, then `postgresql://USER:PASSWORD@localhost:5432/phb_platform?schema=public` with your own local credentials. Nobody else needs to know this password. |
-| `TEST_DATABASE_URL` | Same server, **different database**. `npm run db:test:setup` creates it. The suite truncates every table and refuses to start if this matches `DATABASE_URL`. |
+| `TEST_DATABASE_URL` | Same server, **different database**. `npm run db:test:setup` creates it; the server needs pgvector first (`DEVELOPER-SETUP.md` step 2). The suite truncates every table and refuses to start if this matches `DATABASE_URL`. **No `?schema=public` on this one**: four tests hand the URL to `psql`, which refuses the parameter (*`npm test` fails four tests with `invalid URI query parameter: "schema"`*). |
 | `MIGRATE_DEV_DATABASE_URL` | Same server, a **third** database, empty: `createdb phb_platform_dev`, then `postgresql://USER:PASSWORD@localhost:5432/phb_platform_dev`. The only database `prisma migrate dev`, `migrate reset` and `db push` can reach; the CLI refuses all three if it is unset. See *Which command touches which database*. |
 | `AUTH_SECRET` | `npx auth secret`. Yours alone — it only signs session cookies on your machine, so it does not need to match anyone else's. Do not ask IT for this. |
 | `AUTH_URL` | `http://localhost:3000`. |
@@ -68,8 +439,7 @@ Only these. Everything else above you can do without talking to anyone.
 | `GRAPH_CLIENT_SECRET` | Same | A client secret value for local development. Production never has one. |
 | `BAS_MAIL_CLIENT_ID`, `BAS_MAIL_TENANT_ID` | Owner of the **phb-platform-bas-mail** app registration (Request 7 below) | Both IDs. Not secret. Blank: the Reports worker records every email as not configured. |
 | `BAS_MAIL_CLIENT_SECRET` | Same | A client secret value for local development. Production never has one and refuses to send with one. |
-
-| `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID` | Owner of the **phb-platform-co-review** app registration (Request 5 below) | Both IDs. Not secret. |
+| `PHB_PLATFORM_CO_REVIEW_APP_CLIENT_ID`, `PHB_PLATFORM_CO_REVIEW_APP_TENANT_ID` | Owner of the **phb-platform-co-review** app registration (*Request 5 - the Needs Review app registration*, below) | Both IDs. Not secret. |
 | `PHB_PLATFORM_CO_REVIEW_APP_SECRET` | Same | A client secret value for local development. Production never has one. |
 
 `CO_REVIEW_SHAREPOINT_FOLDER` you find yourself: the `_needs_review` folder as
@@ -80,19 +450,23 @@ nothing else changes.
 
 `GRAPH_MANAGED_IDENTITY_CLIENT_ID` is **Azure only**. Leave it empty locally.
 
-`ANTHROPIC_API_KEY` and `CO_ANTHROPIC_API_KEY` are neither generated nor IT's:
-each comes from the company Anthropic Console, and the platform owner holds
-them. **They are two different keys, one per module** (since 2026-10-16).
-`ANTHROPIC_API_KEY` is BAS Analyze's - blank disables the Analyze tab and
-nothing else (locally it is also what the CIP worker and Freeze Protection's
-schedule import fall back to). `CO_ANTHROPIC_API_KEY` is Change Orders' - blank disables the
-Phase 12 Part D engine calls and nothing else, and as of 2026-10-16 Part D is
-not built, so nothing reads it yet. Both names are decided in `lib/env.ts`
-(`ANTHROPIC_API_KEY_VAR`, `CO_ANTHROPIC_API_KEY_VAR`); do not introduce a
-third, and never make one fall back to the other - the first name is the
-Anthropic SDK's default, which is exactly why the second is not it
-(`tests/anthropic-key-per-module.test.ts`). In Azure each is a Key Vault
-reference - see *Secrets set by hand in Key Vault* below.
+The model keys are neither generated nor IT's. **There is one key per
+module, and none falls back to another** (since 2026-10-16):
+
+| Variable | Module | Who holds it | Blank means |
+|---|---|---|---|
+| `ANTHROPIC_API_KEY` | BAS | A personal Anthropic key linked to Jim; ask Jim | No Analyze answers, no report narratives or planner questions, no *Explain this trend*. Locally the Cost Intelligence worker also runs on it |
+| `CO_ANTHROPIC_API_KEY` | Change Orders | The same: a personal key linked to Jim | Nothing in this repository. Its reader is the change-order classifier in `phb-co-engine` (Phase 12 Part D, complete 2026-10-29) |
+| `FP_ANTHROPIC_API_KEY` | Freeze Protection | Karthik, or whoever now owns that module | The equipment schedule import says it is not set up. It reads this key only |
+| `KB_ANTHROPIC_API_KEY` | Knowledge Base | The same | Search works; no written answers. It reads this key only |
+
+The names are constants in `lib/env-names.ts`. Never make one key fall back to
+another: the first name is the Anthropic SDK's default, so a client built
+without an explicit key runs on the BAS key silently, which is exactly why the
+others are not that name (`tests/anthropic-key-per-module.test.ts`). In Azure
+each is a Key Vault reference - see *Secrets set by hand in Key Vault* below.
+What happens the day Jim leaves: *Both Anthropic keys fail at once as `401
+authentication_error`*.
 
 **Wording that gets a useful answer**, because "send me the client secret" gets
 the Secret ID about half the time:
@@ -116,7 +490,7 @@ So, waiting on IT:
 |---|---|---|
 | `npm run dev`, pages render | works | works |
 | `npm test` | works — the suite never authenticates against Microsoft | works |
-| Signing in | **fails** at Microsoft with `AADSTS7000215` | works |
+| Signing in | **fails** at the token exchange as `invalid_client` (`AADSTS7000218` with no secret at all, `AADSTS7000215` with a wrong one) | works |
 | Change Orders mailbox health | n/a | reports `configured: false` and names the missing variables — this is a normal state, not an error |
 
 The Graph values are the ones you can most safely be missing: the module reports
@@ -152,7 +526,7 @@ nothing else.
 | `GRAPH_CLIENT_ID` | everywhere | The Graph app registration, **not** the SSO one |
 | `GRAPH_TENANT_ID` | everywhere | The PH+B tenant |
 | `GRAPH_CLIENT_SECRET` | local development **only** | Refused outright in production — see below |
-| `GRAPH_MANAGED_IDENTITY_CLIENT_ID` | Azure only, optional | Omit to use the system-assigned identity |
+| `GRAPH_MANAGED_IDENTITY_CLIENT_ID` | Azure only | Set by the template to the platform identity's client id. Production has only that user-assigned identity, so do not remove it there; never set it locally |
 | `CO_MAILBOX` | everywhere | `changeorder@phb1899.com` |
 
 Restart after changing them: Next.js reads `.env.local` at boot, and the token
@@ -173,9 +547,9 @@ distinguished by `code`, not by status.
 
 | `code` | Log `outcome` | Cause | Fix |
 |---|---|---|---|
-| `mail_not_configured` | `not_configured` | No credential, or `GRAPH_CLIENT_SECRET` set in production. | See above. |
+| `mail_not_configured` | `not_configured` | No credential, or `GRAPH_CLIENT_SECRET` set in production, or, locally, both ids set without `GRAPH_CLIENT_SECRET`. | See above. |
 | `mail_auth_failed` | `auth_failed` | Entra refused a token. Locally: expired or wrong `GRAPH_CLIENT_SECRET` (`AADSTS7000215`). In Azure: no managed identity assigned, or the federated identity credential is missing from the app registration. | Rotate the local secret; in Azure check the identity assignment. |
-| `mail_access_denied` | `mailbox_forbidden` | **Almost always the ApplicationAccessPolicy.** Graph returned 403. | See the next section. |
+| `mail_access_denied` | `mailbox_forbidden` | **Almost always the ApplicationAccessPolicy.** Graph returned 403. | See *`mail_access_denied` — the access policy*. |
 | `mail_busy` | `throttled` | Graph throttled us and the single retry also failed. | Wait. Do not add retries — see below. |
 | `mail_unreachable` | `network` | The request never got an answer. Outbound network or DNS. | Check egress from the container app. |
 | `not_found` (404) | `not_found` | The folder or message is gone. Power Automate moves messages constantly, which is why every request sends `Prefer: IdType="ImmutableId"`. | Re-read the folder listing; the ID was captured before a move. |
@@ -189,13 +563,13 @@ access token are never logged.
 
 ## The Change Orders tab shows a problem
 
-The mailbox screen has four states that are not failures, and they are the ones
+The mailbox screen has several states that are not failures, and they are the ones
 most likely to be reported as bugs.
 
 | What the user sees | What it means | What to do |
 |---|---|---|
-| **"Nothing to review"** in Drafts | The Drafts folder is empty. It is empty most of the day — the automation produces drafts in bursts. | Nothing. This is the normal resting state and the default view. |
-| **"The mailbox is not connected yet"** | No Graph credential is configured. Every pane shows this together, not one pane failing. | *The mailbox is not connected*, above. |
+| **"No drafts in the mailbox right now."** in Drafts (other folders: "Nothing in this folder") | The Drafts folder is empty. It is empty most of the day — the automation produces drafts in bursts. | Nothing. This is the normal resting state and the default view. |
+| **"Not connected to the mailbox"** | One of three things, and the pane shows the same words for all of them: no Graph credential (`mail_not_configured`), Entra refused the token (`mail_auth_failed`), or Exchange refused the app (`mail_access_denied`). Every pane shows it together, not one pane failing. The `outcome` in the log line says which. | *The mailbox is not connected* and *The mailbox health endpoint fails*, above; *`mail_access_denied` — the access policy*, below. |
 | **"That message is no longer here"** | The message was moved or sent between the list being drawn and the row being clicked. Power Automate moves messages constantly. | Nothing. The list refreshes itself. It is a normal event, not an error. |
 | **"N inline images are referenced by this message but not attached to it"** | The body names a `cid:` image that no attachment on the message carries. Every inline image the message does carry is simply shown; this note is only for the ones it does not. | Nothing. Outlook has no bytes to draw either. See *Images in a message body* below. |
 | **A message opens on a blank area, or shows dashed boxes where pictures should be** | Two different causes, fixed together on 2026-11-12: a hidden preheader whose hiding styles were stripped, and `cid:` images that were never fetched. On a build from before that date both are expected. | Confirm the build date. See *Images in a message body* and *A message opens on a blank screen* below. |
@@ -204,16 +578,21 @@ most likely to be reported as bugs.
 | **"N subject matches, newest first. Search does not look inside messages."** | Search matches the subject only, by design — `$search` returns ids that go stale on a move, so it is not used. Results are sorted by the service, because Graph will not sort a filtered collection. | Nothing. To find text inside a message, use Outlook. See *Folder search* below. |
 | **"Showing the first N subject matches — there are more"** | The search hit its 500-match cap. | Narrow the term. The cap and why it is reported are under *Folder search* below. |
 
-**Real failures** show "That did not load" with a Try again button, and the
-underlying code is in the log as `"event":"mail.graph_call_failed"`. The
-`outcome` field names which — `auth_failed`, `mailbox_forbidden`, `throttled`,
-`network`. Each has its own section above.
+**Real failures** have three more titles, each with a Try again button: "The
+mailbox is busy" (Graph throttled us), "Could not reach the mailbox" (the
+network), and "That did not load" for anything else. The underlying code is in
+the log as `"event":"mail.graph_call_failed"`, and its `outcome` field names
+which — `auth_failed`, `mailbox_forbidden`, `throttled`, `network`. Each has its
+own section in this file.
 
 ---
 
 ## A complete CO scrubs but `vendor_drafts.json` never appears
 
 **Phase 12 Part B, and found by the differential test rather than by reading.**
+The code this entry is about is in the `phb-co-engine` repository, not this
+one: `AI Files/CO Intake Engine/co_filestore.py` (`write_text_via_tmp`,
+`check_writable`), held by `tests/test_filestore_interface.py`.
 
 **Symptom.** A complete CO scrubs and routes to *3 - Ready for Vendor Pricing*
 normally. `scrub_result.json` is written. But `vendor_drafts.json` is absent,
@@ -357,7 +736,8 @@ since Phase 9, and 60 when this was found, so the fix matters more now. So
 the editor wiped itself roughly **every 60 seconds**: anything typed since the
 last autosave was lost, the paragraph box emptied, and the lock was dropped and
 retaken. It was reported as *"the page refreshed mid-sentence and my text ended up
-in a different field"* - the same words as the append bug above, and both were
+in a different field"* - the same words as the append bug (*Adding a paragraph
+is a deliberate click, never an autosave*, further down), and both were
 real.
 
 **The rule this leaves behind:** an effect's dependency array must not contain a
@@ -407,7 +787,8 @@ grep -oE '/_next/static/[^"?]+' /tmp/page.html | sort -u |
 
 Every line should be `200`. A `404` is the whole story.
 
-**Avoid it:** do not run `npm run build`, `npm test` in watch mode, or anything
+**Avoid it:** do not run `npm run build`, `npm test` (one test file starts Next
+in this directory), or anything
 else that writes `.next` while a dev server is up and somebody is using the page.
 Nothing about this can happen in production — the overlay does not exist there and
 chunks are immutable.
@@ -431,8 +812,8 @@ depth 5.
 | A well-known folder has no label | `"event":"mail.well_known_folder_unresolved"` | The mailbox is missing that special folder, or Graph refused the alias. The tree still renders; only the label is absent. |
 
 **Do not add `wellKnownName` to a `$select` to "fix" a missing label.** It is a
-beta-only property and asking v1.0 for it fails every folder read — see the next
-section.
+beta-only property and asking v1.0 for it fails every folder read — see *Folder
+listing fails with 400 BadRequest*.
 
 ---
 
@@ -466,8 +847,9 @@ signature and the expiry and nothing else, fetches the bytes through the same
 `downloadAttachment` the download link uses, decides the type **from the
 bytes** (PNG, JPEG, GIF, WebP, BMP; anything else, SVG above all, is 404),
 and answers `inline` with `nosniff`, `no-store` and a sandboxing CSP. No
-image byte is written anywhere. `WHY-ITS-BUILT-THIS-WAY.md` § 82 has the
-alternatives that were weighed.
+image byte is written anywhere. `WHY-ITS-BUILT-THIS-WAY.md` § 82 (the first of
+the two sections numbered 82: *Inline images are served through a signed
+link, not a cookie*) has the alternatives that were weighed.
 
 **Three things Graph does that the code has to know.** `hasAttachments` is
 `false` on a message whose only attachments are inline images — the mail
@@ -686,8 +1068,8 @@ what stops a tab left open over a weekend being the real bill.
 **It was 60 seconds until Phase 9.** Lowered because the latency was measured
 rather than guessed: a platform write is visible in a folder listing on the first
 250ms poll, so Exchange contributes almost nothing and the interval was the
-entire user-visible delay. See *Is Part B (change notifications) worth building?*
-below.
+entire user-visible delay. See *Part B (Graph change notifications) was
+evaluated and DECLINED*, below.
 
 If throttling does become a problem, raise `POLL_INTERVAL_MS` in
 `app/(modules)/change-orders/mailbox-workspace.tsx` before touching anything in
@@ -732,14 +1114,26 @@ the logs for that before concluding a message was never sent from the platform.
 **Symptom.** An attempt to send returns `mail_send_disabled`, with
 `"event":"mail.send_blocked"` in the log.
 
-**Cause.** `PHB_ALLOW_SEND` is not exactly the string `"true"`. `TRUE`, `True`,
-`1` and `yes` all leave the gate shut, deliberately.
+**Cause.** `PHB_ALLOW_SEND` is not exactly the string `"true"`. The send guard
+compares to that one spelling, deliberately. In practice only `true` and
+`false` ever reach it: the app's start-up check (`lib/env.ts`) accepts nothing
+else, so `TRUE`, `1`, `yes` or a blank value is a failed start that names the
+variable, not a `mail_send_disabled`.
 
-**This is the safety model, not a bug.** `CLAUDE.md` prohibition 1: nothing in
-this system sends automatically, in any phase. Every outbound message is an
-unsent draft that a human opens and sends. `sendMail` appears zero times across
-all 11 Power Automate flows and zero times in this codebase — a test asserts the
-second half of that.
+**On a developer's machine this is correct, always.** In production the gate
+has been open since 2026-10-14 (*Verify the deployment before migrating*,
+item 4), so `mail_send_disabled` there means the variable went back to
+`false`: somebody closed it, or a template deployment ran from a parameters
+file that says so.
+
+**This is the safety model, not a bug.** `CLAUDE.md` prohibition 1: nothing
+sends automatically from `changeorder@`. Every outbound message from that
+mailbox is an unsent draft that a human opens and sends. `sendMail` appears
+zero times across all 11 Power Automate flows and zero times in the Change
+Orders module, its routes and its screens (`tests/mail-guards.test.ts`). The
+one automatic sender in the platform is BAS report email, from
+`controlls@phb1899.com`, through its own app registration and behind its own
+gate, `BAS_REPORTS_ALLOW_SEND` (*Turning report email on*).
 
 **Do not set `PHB_ALLOW_SEND=true` outside production.** Development runs against
 the live `changeorder@phb1899.com` mailbox and there is no test mailbox. A send
@@ -759,8 +1153,11 @@ Worth understanding before changing anything in the editor, because the
 obvious simplification is the one that breaks it.
 
 A "New CO logged" draft is 1.3-4KB of Outlook HTML: one table, 12-28 `style`
-attributes, a `<style>` block. **Sanitizing it discards 59-83% of that**,
-including the grey header row and the Calibri 11pt on every cell. Sanitizing is
+attributes, a `<style>` block. **Sanitizing it discarded 59-83% of that** when
+this was measured, in Phase 6; the allowlist has since learned Outlook's own
+spellings (*A message looks different in the pane than in Outlook*), and a
+sanitized body still drops classes, ids and anything off the list, so it still
+differs from what Outlook wrote. Sanitizing is
 right for *rendering* - it is what makes vendor HTML safe to display - but a
 draft saved back in sanitized form would reach the vendor visibly degraded.
 
@@ -851,12 +1248,14 @@ While a keystroke is still inside the autosave window the pane is marked
 
 **The preview keeps the message's formatting.** The sanitizer allows inline
 `style` attributes, one declaration at a time, against a fixed list of visual
-properties - colours, fonts, borders, padding, alignment. It still discards
-`<style>` ELEMENTS along with their contents, and still drops `class` and `id`.
+properties - colours, fonts, borders, padding, alignment. Since 2026-12-01 a
+`<style>` ELEMENT's simple rules are applied as inline style through the same
+allowlist before the element is dropped (`mail/message-styles.ts`); `class`
+and `id` are still dropped.
 
 The reason that allowance is narrow rather than absent: nothing on the list can
-name a URL (`background-image`, the `background` shorthand, `cursor`, `content`,
-`list-style-image` and `filter` are all unlisted) and nothing on it can position
+name a URL (`background-image`, `cursor`, `content`, `list-style-image` and
+`filter` are all unlisted, and `background` is allowed only as a lone colour) and nothing on it can position
 an element (`position`, `top`, `left`, `z-index`, `transform`). So CSS cannot
 make a network request - it cannot become the read receipt that blocking remote
 images exists to prevent - and cannot lay message content over anything. Values
@@ -999,7 +1398,7 @@ at it.
 
 **Attachments come along on a forward.** `createForward` copies them; the
 platform does not enumerate or re-upload anything. Verified against the live
-mailbox rather than assumed — see the verification record below.
+mailbox rather than assumed — see `docs/phase-8-verification.md`.
 
 ---
 
@@ -1041,7 +1440,9 @@ service compares the id before and after, returns `idChanged`, and logs
 header has stopped taking effect, and every id the browser is holding is one move
 away from being stale. The symptom users would report is messages that cannot be
 reopened. Start at `ImmutableIdMiddleware` in
-`lib/modules/change-orders/graph/client.ts`.
+`lib/mail/graph-client.ts` (it moved there on 2026-11-17, when the mail
+client became shared; `lib/modules/change-orders/graph/client.ts` is now a
+thin wrapper).
 
 | What the user sees | Code | Cause | What to do |
 |---|---|---|---|
@@ -1063,7 +1464,7 @@ POST /users/{mailbox}/messages/{id}/move   { "destinationId": "deleteditems" }
 
 **A move, not `DELETE`, and that is a correction the live mailbox forced.**
 
-`docs/03` and `PHASE-8.md` both said `DELETE /messages/{id}` moves a message to
+`docs/03` and `docs/PHASE-8.md` both said `DELETE /messages/{id}` moves a message to
 Deleted Items. It does not. Verified twice in Phase 8, on a draft and on a
 received message: after `DELETE`, the message's `parentFolderId` resolves to a
 folder named **`Deletions`** — Recoverable Items \ Deletions, the dumpster, 209
@@ -1328,7 +1729,7 @@ again. The user sees *"The mailbox is busy. Try again in a moment."*
 | An empty file | `mail_attachment_rejected` | Nothing useful, and an ambiguous request. |
 | Removing an attachment from a sent or received message | `mail_not_permitted` | A sent message is the record of what actually went. Editing that record would be falsifying it. Exchange refuses it anyway; this is the honest error rather than a Graph failure. |
 
-A refused attachment is answered as **422**, not 500: the request was well-formed
+A refused attachment is answered as **422** (`mail_not_permitted` is 403), not 500: the request was well-formed
 and the value in it was not acceptable. The browser shows the reason next to the
 file picker rather than a failure pane.
 
@@ -1516,7 +1917,7 @@ broken auth callback. **Do not remove the `-p`.**
 | Graph client secret | `GRAPH_CLIENT_SECRET` in `.env.local` | **13 August 2028** — *unconfirmed, see below* | Local development only. **Cannot affect production** |
 | Anthropic API key (BAS) | Key Vault `ANTHROPIC-API-KEY` → `ANTHROPIC_API_KEY` on the container app; `.env.local` locally | **Does not expire, but is a personal key linked to Jim** (checked in the Console 2026-10-28; kept so by decision 2026-10-29, accepted risk): Anthropic archives it the day Jim leaves the organization, and it then fails as `401 authentication_error` on the next call, with no warning beforehand. Also revocable in the Console. *Both Anthropic keys fail at once* has the fix | The Analyze tab (B5), and only it: Change Orders has its own key, the next row. The platform boots and everything else runs without it |
 | Anthropic API key (Freeze Protection) | Key Vault `FP-ANTHROPIC-API-KEY` → `FP_ANTHROPIC_API_KEY` on the web container app only; `.env.local` locally | **Does not expire.** A third, separately issued key, revocable on its own | The equipment schedule import only. Adding units by hand and everything else in the module work without it |
-| Anthropic API key (Change Orders) | Key Vault `CO-ANTHROPIC-API-KEY` → `CO_ANTHROPIC_API_KEY` on the container app and on the classifier job; `.env.local` locally | **Does not expire, but is a personal key linked to Jim**, like the BAS key and with the same ending: archived the day Jim leaves, `401` on the next call. A second, separately issued key, revocable on its own. *Both Anthropic keys fail at once* has the fix | The Phase 12 Part D engine calls, once built; nothing reads it as of 2026-10-16. Never the Analyze tab, which does not fall back to it |
+| Anthropic API key (Change Orders) | Key Vault `CO-ANTHROPIC-API-KEY` → `CO_ANTHROPIC_API_KEY` on the shadow feed job and the classify job, never on the web app (`coAnthropicApiKeyInKeyVault` stays false); `.env.local` locally | **Does not expire, but is a personal key linked to Jim**, like the BAS key and with the same ending: archived the day Jim leaves, `401` on the next call. A second, separately issued key, revocable on its own. *Both Anthropic keys fail at once* has the fix | The change-order classifier in `phb-co-engine` (Part D, complete 2026-10-29), which runs as the shadow feed and classify jobs behind `enableCoShadow` (deployed 2026-12-01). The web app never reads it, and the Analyze tab does not fall back to it |
 | BAS credential key | Key Vault `BAS-CREDENTIAL-KEY` → `BAS_CREDENTIAL_KEY` on the container app; the collector's `.env` on the office PC; `.env.local` locally | **Does not expire.** Rotated only on purpose - *Station credentials, and the one secret that lives in two places* | Storing and decrypting Niagara station logins in Settings; the collector, wherever it runs. A value that differs from the collector's makes every stored login unreadable |
 | `PnP.Powershell` certificate on `phb-co-engine` | Entra app registration `85ca496d-3af9-4c3a-aa11-a6b7fd51105d` → Certificates & secrets; the private key is on the IT workstation that ran the site grant, not anywhere PH+B controls | **19 October 2029** | **Nothing of ours.** No engine code path presents a certificate, so its expiry breaks nothing and is noticed by nothing — the exposure is the three years it stays *valid*. **Kept, by the owner's decision of 2026-11-02** — an accepted exposure, not an oversight: *Decision — the `PnP.Powershell` certificate on `phb-co-engine` stays* |
 
@@ -1528,14 +1929,26 @@ broken auth callback. **Do not remove the `-p`.**
 > on trust. Open the Graph app registration → Certificates & secrets, read the
 > real date, and correct this row.
 
-Nothing in Azure expires **for Graph**. Both secrets above exist because a
-developer machine cannot use a managed identity; for the SSO secret, whether that
-is the *only* reason is the open question linked in its row.
+Nothing in Azure expires **for Graph**. Both secrets above exist only because a
+developer machine cannot use a managed identity.
+
+**Not in the table, because nobody has recorded their dates:** the Knowledge
+Base and Cost Intelligence model keys (`KB-ANTHROPIC-API-KEY`,
+`ANTHROPIC-API-KEY-CIP`), and the developer-only client secrets that
+`.env.example` names for the other app registrations
+(`PHB_PLATFORM_CO_REVIEW_APP_SECRET`, `BAS_MAIL_CLIENT_SECRET`,
+`PHB_PLATFORM_CIP_APP_SECRET`, `PHB_PLATFORM_KB_APP_SECRET`,
+`KB_EMBEDDING_API_KEY`). None of the client secrets can reach production,
+which signs in as the managed identity everywhere. Whose Anthropic account
+the Knowledge Base, Cost Intelligence and Freeze Protection keys belong to is
+not written down either; ask Karthik, and add the rows.
 
 For the Graph credential this is enforced in code, not by convention:
 `createGraphCredential` in
 `lib/modules/change-orders/graph/credential.ts` **throws** if
-`GRAPH_CLIENT_SECRET` is set while `NODE_ENV=production`. Production authenticates
+`GRAPH_CLIENT_SECRET` is set while `NODE_ENV=production` (the check itself is
+`createAppCredential` in `lib/mail/credential.ts`, shared with the BAS report
+mailer since 2026-11-17). Production authenticates
 with a managed identity plus a federated identity credential, so an expiring
 Graph secret can only ever affect a developer machine. If one ever appears to
 break production, the fault is that a secret was deployed at all — fix that, do
@@ -1565,9 +1978,11 @@ The reasoning, worth stating because it is the question someone will ask:
 Production authenticates to Graph with a **managed identity and a federated
 identity credential**. Nothing in that path expires, and there is no
 `GRAPH_CLIENT_SECRET` in Azure at all — `createGraphCredential` in
-`lib/modules/change-orders/graph/credential.ts` **throws on startup** if one is
+`lib/modules/change-orders/graph/credential.ts` **throws** if one is
 set with `NODE_ENV=production`, and `infra/main.bicep` does not define the
-variable. So when this secret expires, only developer machines are affected. The
+variable. (The throw happens when the credential is first built, so the app
+still boots and the mailbox answers `mail_not_configured`. Only the SSO secret
+stops the boot itself.) So when this secret expires, only developer machines are affected. The
 mailbox keeps working, the scheduled jobs keep working, and nobody outside
 development notices.
 
@@ -1585,7 +2000,7 @@ mailbox."*
 |---|---|
 | Secret expired or wrong | `mail_auth_failed`. Underneath, Entra returns `AADSTS7000215: Invalid client secret provided`. |
 | Client ID or tenant ID wrong | `mail_auth_failed`, with `AADSTS700016` (application not found) or `AADSTS90002` (tenant not found). |
-| Secret missing entirely | The module reports `configured: false` and names `GRAPH_CLIENT_SECRET`, rather than failing — outside production the credential factory requires one. |
+| Secret missing, both ids present | `mail_not_configured`, and the log detail reads *GRAPH_CLIENT_SECRET is required outside production*. The health endpoint still says `configured: true`: it reports `configured: false` only when an id or `CO_MAILBOX` is missing. |
 | Permissions not consented | `mail_access_denied` (403), not `mail_auth_failed`. A token was issued; Exchange refused it. See *`mail_access_denied` — the access policy*. |
 
 **Rotating it.** Azure portal → Microsoft Entra ID → App registrations → the
@@ -1633,7 +2048,8 @@ registration:
 
 `lib/azure/managed-identity-assertion.ts` is the one implementation of step 1,
 shared with `graph/credential.ts`; a test fails if the Graph credential grows
-its own copy again. The provider is composed in `auth.ts` (Node), not
+its own copy again. The provider is built by `buildEntraProvider` in
+`lib/auth/entra-provider.ts` and composed in `auth.ts` (Node), not
 `auth.config.ts` - middleware imports the latter on the edge, where
 `@azure/identity` cannot load, and middleware never exchanges a code.
 
@@ -1647,11 +2063,13 @@ expires in 2028; production cannot be affected by it.
 since. Vitis added the federated identity credential (Request 3) on
 2026-09-28, and the first four sign-in attempts that day still failed as
 `invalid_client` - with the log unable to say which AADSTS code was behind
-the word. The cause, found the same day and described under the next
-heading, was that the assertion wrapper had never run: Auth.js keeps the
-Entra provider's own `customFetch` over one passed as an option, so the
-wrapper is now set on the provider object itself
-(`fix/sso-provider-custom-fetch`).
+the word. The cause, found the same day and described under *Production
+sign-in bounces to `/signin?error=OAuthCallbackError`* → *What the first
+deploy of that logging found*, below, was that the assertion wrapper had
+never run: Auth.js keeps the Entra provider's own `customFetch` over one
+passed as an option, so the wrapper is now set on the provider object itself
+(`fix/sso-provider-custom-fetch`). **That fix is merged, and production
+sign-in has worked ever since.**
 
 ### An employee's name reads "Platform Administrator"
 
@@ -1802,7 +2220,19 @@ npm run seed
 It is comma-separated — list every address that should be an admin. Missing rows
 are created; existing rows are promoted **only because no active administrator
 remains**, which is exactly this situation. In normal operation the seed never
-re-promotes anyone, so a deploy cannot quietly undo a demotion made in the UI.
+re-promotes anyone, so re-running it cannot quietly undo a demotion made in the UI.
+
+That command is the local form: it seeds the database `DATABASE_URL` in
+`.env.local` names. **No deploy runs the seed** (`deploy.yml` has no seed
+step), so against production it is run by hand, from a machine the database
+server's firewall admits, by someone holding the production connection
+string:
+
+```bash
+DATABASE_URL='<production-url>' BOOTSTRAP_ADMIN_EMAIL='a@…,b@…' npm run seed
+```
+
+*Zero admins after seeding*, further down, has the surrounding steps.
 
 A row it creates keeps `entra_oid = NULL` until its owner signs in for the first
 time, at which point the object ID is stamped onto the existing row.
@@ -1836,8 +2266,8 @@ A null `actor_employee_id` means the platform acted rather than a person, which
 is the honest record for a manual recovery.
 
 **Do not** delete the employee row and let them sign in again. Deleting an
-employee is refused by the database (see below), and it would orphan their audit
-history.
+employee is refused by the database (*"audit_events is append-only" errors*,
+much further down), and it would orphan their audit history.
 
 ---
 
@@ -1912,12 +2342,16 @@ action 'Microsoft.OperationalInsights/register/action' over scope
 
 The six that must be `Registered` before deploying: `Microsoft.App`,
 `Microsoft.DBforPostgreSQL`, `Microsoft.ContainerRegistry`, `Microsoft.KeyVault`,
-`Microsoft.OperationalInsights`, `Microsoft.ManagedIdentity`.
+`Microsoft.OperationalInsights`, `Microsoft.ManagedIdentity`. The nightly
+backup (`enableDbBackup`) added a storage account later, so a **new**
+subscription needs `Microsoft.Storage` as well; whether it had to be
+registered in this one was not recorded.
 
 **2. It cannot create a role assignment.** `Microsoft.Authorization/*/Write` is in
 Contributor's `notActions`, and the template creates two — `AcrPull` on the registry and
 `Key Vault Secrets User` on the vault — without which the container app cannot pull its
-image or read its secrets. `az deployment group what-if` reports it before anything is
+image or read its secrets. (Two always; a third, `Storage Blob Data
+Contributor` on the dump container, when `enableDbBackup` is true.) `az deployment group what-if` reports it before anything is
 created:
 
 ```
@@ -1979,12 +2413,15 @@ parameters file without them.
 **Fix.** Set them. The two IDs come with the app registration. The folder value
 is the folder's browser URL (open `_needs_review` in SharePoint, copy the
 address bar, and drop anything from `/Forms/AllItems.aspx` onward), or
-`ids:<driveId>/<itemId>` found as the review app in Graph Explorer:
+`ids:<driveId>/<itemId>` found with an **app-only token for the review app**
+(client-credentials with the developer secret; not Graph Explorer, which
+answers as you and so proves nothing about the app):
 `GET https://graph.microsoft.com/v1.0/shares/u!<base64url of the folder URL>/driveItem`
 gives `parentReference.driveId` and `id`. In Azure the three identifiers are
 template parameters (`coReviewAppTenantId`, `coReviewAppClientId`,
 `coReviewSharePointFolder`) and the secret does not exist - the managed
-identity signs in, and a secret set in production refuses to boot.
+identity signs in, and a secret set in production is refused: the tab answers
+`review_not_configured` and the rest of the app runs.
 
 ### Needs Review says the platform is not permitted to read the review folder
 
@@ -1998,9 +2435,13 @@ recreated folder is a new item). It is never "this employee lacks access" -
 employee authorization happens before Graph is reached.
 
 **Fix.** Ask the app's owner to re-grant Read on the `_needs_review` folder
-(Request 5). Confirm as the app in Graph Explorer with the `/shares/...` call
-above: 403 there is the grant, 200 means the grant is fine and the value in
-`CO_REVIEW_SHAREPOINT_FOLDER` points somewhere else.
+(*Request 5 - the Needs Review app registration*). Confirm **as the app** with
+the `/shares/...` call above, using an app-only token: 403 there is the grant,
+200 means the grant is fine and the value in `CO_REVIEW_SHAREPOINT_FOLDER`
+points somewhere else. Do not use Graph Explorer for this: it signs in as
+you, a person with SharePoint access gets 200 either way, and a missing grant
+reads as present. `docs/needs-review-verification.md` shows the check as it
+was run on 2026-11-30.
 
 ### The count on the tab and the folder in SharePoint disagree
 
@@ -2186,8 +2627,32 @@ purged note is kept out of the list rather than returned to it.
 
 ## What to ask IT for, and when
 
-Two requests, and the order matters because the second one cannot be written until the
-first has been deployed.
+This section began as two requests and now holds every request made to
+Vitis Technologies for the platform and the change-order engine, word for
+word, so that a rebuild or a new environment can re-send them. Their state
+on 2026-12-07:
+
+| Request | For | State |
+|---|---|---|
+| 1 | Azure access to deploy | Done before the first deployment, 2026-09-09. Re-send for a new person, subscription or resource group |
+| 2 | Mail app federated credential, SSO redirect URI, the deploy app registration | Done; sign-in, mail and CI deploys all work |
+| 3 | SSO federated credential | Done 2026-09-28 |
+| 4 | SharePoint access for the containerised engine (`phb-co-engine`, `Sites.Selected`) | Done; proven as the app 2026-10-21. Its tool certificate stays, by decision of 2026-11-02 |
+| 5 (Needs Review) | `phb-platform-co-review`, Read on one folder | Done; proven as the app 2026-11-30 |
+| 5 (redirect URI) | Second SSO redirect URI for `platform.phb1899.com` | Done 2026-10-22 |
+| 6 | Read-only reader for the shadow run | Done; proven as the app 2026-11-30 |
+| 7 | Sender app registration for BAS report email | See its own status line |
+| KB-1 to KB-4 | Knowledge Base | A separate section: *Knowledge Base: what to ask IT for* |
+
+Two headings below are both numbered 5. They are different requests; this
+file names them in full wherever it cites one.
+
+**Still not done by anyone, and not a request yet:** the two Exchange admin
+checks from Phase 11 (the operator's Full Access on the mailbox, and
+`Test-ApplicationAccessPolicy` for the mail app run from the Exchange side).
+
+The original two, and the order that mattered: the second one could not be written until the
+first had been deployed.
 
 **Before deploying** — the access above.
 
@@ -2207,13 +2672,15 @@ three the request needs. Nothing about this step is guessable in advance — a f
 credential is bound to a specific identity's issuer and subject, and an Entra redirect
 URI must match the deployed hostname exactly.
 
-Vitis Technologies owns Azure, Entra and both app registrations (see `HANDOVER.md`), so
-both requests below go to them. They are written out verbatim because the person sending
+Vitis Technologies owns Azure, Entra and every app registration (see `HANDOVER.md`), so
+every request below goes to them. They are written out verbatim because the person sending
 them may not be the person who deployed this.
 
 ### Request 1 — Azure access, needed before anything can be deployed
 
-Send this now. Nothing below it can happen until this is done.
+**Done before the first deployment of 2026-09-09.** Kept word for word:
+re-send it for a new person who must deploy, or a new subscription or resource
+group. Nothing below it can happen until it is done.
 
 > Subject: Azure access for the PH+B internal platform deployment
 >
@@ -2261,7 +2728,7 @@ One email, three items, ordered by what they unblock: **1 blocks sign-in, 3
 blocks CI, 2 blocks the mailbox.** The values below are real, from the
 deployment of 2026-09-09.
 
-**Request 3a was fulfilled on 2026-09-16, and the subject this document
+**Item 3a of this request was fulfilled on 2026-09-16, and the subject this document
 originally gave was wrong.** It asked for
 `repo:peckhannafordbriggs/phb-platform:environment:production`; GitHub sends
 `repo:peckhannafordbriggs@74662004/phb-platform@1334314549:environment:production`.
@@ -2272,7 +2739,7 @@ you are re-sending this request to rebuild a credential, send the corrected
 version.
 
 **The client ID came back the same day and is set** on the repository as
-`AZURE_CLIENT_ID`, so the deploy job is live. Where Request 3 below says the
+`AZURE_CLIENT_ID`, so the deploy job is live. Where item 3 of the letter below says the
 pipeline "stays switched off until it is set", that described the state before
 2026-09-16; a merge to `main` now deploys. No merge had reached `main` after the
 variable was set when this was written, so the container app still held the
@@ -2287,7 +2754,14 @@ fails the build if either appears), so item 3b below carries
 `infra/main.parameters.json` or `az account show`.
 
 **If the deployment is ever rebuilt, re-read the rest.** The managed identity is
-recreated with a **different object ID** and the hostname changes:
+recreated with a **different object ID** and the hostname changes. That
+object id is the subject of the federated credential on **every** app
+registration the platform signs in as, not only the two in this letter: the
+SSO app, the mail app, `phb-platform-co-review`, `phb-co-engine`, the
+shadow run's reader, the Cost Intelligence and Knowledge Base apps, and the
+BAS report mailer once it exists. Each needs its subject replaced, and until
+it is, that piece of production answers as not configured or not signed in.
+`ARCHITECTURE.md` § 7 is the list. The new values:
 
 ```bash
 az deployment group show \
@@ -2437,9 +2911,17 @@ az deployment group show \
 > Thanks,
 > Mahi
 
+**The two Exchange checks in that postscript have still not been run by
+anyone, as of 2026-12-07** (`docs/phase-11-verification.md` marks both NOT
+RUN). The fence itself is observed from the platform's side every day: the
+mail app reads `changeorder@` and is refused elsewhere. What is missing is
+the Exchange administrator's own confirmation, and the operator's Full Access,
+which matters again the day the operator changes.
+
 ### Request 3 — the SSO federated credential: item 2 again, on the other app
 
-Send this once `feat/sso-managed-identity-assertion` is ready to merge. It is
+**Done 2026-09-28**; the branch it mentions merged on 2026-09-17 and production
+sign-in works. Kept word for word for a rebuild. It is
 one credential, identical in shape to the one already created on the Graph app
 registration, and it is the whole ask. Nothing in it expires.
 
@@ -2492,6 +2974,8 @@ application permission is what production eventually needs; the delegated one is
 what lets development start, and it is the smaller ask by a distance. Sending
 only the first means waiting on a tenant-wide grant before anyone can find the
 first bug in `GraphFileStore` — which has never made a single HTTP request.
+(Written on 2026-10-14, before the store ran. It has since passed its
+conformance suite and the Part C comparison, eight of eight on 2026-10-28.)
 
 **Substitute two values before sending**: the resource group and subscription id
 stay out of this repository, as in the earlier requests.
@@ -2629,9 +3113,10 @@ is on one folder.
 > and tenant id, and confirm the folder's drive id and item id if that is
 > easy - the browser URL is enough otherwise.
 
-Two optional grants were deliberately not asked for and can be added later if
-Phase 2 is approved: Read on `Bid Tracker.xlsx` (the `Needs review?` column)
-and Write on `_needs_review` and `_archive` (resolving from the platform).
+Two optional grants were deliberately not asked for: Read on
+`Bid Tracker.xlsx` (the `Needs review?` column) and Write on `_needs_review`
+and `_archive` (resolving from the platform). Phase 2 shipped on 2026-12-01
+entirely platform-side and needed neither; both remain un-asked.
 
 **Request 5 status, read live from Entra on 2026-11-11.** The registration
 exists: `phb-platform-co-review`, client id
@@ -2664,10 +3149,11 @@ landed the same day (Jeremy, 201) and was proven as the app, app-only:
 exactly as the service resolves it), **write 403** (an upload session with
 `conflictBehavior: fail` refused, nothing created), **parent 404** (the app
 cannot see `Change Order Step 2`). Before the grant the same read was 403.
-The three values above are in the owner's parameters file as of 2026-11-30
-and reach production at the next template deployment; its what-if shows the
-web app's three variables going from blank to these values, which is
-expected. The record, with request ids and what it does not prove:
+The three values above are in the owner's parameters file as of 2026-11-30,
+and the three variables were read, non-empty, on the running app on
+2026-12-07. Nobody has yet written down that the tab was opened in production
+and listed notes: do that, and record it in
+`docs/needs-review-verification.md` → *After the deployment*. The record, with request ids and what it does not prove:
 `docs/needs-review-verification.md`.
 
 **Request 4 status, read live from Entra on 2026-10-14.** `phb-co-engine`
@@ -2677,18 +3163,23 @@ the app has **no credential, no federated identity credential, no public-client
 flow and no owners**. The site grant — the second step the request warns about
 — could not be read: a non-admin gets `accessDenied` on
 `GET /sites/{id}/permissions`, and the site's own principal list carries no
-entry for the app. Three ways to close it, in `docs/phase-12-part-c-plan.md` →
-*Step 7*; the cheapest is Vitis running
+entry for the app. The cheapest way to read it is Vitis running
 `Get-PnPAzureADAppSitePermission -Site https://peckhannafordbriggs.sharepoint.com/sites/AISandbox`
-and sending the output.
+and sending the output; what was done instead, a week later, was to prove it
+as the app (next paragraph).
 
 **Second pass, 2026-10-21.** The federated credential Vitis added names
 `phbplat-prod-identity` — the platform's production managed identity — as its
 subject, so the engine app can be authenticated only from inside Azure as
 that identity, by a Container Apps job. The job spec and sequence are in
-`docs/phase-12-part-c-plan.md` → *Step 7, second pass*. The app also carries
+`docs/phase-12-part-c-verification.md` → *Step 7: the engine app's credential and its site grant, proven as the app*. The app also carries
 a `PnP.Powershell` **certificate** valid to 2029, the tool credential used to
-make the grant; whether it stays is the owner's decision — the next section.
+make the grant.
+
+**Request 4 is closed.** The site grant (Write, on the AI Sandbox site) was
+proven as the app on 2026-10-21; Part C completed on 2026-10-28; and the
+certificate stays, by the owner's decision of 2026-11-02 (*Decision — the
+`PnP.Powershell` certificate on `phb-co-engine` stays*, below).
 
 ### Request 5 — a second SSO redirect URI for the custom domain (2026-10-21)
 
@@ -2696,11 +3187,12 @@ The platform gained the hostname `platform.phb1899.com` on 2026-10-21 - a custom
 domain on the container app with a free managed certificate, beside the
 `azurecontainerapps.io` address, which keeps working. Sign-in from the new
 hostname needs the SSO app registration to carry a **second** redirect URI.
-**Nothing about the existing one changes**: `authUrl` still points at the
-`azurecontainerapps.io` address, sign-in keeps working there, and `authUrl` is
-moved to the new hostname only after this request is done
+**Nothing about the existing one changed.** The order mattered, and matters
+again for any future hostname: while this request was open `authUrl` stayed on
+the `azurecontainerapps.io` address and sign-in kept working there; `authUrl`
+moved to the new hostname only after Vitis confirmed
 (`infra/README.md` → *Custom domain*). Changing `authUrl` before the redirect URI
-exists breaks sign-in at both addresses, so the order is: this request, Vitis
+exists breaks sign-in at both addresses, so the order is: the request, Vitis
 confirms, then the `authUrl` deployment.
 
 **Done, 2026-10-22.** Vitis closed the ticket; the owner confirmed all three
@@ -2758,7 +3250,9 @@ own app holds **Write on the whole site**, so the feeder does not use it:
 it reads as a fourth registration whose grant is Read and nothing else,
 federated to the platform's identity like the other three. Graph refuses a
 write from it with 403 whatever the code asks. It is the one external
-dependency of Part E; the window's start date is the day after this lands.
+dependency of Part E. (When this was written the window was to start the day
+after the grant landed. It landed on 2026-11-30; day one needed a clean batch
+as well, and was 2026-12-07.)
 
 > **Subject: Read-only app registration for the change-order shadow run**
 >
@@ -2801,8 +3295,9 @@ dependency of Part E; the window's start date is the day after this lands.
 > Thanks,
 > Mahi
 
-**What to check when it lands**, before anything is scheduled: in Graph
-Explorer as the app, `GET /drives/{drive id}/root:/CO Managment Process:/children`
+**What to check when it lands**, before anything is scheduled: **as the app**
+(an app-only token from a job inside Azure under the managed identity; never
+Graph Explorer, which answers as you), `GET /drives/{drive id}/root:/CO Managment Process:/children`
 answers 200 and a `PUT` of any name under it answers 403 — the grant is Read
 and the refusal is the fence. Then the first hand-run read of the live Bid
 Tracker - downloaded and read in memory since 2026-11-30, when the
@@ -2810,7 +3305,10 @@ workbook API refused this app - with its `eTag`, `cTag` and
 `lastModifiedDateTime` recorded before and after (plan § 2c step 2), and
 Phase 11's table-binding check repeated the same day.
 
-**Status: sent 2026-10-29.** Nothing has landed yet.
+**Status: landed.** Sent 2026-10-29. Read 200 and write refused were proven
+as the app, from a job inside Azure, on 2026-11-30; the shadow jobs were
+deployed on 2026-12-01; the window's state is in
+`docs/phase-12-part-e-verification.md`.
 
 ### Request 7 — the sender app registration for report email (BAS Reports, Phase 4)
 
@@ -2919,7 +3417,7 @@ outside anything PH+B controls or can inventory.
 Two things the facts rule out. It is **not** how the grant is held: a
 `Sites.Selected` site grant is stored on the site against the app id, and the
 engine proved the grant present on 2026-10-21 using the federated credential
-alone (*Step 7, third pass* in `docs/phase-12-part-c-plan.md`). And it is
+alone (`docs/phase-12-part-c-verification.md` → *Step 7: the engine app's credential and its site grant, proven as the app*). And it is
 **not** a route to anything beyond `Sites.Selected`: whoever holds the key
 gets exactly the engine app's own permissions, no more — which is still Write
 on the one site that holds the live `CO Managment Process`.
@@ -2946,7 +3444,9 @@ on the one site that holds the live `CO Managment Process`.
    engine's own `co_graph_auth.py` has no certificate path and says in its
    docstring that adding one is the wrong answer.
 4. **It will be wanted again, briefly.** If the Part C copy ever moves to a
-   second site (the plan doc's recommendation), the site grant has to be made
+   second site (the Part C plan first recommended one; the owner chose a sibling
+   folder instead, `docs/phase-12-part-c-verification.md` → *Where the copy
+   lives*), the site grant has to be made
    on that site too, by the same command, from a PnP session. Removing the
    certificate now means Vitis recreates one then — a few minutes of their
    time, against three years of ours not knowing where a key is.
@@ -3072,7 +3572,7 @@ off the live tree, not `--live-path`.
 
 **Fix.** Point the run at the copy: `--sharepoint-root "/phb-co-engine
 scratch/part-c-copy-<date>/runs/<id>/<tag>/CMP"` and a `--live-path` under
-it (`docs/phase-12-part-c-plan.md` → *Where the copy lives*). There is no
+it (`docs/phase-12-part-c-verification.md` → *Where the copy lives*). There is no
 override and none should be added. The one legitimate time this message means
 the code must change is the Phase 14 cutover, when the refusal is removed
 deliberately, in `co_filestore.py`, with its test.
@@ -3087,7 +3587,7 @@ inside a run. From Git Bash the refused path may begin `C:/Program Files/Git/`.
 the `--sharepoint-root` it was built with, and in graph mode `--live-path` and
 `CO_REPORT_DIR` are checked against it up front. The Git Bash form is the
 shell rewriting a drive-relative path into a Windows one before Python sees
-it (next entry).
+it (*Every request is 400 and the URL contains `C%3A`*, above).
 
 **Fix.** Make `--live-path` and `CO_REPORT_DIR` paths under
 `--sharepoint-root`; from Git Bash prefix the command with
@@ -3279,13 +3779,17 @@ date received, ACC link, submitter note. It is not a store disagreement.
 runs: since 2026-10-28 the local tree carries the Graph copy's mtimes, so
 the line should show two distinct seconds and both halves the same pick.
 `TIED TO THE SECOND` means the copy itself landed both intakes on one
-second - re-run the CO with `--only "<CO>"` after a minute, or accept that
-the engine's rule is nondeterministic for ties and decide the
-*Before cutover: the intake-selection rule* item in
-`docs/phase-12-part-c-plan.md`. Do not add `date_received` to the differ's
+second - re-run the CO with `--only "<CO>"` after a minute. The repository's
+engine has chosen by the time stamped in the file name since 2026-10-28
+(`docs/phase-12-part-c-verification.md` → *Before cutover: the
+intake-selection rule*), so this can recur only with the laptop's engine
+(`docs/PHASE-14.md` item 1.1) or an image built before that date. Do not add `date_received` to the differ's
 time-field list to quiet the report: here it is a real difference.
 
 ## Deploy order
+
+*Done once, on 2026-09-09. Kept for a rebuild from an empty resource group; a
+routine deployment today is `infra/README.md` → *Deploy*.*
 
 `infra/README.md` has the canonical list. The part worth repeating here is why it is not
 one command: **the container app needs its own URL before Auth.js can build a callback**,
@@ -3295,10 +3799,14 @@ misconfiguration.
 
 ## Verify the deployment before migrating
 
+*Done once, on 2026-09-09, and kept for a rebuild. Steps 1 and 4 are also
+worth running as routine checks: each reads live state in one command.*
+
 In this order. Step 2 is the one with a closing window.
 
-**1. The database is not going to stop accepting writes.** The container app scales to
-zero by design; the database must not, because the BAS collector's source data is gone
+**1. The database is not going to stop accepting writes.** The container app may scale to
+zero (the template's default; the live app has been held at one replica since
+2026-11-12); the database must not, because the BAS collector's source data is gone
 from the JACE after about 42 hours.
 
 ```bash
@@ -3332,10 +3840,14 @@ The budget must have **notification contacts only**. A budget with an action gro
 attached can trigger automation, and this server is not something a spending threshold
 may switch off. **Who gets the budget email:** `budgetContactEmails` in the gitignored
 `infra/main.parameters.json` - since 2026-11-02 Mahi Sheth (`msheth@phb1899.com`,
-then the owner) and Jim Schwarz (`jschwarz@phb1899.com`);
-The platform owner is now also Karthik Rachamolla: put `krachamolla@phb1899.com` in the
-list and redeploy the template, or the budget
-email keeps going to someone who no longer owns the platform. The list reaches Azure only through a template
+then the owner) and Jim Schwarz (`jschwarz@phb1899.com`). **Read live on
+2026-12-07: those two addresses and nobody else**, on a $150-a-month budget
+with two notifications (forecast over 80%, actual over 100%) and no action
+group. A note added here on 2026-11-04 said Karthik Rachamolla
+(`krachamolla@phb1899.com`) should be on the list as well; that change has not
+reached Azure. **Whoever owns the platform after December 2026 must put their
+own address in `budgetContactEmails` and redeploy the template**, or the only
+alert this platform has goes to someone who has left. The list reaches Azure only through a template
 deployment, so a change here is not live until the next one, and `az consumption budget
 list` above is how to read what is live. These are two people's addresses, not a group:
 when either leaves, replace the address in the parameters file and redeploy, or the
@@ -3406,7 +3918,7 @@ az containerapp update --name <app> --resource-group <resource-group> \
 Then change the value in `infra/main.bicep` and the expectation in
 `tests/deploy-guards.test.ts` through a pull request, or the next template
 deployment reopens it. Never `--replace-env-vars`: that drops every other
-variable, the three Key Vault references included.
+variable, every Key Vault reference included.
 
 **Development is unchanged.** `.env.local` keeps `PHB_ALLOW_SEND=false`; the
 reasons under *Nothing sends, and that is correct* and in the variable table above
@@ -3545,15 +4057,65 @@ about which vault is real.
 **Avoiding it next time.** Purge protection is deliberately *not* enabled in
 `infra/main.bicep` precisely so a first deployment can be iterated on; if it had
 been on, the name would be unusable for 90 days with no purge available to
-anyone. Leave it off until the deployment has settled, then turn it on.
+anyone. The plan was to turn it on once the deployment had settled. **It is
+still off as of 2026-12-07**; turning it on is one line in the template and
+can never be undone, so it is the next owner's decision.
+
+---
+
+## An Azure budget email arrived
+
+**This is the only alert the platform sends.** Nothing emails anyone when
+the site is down, a deploy fails, a job fails or a backup is missed.
+
+**Symptom.** An email from Microsoft Azure says the budget
+`phbplat-prod-monthly` has passed a threshold: the month's **forecast** is
+over 80% of the budget, or the month's **actual** spend is over 100%.
+
+**What it is.** A budget of $150 a month on the platform's resource group,
+with notification contacts and no action group, so it tells people and
+switches nothing off (read live on 2026-12-07; `infra/main.bicep` creates
+it). A normal month was expected to cost $60 to $100. Model usage is **not**
+in this number: the Anthropic keys are billed by Anthropic, separately.
+
+**Diagnosis.**
+
+1. Azure portal → Cost Management → Cost analysis, scope set to the
+   resource group, grouped by **Resource**, this month against last month.
+   The resource that grew is the answer.
+2. The usual suspects, largest first: the PostgreSQL server (its tier, and
+   storage that grew automatically, which never shrinks); the container
+   app's replicas (`appMinReplicas` 1 keeps one always on); a job that is
+   running far more often than it should (a worker restarted in a loop by its
+   scaler ran every 45 seconds for a night on 2026-11-12: *Reports: a run is
+   stuck or failed*); Log Analytics ingestion from a container that logs in a
+   loop; the registry, which keeps every image ever pushed.
+3. Read what the budget is today:
+   `az consumption budget list -g <resource-group> -o json`.
+
+**Fix.** Depends on the resource. A looping job: stop it
+(`az containerapp job stop`) and fix the cause. Honest growth: raise
+`budgetAmount` in the parameters file and redeploy the template, with
+the people who pay told first. **Do not stop or scale down the database
+server to save money**: a stopped server loses building data for good (*The
+app is up but the database is unreachable*).
+
+**Who gets the email, and who should.** Two named people, one of whom leaves
+in December 2026. The paragraph on `budgetContactEmails` under *Verify the
+deployment before migrating* has the list as read live and how to change it.
+
+**Who can fix it.** OWNER.
 
 ---
 
 ## GitHub Actions variables
 
 The Deploy workflow skips itself — a grey check, not a red one — whenever any of the
-first three is empty. All seven have been set since 2026-09-16, so a merge to `main`
-deploys, and a grey check today means one has been cleared. Settings → Secrets and
+first three is empty. The first seven have been set since 2026-09-16, so a merge to `main`
+deploys, and a grey check today means one has been cleared. The workflow reads
+eleven; the last four each name a job, and **an empty one skips that job's
+image build and update with no red check**, so the job silently keeps its old
+image. Settings → Secrets and
 variables → Actions → **Variables**:
 
 | Variable | Where it comes from |
@@ -3565,6 +4127,10 @@ variables → Actions → **Variables**:
 | `AZURE_CONTAINER_APP` | `containerAppName` output |
 | `AZURE_REGISTRY` | `registryName` output |
 | `AZURE_POSTGRES_SERVER` | `postgresServerName` output |
+| `AZURE_CIP_WORKER_JOB` | The Cost Intelligence worker job's name, a deployment output; empty skips it |
+| `AZURE_KB_WORKER_JOB` | The Knowledge Base worker job's name, a deployment output; empty skips it |
+| `AZURE_BAS_REPORTS_SCHEDULER_JOB` | The Reports scheduler job's name, a deployment output; empty skips it |
+| `AZURE_BAS_REPORTS_WORKER_JOB` | The Reports worker job's name, a deployment output; empty skips it |
 
 One **secret**, not a variable: `PRODUCTION_DATABASE_URL`, used only by
 `prisma migrate deploy`. Everything else the app reads comes from Key Vault at runtime.
@@ -3587,10 +4153,14 @@ old build.
 | *Sign in to Azure* | The OIDC federated credential is missing, or its subject is not the one GitHub sent. | **Read the subject off the failing run, do not reason about it.** The step prints `subject claim - …` before the exchange; it must equal the credential's subject exactly, prefix included. It is currently `repo:peckhannafordbriggs@74662004/phb-platform@1334314549:environment:production` — this repository has immutable subject claims on, so it is **not** the plain `repo:<owner>/<repo>:…` form the Azure portal's GitHub Actions wizard builds, and **not** `:ref:refs/heads/main`, which is what a Branch credential would give. Both fail as `AADSTS70021` with no hint which half is wrong; see *What to ask IT for* → Request 3a. The credential is not a secret and does not expire — if the subject matches, confirm `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` in repository *variables*. |
 | *Build and push the image* | `az acr build` failed. Usually the Dockerfile, occasionally registry quota on Basic. | Reproduce locally: `docker build -t phb-platform:test .` |
 | *Build and push the image*, and the log ends in `next/font` `loader.js`: `Cannot read properties of null (reading '1')` | Until 2026-10-30 the build fetched Archivo, Figtree and JetBrains Mono from Google at build time through `next/font/google`, and Google answered with something the loader could not parse. **This cannot recur on a build from `main` after that date**: the three families are files in `app/fonts/`, loaded with `next/font/local`, and `tests/design-tokens.test.ts` fails the build if `next/font/google` is imported anywhere under `app/`. If you see it, the branch being built predates the change - rebase it. | Nothing to retry. Merge or rebase onto a `main` that carries `app/fonts/`. `app/fonts/README.md` says where each file came from and how to refresh one. |
-| *Open the database firewall* | The identity lacks rights on the server, or `AZURE_POSTGRES_SERVER` is wrong. | The deploy identity needs Contributor on the resource group. |
+| *Build and push the Cost Intelligence worker image*, *…the Knowledge Base worker image*, *…the BAS Reports jobs image* | That job's own Dockerfile (`Dockerfile.cip-worker`, `Dockerfile.kb-worker`, `Dockerfile.bas-reports`). These run **before** the migration, so nothing in production has changed yet. | Reproduce locally with `docker build -f <that Dockerfile> .`; CI builds the Reports image on every pull request (job `reports-image`), the other two only here. |
+| *Open the database firewall for this runner* | The identity lacks rights on the server, or `AZURE_POSTGRES_SERVER` is wrong. If the error is `the following arguments are required: --server-name/-s`, the step's flags have been edited: `-s` is the server and `-n` is the rule (a defect of 2026-09-09; `tests/deploy-guards.test.ts` now asserts both invocations). | The deploy identity needs Contributor on the resource group. |
+| *Install dependencies* | `npm ci` on the runner: the lockfile and `package.json` disagree. | Run `npm ci` locally on the same commit. |
 | *Apply migrations* | See *A migration fails on deploy* below. |  |
+| *Close the database firewall* | Runs even when the migration failed. If it fails itself, a rule named `gh-deploy-<run id>` is left behind. | Remove it: the commands are under *A migration fails on deploy*. |
 | *Deploy the new image* | The revision was rejected. | `az containerapp revision list -n <app> -g <rg> -o table`, then `az containerapp logs show -n <app> -g <rg>`. |
-| *Verify the deployment responds* | The revision deployed but never returned 200 from `/api/health`. | The container started and died, or never started. See the next section. |
+| *Verify the deployment responds* | The revision deployed but never returned 200 from `/api/health`. | The container started and died, or never started. See *The container starts and immediately exits*. **The migration has already been applied**: the database is on the new schema and the app is on the old revision. |
+| *Deploy the Cost Intelligence worker image* and the three like it | The web app is **already on the new image**. The job variable names a job that does not exist, or the update was refused. | Check the variable against `az containerapp job list -g <rg> -o table`. Re-run the failed job from the Actions tab once it is right. |
 
 **The deploy job is skipped entirely.** It is gated on `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` all being non-empty, and skips as a grey
@@ -3628,7 +4198,8 @@ az containerapp show -n <app> -g <resource-group> \
 leaves deliberately (`customDomainBound=false` adds the hostname and issues the
 certificate, and binds nothing), so either the second pass was never run or a
 later deployment passed `customDomainBound=false` again. The fix is the routine
-template deployment with the running image and **no** `customDomainBound` -
+template deployment with every running image (`infra/README.md` → *Deploy*
+reads them) and **no** `customDomainBound` -
 the default is true and binds it. Nothing about this is in the deploy workflow:
 `az containerapp update --image` keeps the ingress as it finds it, so CI can
 neither bind nor unbind.
@@ -3652,13 +4223,15 @@ issue leaves nothing behind; re-run the pass that failed.
 **Symptom: `https://platform.phb1899.com` loads with a valid certificate, and
 sign-in from it bounces or lands on the old address.** This was the expected
 state between 2026-10-21 and 2026-10-22, and both steps are now done: Vitis
-added the second redirect URI (*What to ask IT for* → Request 5), then
+added the second redirect URI (*What to ask IT for* → *Request 5 — a second
+SSO redirect URI for the custom domain*), then
 `authUrl` in `infra/main.parameters.json` was changed to
 `https://platform.phb1899.com` and deployed, and sign-in at the new address was
 verified to stay there. If it comes back, `AUTH_URL` on the running revision has
 reverted - a template deployment from a parameters file that still carries the
-old `authUrl` does exactly that; read it with the `az containerapp show` query
-under *Verify the deployment*, and redeploy from a parameters file that carries
+old `authUrl` does exactly that; read it with
+`az containerapp show -n <app> -g <rg> --query "properties.template.containers[0].env[?name=='AUTH_URL'].value" -o tsv`,
+and redeploy from a parameters file that carries
 the new value. Sign-in started at the **old** address now finishes on the new
 one, since `AUTH_URL` is one value; that is intended. If sign-in is broken at
 **both** addresses, Entra refuses the callback: confirm the registration still
@@ -3688,9 +4261,9 @@ is the clue: the name was too long, not malformed.
 
 **Cause.** Every app and job name in `infra/main.bicep` is
 `${baseName}-<suffix>`, and `baseName` is `<namePrefix>-<environmentName>` -
-**13 characters in production**, so a suffix may be at most **19**.
-`-bas-reports-scheduler` is 22, and `<baseName>-bas-reports-scheduler` came
-to 34. `az bicep build`, `lint` and `what-if` all pass such a name: the
+**12 characters in production** (13 with the hyphen after it), so what
+follows the hyphen may be at most **19**. `bas-reports-scheduler` is 21, and
+`<baseName>-bas-reports-scheduler` came to 34. `az bicep build`, `lint` and `what-if` all pass such a name: the
 length is only checked by the resource provider, at creation, after
 everything before it in the deployment has already gone through.
 
@@ -3711,7 +4284,7 @@ the first with `enableBasReports` on, failed on
 `<baseName>-bas-reports-scheduler` (34) after these had succeeded: the web
 app (revision `0000116` - the FP secret kept, the three Needs Review
 variables blank, the probes back on `/api/health`, i.e. the reconciliation
-above), the PostgreSQL server (`backupRetentionDays` 7 → 35, the value the
+in the what-if entry below), the PostgreSQL server (`backupRetentionDays` 7 → 35, the value the
 parameters file carried), and **`<baseName>-bas-reports-worker`, created**
 (31 characters) on `bas-reports:9e4adb5…`. The Cost Intelligence worker,
 the environment, the certificate, the budget and the two role assignments
@@ -3725,6 +4298,7 @@ passes the same `basReportsImage`.
 |---|---|---|
 | web app | `<baseName>-app` | 16 |
 | Cost Intelligence worker | `<baseName>-cip-worker` | 23 |
+| Knowledge Base worker | `<baseName>-kb-worker` | 22 |
 | Reports scheduler | `<baseName>-bas-reports-sched` | 30 |
 | Reports worker | `<baseName>-bas-reports-worker` | 31 |
 | database backup | `<baseName>-db-backup` | 22 |
@@ -3827,14 +4401,21 @@ password itself, and every other holder of the old one (psql from a laptop, the
 Cloud Shell route in *The Analyze database URL, the same way*) was locked out.
 
 **Fix, now.** Rotate deliberately to a value you hold, in one deployment, with
-the running image:
+**every** running image, read exactly as `infra/README.md` → *Deploy* reads
+them. The job images default to empty in the template, so one left off the
+command line goes out blank and that job stops:
 
 ```bash
 read -s PGPASSWORD   # the new password; nothing is echoed
 az deployment group create ... \
-  --parameters containerImage="$IMAGE" \
+  --parameters containerImage="$IMAGE" cipWorkerImage="$CIP" basReportsImage="$REPORTS" \
   --parameters postgresAdminPassword="$PGPASSWORD"
 ```
+
+(`infra/README.md` → *Deploy* does not read the Knowledge Base job's image.
+Before any template deployment, check that `kbWorkerImage` in the parameters
+file names the image the job is running, or pass it the same way:
+`az containerapp job show -n <baseName>-kb-worker -g <rg> --query "properties.template.containers[0].image" -o tsv`.)
 
 That sets the server's password and writes a matching `DATABASE-URL` version in
 the same deployment, which is the one way the two cannot drift. Then
@@ -4003,7 +4584,9 @@ Part E collector image went out:
 A real change shows as a literal value on both sides, like an `image`
 going from one tag to another.
 
-**What-if itself can fail before it shows anything.** With `enableDbBackup`
+**What-if itself can fail before it shows anything.** (This form was true
+before 2026-11-23 only; the backup and its role assignment exist now. The
+same wall returns for any flag that adds a role assignment.) With `enableDbBackup`
 true in the parameters file and the backup not yet deployed, the template
 contains a new role assignment, and Azure checks `roleAssignments/write`
 before it previews - a Contributor gets `InvalidTemplateDeployment …
@@ -4087,8 +4670,14 @@ that does not expire, and the deployed Analyze tab answers questions end to
 end; `BAS-CREDENTIAL-KEY` is the collector's key, and the deployed Settings tab
 decrypts the stored JACE credentials; `BAS-ASK-DATABASE-URL` points at the
 `bas_analyze` role created on the production server on 2026-10-13.
-`CO-ANTHROPIC-API-KEY` is set and parked: nothing reads it until Phase 12
-Part D and `coAnthropicApiKeyInKeyVault` stays false. The symptoms below
+`CO-ANTHROPIC-API-KEY` is **in use since 2026-12-01**: the classify job and
+the shadow feed job (`<baseName>-co-classify`, `<baseName>-co-shadow-feed`)
+read it by reference, and `coAnthropicApiKeyInKeyVault` stays false only
+because the web app never reads it. Do not delete it as unused. Two more
+hand-set secrets are not in this section's heading: `KB-ANTHROPIC-API-KEY`
+(`kbAnthropicApiKeyInKeyVault`; *Knowledge Base*, further down) and
+`ANTHROPIC-API-KEY-CIP`, which has no flag and is read only by the Cost
+Intelligence worker job. The symptoms below
 describe a regression, not the current state. `FP-ANTHROPIC-API-KEY`, the
 fifth (2026-11-04), exists and the live app has referenced it since
 2026-11-05 - by hand, six days ahead of its flag in the parameters file; *A
@@ -4188,10 +4777,24 @@ grant, so no new role assignment is needed. It is a **different key** from
 `ANTHROPIC-API-KEY`, issued separately in the Anthropic Console, so the
 change-order pipeline and BAS Analyze are billed, rate-limited and revoked
 independently: a BAS key that runs out of credit must not stop a change-order
-draft, and the reverse. Nothing reads it until Phase 12 Part D is built; the
-reader it will come through is `readChangeOrderAnthropicEnv` in
-`lib/modules/change-orders/anthropic-env.ts`, and the name is decided in
-`lib/env.ts`.
+draft, and the reverse. **What reads it** is the change-order classifier in
+`phb-co-engine` (Part D, complete 2026-10-29), running as the classify and
+shadow feed jobs. The platform's own reader, `readChangeOrderAnthropicEnv` in
+`lib/modules/change-orders/anthropic-env.ts`, exists and has no caller: the
+web app makes no change-order model call. The name is decided in `lib/env.ts`.
+
+**The flag stays false, after Part D too (owner's decision, 2026-10-28).**
+`coAnthropicApiKeyInKeyVault` wires the secret into the platform **web
+app's** container, and the engine does not run there. The classifier runs
+as Container Apps jobs, and a job that calls the model carries the Key
+Vault reference itself (secret `co-anthropic-api-key` →
+`CO-ANTHROPIC-API-KEY`, the platform's identity, the same Key Vault
+Secrets User grant, no new role assignment). Turning the flag on would
+give the key to a process with no code reading it. It is wanted only if
+the platform itself ever calls the model on change-order work, which
+nothing plans. Then: the flag true in the gitignored parameters file, the
+running `containerImage` read first, `what-if`, deploy (the owner's
+action), and confirm the variable on the revision.
 
 **Why it is not the same key under a second name.** `ANTHROPIC_API_KEY` is
 the Anthropic SDK's default variable: a client built without `apiKey` reads it
@@ -4200,16 +4803,17 @@ use. A change-order call site written the lazy way would therefore run on the
 BAS key with no error anywhere. So the CO reader never falls back to the BAS
 variable, every client under either module passes its key explicitly, and
 `tests/anthropic-key-per-module.test.ts` fails the build on a reader that
-falls back or a `new Anthropic(` that omits `apiKey`. The Python side has no
-such test: when Part D builds the engine's client, it must pass
-`api_key=os.environ["CO_ANTHROPIC_API_KEY"]` explicitly, because
-`anthropic.Anthropic()` alone reads the BAS variable.
+falls back or a `new Anthropic(` that omits `apiKey`. The Python client passes
+`api_key=` explicitly (`co_classifier/model.py` in `phb-co-engine`), held by
+`tests/test_classifier_model.py` there, because `anthropic.Anthropic()` alone
+reads the BAS variable.
 
-**Symptom: a change-order model call says it is not configured and names
-`CO_ANTHROPIC_API_KEY`, in production.** The flag is still false, or the
-deployment that turned it on has not rolled out. Check `az containerapp show
-… --query "properties.template.containers[0].env[].name"` for the variable.
-Setting `ANTHROPIC_API_KEY` does not help, by design. **Symptom: Analyze
+**Symptom: a classifier pass says it is not configured and names
+`CO_ANTHROPIC_API_KEY`, in production.** The job does not carry the
+reference: `enableCoShadow` is off in the parameters file the last template
+deployment used, or the vault secret is missing. Check
+`az containerapp job show -n <baseName>-co-classify -g <rg> --query "properties.template.containers[0].env[].name"`
+for the variable. Setting `ANTHROPIC_API_KEY` does not help, by design. **Symptom: Analyze
 works and a change-order call fails `401 authentication_error`, or the
 reverse.** One key was revoked or ran out of credit and the other did not;
 that is the separation working. Fix the one named, in the Anthropic Console.
@@ -4233,7 +4837,18 @@ from the organization — *"Personal keys are archived when you are removed
 from the organization. If you are re-invited, create new keys; archived
 keys are not restored"* — and sends no warning beforehand. Jim leaving the
 organization is the day both stop. Nothing in Azure, Key Vault or the code
-has changed and nothing there will show a cause.
+has changed and nothing there will show a cause. The BAS key also writes
+report narratives, planner answers and *Explain this trend*, so those stop
+the same day. Whose accounts the Freeze Protection, Knowledge Base and Cost
+Intelligence keys are linked to is not written down anywhere; ask Karthik.
+
+Anthropic's documentation (read 2026-10-28) defines three key types. A
+**personal key** stops when its creator loses access to the organization.
+A **service account key** stops when the service account is archived. A
+**workspace key** (legacy) stops when it expires, is disabled, or its
+workspace is archived, never because a person leaves. Key Vault cannot say
+which type it holds: both secrets read enabled, created 2026-10-16, no
+expiry. The type was read in the Console by the owner on 2026-10-28.
 
 **Fix.** A key swap, not a design change, and the same shape as *Rotating*
 under *Secrets set by hand in Key Vault*:
@@ -4264,6 +4879,39 @@ Until step 2 is done, nothing in either module guesses: Analyze reports the
 error, and every classifier item is *left unclassified, will retry next
 pass* with the item still in `_to_classify`.
 
+**Who can do it:** an Anthropic organization admin creates the keys (today
+that is Jim); whoever holds Key Vault Secrets Officer on the vault sets them
+(today the owner).
+
+### Not built: Workload Identity Federation for the Anthropic keys
+
+Assessed on 2026-10-28 from Anthropic's Azure guide as read that day, and
+decided by the owner the same day: **not before Part E; reconsidered the
+day Part E ends.** It would remove the last long-lived bearer secret from
+the change-order path, which is where the platform's design has gone
+everywhere else (the Graph app, SSO, the engine's `Sites.Selected` app,
+all federated). Four pieces, none of which expire:
+
+| Piece | Who | What |
+|---|---|---|
+| one Entra **app registration** as the token audience, `api://<APP_ID>`, v2.0 tokens, with a service principal | IT (the same request shape as the federated credentials Vitis has added twice) | Entra will not issue a managed-identity token for an audience that does not exist in the tenant |
+| a **federation issuer** on the Anthropic organization | Anthropic org admin (the owner) | `issuer_url = https://login.microsoftonline.com/<tenant>/v2.0`, discovery, and **`max_jwt_lifetime_seconds: 86400`**: the guide warns the wizard sets 7500 and managed-identity tokens are cached for up to 24 h, so the default rejects them as an opaque 401 |
+| a **service account** and a **federation rule** | same | match `audience = <APP_ID>`, claims `oid = <object id of phbplat-prod-identity>`, `tid = <tenant>`; scope `workspace:developer`; token lifetime 600 s |
+| the engine's token fetch | `phb-co-engine` | `IDENTITY_ENDPOINT` + `X-IDENTITY-HEADER` with `resource=api://<APP_ID>`, the exact request `co_graph_auth._identity_token` already makes for Graph with a different resource; the SDK's `WorkloadIdentityCredentials(identity_token_provider=…)` does the exchange and the refresh |
+
+Why not before Part E: Part E measures the classifier against the laptop,
+and changing the credential path during the window adds a second variable
+to every disagreement; and it needs an IT request and an Anthropic-side
+change by the owner, both better made once, after the classifier has
+proven it is worth wiring to. The cheaper alternative is a non-expiring
+service-account key set as a new version of the same vault secret through
+the *Rotating* steps, an afternoon's work, which satisfies prohibition 7
+as written. The BAS key (`ANTHROPIC-API-KEY`) has the same question and
+the same answer.
+
+Before acting on that table, read Anthropic's current guide again: it was
+read once, on 2026-10-28, and nothing here has been tried.
+
 ### The change-order classifier's model calls: a 400 naming the schema, and a refusal
 
 The Phase 12 Part D classifier (`phb-co-engine`, `co_classifier/`) calls the
@@ -4272,7 +4920,10 @@ Claude API through one wrapper, `co_classifier/model.py`, with the key from
 log with `kind: "call"`: the prompt version and sha256, the model, tokens,
 latency, `stop_reason`, `outcome`, and on an error its class, HTTP status
 and the API's own message cut to 300 characters. Never the email, never a
-body. The two failures below were both met on the first real call,
+body: not the subject, the sender, the model's `why` text, `review_text`, the
+Q&A text or `reasoning` either. The classification itself is on SharePoint,
+and the execution log is not a second copy of a vendor's words (the
+platform's no-mail-caching rule, applied to the engine). The two failures below were both met on the first real call,
 2026-10-29 (`docs/phase-12-part-d-verification.md` → *D2*).
 
 **Symptom: a call line reads `outcome: "api_error"`, `http_status: 400`, and
@@ -4293,7 +4944,7 @@ nothing is guessed. On 2026-10-29 a diagnostic's toy prompt ("which row is
 alpha?") was refused under `reasoning_extraction` while the real prompt was
 not; a pattern of refusals on real items means the prompt moved and is worth
 a look, one refusal is noise. No fallback model is configured, by decision
-(plan § 10): a second model answering silently is what the log would not
+(`WHY-ITS-BUILT-THIS-WAY.md` § 75): a second model answering silently is what the log would not
 show.
 
 **Symptom: an item from a `@phb1899.com` address lands in `_needs_review` with
@@ -4334,8 +4985,11 @@ bumped mid-pass. Cost, not correctness.
 
 The Phase 12 Part D classifier (`phb-co-engine`, `co_classifier/`) runs one
 pass with `python -m co_classifier …` — locally against a COPY of a Step 2
-tree with `--store local`, or in Azure as the job the owner creates from
-`infra/classify-job.yaml.template` (Manual trigger; Phase 13 schedules it).
+tree with `--store local`, or in Azure as the job `<baseName>-co-classify`,
+created by `infra/main.bicep` behind `enableCoShadow` (Manual trigger; the
+standalone spec it was written from is `infra/classify-job.yaml.template` in
+`phb-co-engine`). The shadow feed job runs the same classifier on a schedule
+against the shadow copy: *The change-order shadow run*.
 It refuses the live tree by name on both stores. A pass walks
 `_to_classify`, writes one `classification_result.json` per item through
 the store, appends the Q&A and completeness logs and their PDFs, runs the
@@ -4372,6 +5026,9 @@ removed by a person. Not a model problem; no call was made for them.
 shows `outcome: "api_error"` with the class, status and message). The item
 has no result file and the next pass retries it; the rest of the pass ran.
 A whole pass of these is the key, the network or a rate limit; one is noise.
+**Nothing alerts on a pass that leaves items unclassified.** That alert was
+assigned to Phase 13 on 2026-10-28 and is not built: such a pass says so only
+in `run_summary.md` and its call lines, so somebody has to read them.
 
 **Symptom: an item's `needs_human_reason` starts `step_not_enabled`.** The
 judgment that would decide it is not in `CO_CLASSIFIER_MODEL_STEPS` on the
@@ -4407,7 +5064,11 @@ repositories, never committed), captured by
 `tests/capture_classifier_fixtures.py`; `excluded.json` beside them names
 the two synthetic results and the one whose tracker row no longer exists,
 with the evidence. Re-capture replaces the directory; re-check
-`excluded.json` after.
+`excluded.json` after. **That directory is on one person's laptop and in no
+repository** (by design: real message content is never committed). Before
+the laptop goes, copy it somewhere the next owner can reach, or accept that
+the fixtures will have to be captured again from whatever the live tree then
+holds.
 
 ### The BAS credential key, the same way
 
@@ -4495,7 +5156,7 @@ against the same database.
 npx prisma migrate status     # with DATABASE_URL pointing at production
 ```
 
-Then see *A migration fails* below for the causes and for resolving a half-applied
+Then see *A migration fails* (much earlier in this file) for the causes and for resolving a half-applied
 migration. **Never `migrate reset` against production** — it drops every table.
 
 **If the firewall step opened a rule and the job died before closing it**, the rule is
@@ -4523,7 +5184,7 @@ outlasts it. Liveness answers "should this process be killed", and the answer is
 
 | Error | Cause | Fix |
 |---|---|---|
-| `P1001: Can't reach database server` | The firewall rule allowing Azure services was removed, or the server is stopped. Burstable tier servers can be stopped to save money and stay stopped — **which is why one may have been, and why it must not be.** Stopping this server destroys building data rather than merely postponing access to it: see `docs/08-bas-and-niagara.md`, *Azure: the container app may sleep, the database may not*. Restart it, then check the Collection Health screen for new `roll_overwrite` gaps. | `az postgres flexible-server show -g <rg> -n <server> --query state`. Confirm the `AllowAllAzureServicesAndResourcesWithinAzureIps` rule exists. |
+| `P1001: Can't reach database server` | The firewall rule allowing Azure services was removed, or the server is stopped. Burstable tier servers can be stopped to save money and stay stopped for up to seven days — **which is why one may have been, and why it must not be.** Stopping this server destroys building data rather than merely postponing access to it: see `docs/08-bas-and-niagara.md`, *Azure: the container app may sleep, the database may not*. Restart it, then check the Collection Health screen for new `roll_overwrite` gaps. | `az postgres flexible-server show -g <rg> -n <server> --query state`. Confirm the `AllowAllAzureServicesAndResourcesWithinAzureIps` rule exists. |
 | `P1000: Authentication failed` | The admin password was rotated on the server but not in Key Vault - or, before 2026-10-21, a template deployment set it to whatever was typed at the prompt (*A template deployment rotated the database administrator password*). | Update the `DATABASE-URL` secret, then restart the revision — the container reads Key Vault at start, not per request. If the server's password is the unknown, rotate it deliberately with `postgresAdminPassword` on one template deployment, which writes the matching `DATABASE-URL` too. |
 | `P2024: Timed out fetching a connection` | More replicas than the server's connection limit allows. Burstable tiers have low limits. | Lower `appMaxReplicas`, or move up a tier. |
 
@@ -4547,8 +5208,12 @@ SELECT email, is_platform_admin, entra_oid IS NULL AS awaiting_first_signin
 FROM employees WHERE is_platform_admin = true;
 ```
 
-**Fix.** Correct the variable on the container app, restart the revision so it is read,
-then run the seed once more:
+**Fix.** Correct `bootstrapAdminEmails` in the gitignored
+`infra/main.parameters.json` and run the routine template deployment
+(`infra/README.md` → *Deploy*), which writes `BOOTSTRAP_ADMIN_EMAIL` on the
+container app. A by-hand change to the variable is undone by the next template
+deployment unless the parameters file says the same thing. Then run the seed
+once more:
 
 ```bash
 # From a machine that can reach the production database.
@@ -4577,6 +5242,9 @@ deleted at all once it has any audit history.
 ---
 
 ## Deployment: check this when the Azure database is created
+
+*Done once, on 2026-09-09, while the database was empty. Kept for a rebuild or
+for any server a backup is restored onto.*
 
 **Verify the collation before anything is loaded into it.** Changing a database's
 collation afterwards is a dump and restore, not a setting.
@@ -5292,7 +5960,8 @@ replica, never more than one — which sits entirely inside the free grant, so
 the app's compute currently costs nothing. The budget's month-to-date spend
 for the whole resource group was $12.03 on the same day, nearly all of it the
 Postgres Flexible Server. One warm replica therefore adds roughly $10 a month
-and about doubles the bill; it buys back the 30 s cold start for every first
+and about doubled the bill as it stood on 2026-09-30 (the budget is $150 a
+month today); it buys back the 30 s cold start for every first
 visit after a five-minute gap.
 
 ---
@@ -5307,7 +5976,7 @@ the codes below.
 |---|---|---|
 | `P1000: Authentication failed` | Wrong username or password in `DATABASE_URL`. | Verify with `psql` directly: `psql -U postgres -h localhost -d postgres -c "select 1"`. If `psql` also fails, the credential is wrong — not the application. If the password contains `@ : / ? # [ ] %` or a space, it must be percent-encoded in the URL. |
 | `P1001: Can't reach database server` | Postgres is not running, or is not listening on the configured host and port. | On Windows: `Get-Service postgresql*` and start it. Confirm the port with `psql -p 5432`. |
-| `P1003: Database does not exist` | The database was never created. Migrations do not create it. | `createdb phb_platform` (and `phb_platform_test`). |
+| `P1003: Database does not exist` | The database was never created. Migrations do not create it. | `createdb phb_platform` (and `phb_platform_test`, `phb_platform_dev`), or the Docker path in `DEVELOPER-SETUP.md` step 2. |
 | `P2024: Timed out fetching a connection` | The pool is exhausted. In development this is usually a dev-server reload leak. | The client is cached on `globalThis` in non-production for exactly this reason — see `lib/db/client.ts`. If it recurs in production, raise the pool size or look for a query that never finishes. |
 | `too many clients already` | Postgres `max_connections` reached across all applications. | Reduce the pool, or raise `max_connections` and restart Postgres. |
 
@@ -5393,7 +6062,7 @@ avoids.
 and afterwards Prisma or Vitest fails with a missing binary.
 
 **Cause.** npm 11 does not run package install scripts unless they are approved.
-Prisma's query engine, esbuild and sharp all need theirs.
+Prisma (its schema-engine download), esbuild and unrs-resolver need theirs.
 
 **Fix.** The approvals are pinned in `package.json` under `allowScripts` and are
 committed, so this should not happen on a clean clone. If it does — after adding
@@ -5595,6 +6264,376 @@ The correct action is to leave it alone and read this entry instead.
 Observed on `next@15.5.23`, `next-auth@5.0.0-beta.32`, `jose@6.2.8`, 31 August
 2026. Everything above was read from the installed source or evaluated, not
 inferred from documentation.
+
+---
+
+# Development workflow, CI and the repository
+
+Added at handover, 2026-12-07. Every entry here was seen at least once this
+year while building, testing, merging or deploying, and had no entry of its
+own. Dates and commit ids are given so the original can be read with
+`git show <id>`.
+
+## `npm test` fails four tests with `invalid URI query parameter: "schema"`
+
+**Symptom.** A full `npm test` on a new machine ends with four failures in
+two files, `tests/bas-analyze-role-sql.test.ts` and
+`tests/bas-migration-scripts.test.ts`, the two that shell out to `psql`, and
+the message is
+`psql: error: invalid URI query parameter: "schema"`. Everything else passes.
+Seen on 2026-12-07, on a machine set up from `.env.example` as it then was.
+
+**Cause.** `TEST_DATABASE_URL` ended in `?schema=public`. Prisma accepts that
+parameter; `psql` does not, and a few tests hand the same URL to `psql`. The
+failure appears only where `psql` is installed, which is why a machine without
+it looks clean.
+
+**Fix.** Remove `?schema=public` from `TEST_DATABASE_URL` in `.env.local`.
+`.env.example` no longer carries it. The two files then pass (16 of 16,
+re-run the same day).
+
+**Who can fix it.** DEV.
+
+## The test suite refuses to start, naming `TEST_DATABASE_URL`
+
+**Symptom.** `npm test` or `npm run db:test:setup` stops before any test
+with one of: *TEST_DATABASE_URL is not set*; *TEST_DATABASE_URL and
+DATABASE_URL point at the same database. Running the tests would destroy your
+development data*; or *Expected NODE_ENV=test*.
+
+**Cause.** These are guards, not faults. The suite truncates every table
+between test files, so it will not run against the database you develop in.
+The two URLs are compared by server and database name, so a trailing slash or
+a reordered parameter does not get past it.
+
+**Fix.** Give the tests a database of their own (`DEVELOPER-SETUP.md` step 2)
+and run `npm run db:test:setup`, which creates it if absent and applies every
+migration. Run it again after adding a migration. It never seeds: seeded rows
+would be truncated before the first assertion.
+
+**History.** On 2026-08-17 `npm run db:test:setup` pointed at a script that
+did not exist, and the README's substitute would have migrated the
+development database (`0dab27b`).
+
+**Who can fix it.** DEV.
+
+## One test file reports "failed" and every test in it passed
+
+**Symptom.** A full local run lists `tests/migrate-target.test.ts` as failed
+with all of its tests green, and a hook timeout in the output. Or
+`tests/deploy-guards.test.ts` times out on a test that spawns `tsx`.
+
+**Cause.** The first is the file's teardown: `DROP DATABASE
+zz_migrate_guard_probe` can outlast the hook's budget on a busy machine. Since
+2026-11-18 the teardown has two minutes and three attempts (`75ed8c3`). The
+second happens when something heavy runs beside the suite, a Docker build
+most often.
+
+**Fix.** Re-run the one file: `npx vitest run tests/migrate-target.test.ts`.
+Do not run the suite beside `npm run build`, a Docker build or a second
+suite: two tests start Next and write into `.next`, and they collide with a
+build. If a database named `zz_migrate_guard_probe` is left behind, drop it.
+
+**Who can fix it.** DEV.
+
+## `tests/deploy-guards.test.ts` loads no tests, or fails naming an id in a document
+
+**Symptom, first form.** The file reports zero tests on Windows. **Cause:**
+the shell's working directory is spelled with a lower-case drive letter
+(`c:/…`). **Fix:** `cd` to the repository with an upper-case drive letter and
+run it again.
+
+**Symptom, second form.** A test fails saying a subscription id or the
+resource group's name appears in `runbook.md`, `CLAUDE.md`, `HANDOVER.md`,
+`infra/README.md` or a deployment file. **Cause:** a real value was pasted
+where a placeholder belongs. This happened once, on 2026-09-14, while filling
+real values into the IT request letters (`8ad12ac`), and the guard was
+widened to the documents because of it. **Fix:** write `<subscription-id>`
+and `<resource-group>`; the real values live only in the gitignored
+`infra/main.parameters.json` and in the repository's Actions variables. If
+the commit was already pushed, the value is in history: tell the owner, who
+decides whether it matters (an id is not a credential).
+
+**Who can fix it.** DEV.
+
+## Ten Knowledge Base tests fail on Windows with `Invalid factory url`
+
+**Symptom.** On a Windows machine, tests in `kb-embed`, `kb-extract`,
+`kb-sync` and `kb-worker` fail with *Invalid factory url … must include
+trailing slash*, and no PDF can be indexed locally. CI, on Linux, passes.
+
+**Cause.** A path handed to pdfjs was built with the platform's separator, so
+on Windows it ended in a backslash. Fixed on 2026-11-19 (`6c53410`); a test
+holds the shape on every platform.
+
+**Fix.** You are on a branch older than that commit: merge or rebase onto
+`main`. A second, unrelated cause of local Knowledge Base failures is a test
+database without pgvector (`DEVELOPER-SETUP.md` step 2).
+
+**Who can fix it.** DEV.
+
+## `npm ci` or `npm install` cannot replace Next's compiler while the dev server runs
+
+**Symptom.** On Windows, an install that changes the `next` version fails
+with a permissions or busy error naming a file under `node_modules/@next/`
+(the SWC binary). Seen on 2026-09-23 (`3307456`); the exact text was not
+kept.
+
+**Cause.** A running `npm run dev` holds the binary open, and Windows will
+not replace an open file.
+
+**Fix.** Stop the dev server, install, start it again. If the dev server is
+somebody else's session on a shared machine, do not kill it: do the work in a
+separate git worktree with its own `node_modules`.
+
+**Who can fix it.** DEV.
+
+## `npm audit fix` moved a package backwards
+
+**Symptom.** After `npm audit fix` (without `--force`), `npm audit` reports
+advisories that were not there before, or a later lockfile merge quietly
+restores an advisory that had been fixed.
+
+**Cause.** `npm audit fix` picks any version that clears the advisory it is
+looking at. On 2026-11-18 it moved `vite` **down** from 8.2.1 to 6.2.7, into
+older advisories (`7a0619a`). And a merge that takes the other side's
+`package-lock.json` undoes a lockfile-only fix without a conflict.
+
+**Fix.** After any `npm audit fix`, compare versions before and after
+(`git diff package-lock.json`, looking for a version that went down) and
+correct with `npm update <package>`. Never `--force`: it is how a major
+downgrade arrives. `next`, `prisma` and `zod` are exact pins in
+`package.json` and move only by a deliberate pull request. What no upgrade
+removes is listed under *`npm audit` reports findings that no upgrade
+removes*.
+
+**Who can fix it.** DEV.
+
+## A push to `main` printed "Changes must be made through a pull request" and succeeded
+
+**Symptom.** `git push` to `main` prints
+`remote: - Changes must be made through a pull request.` and exits 0. The
+commit is on `main`.
+
+**Cause.** `main` is protected by a repository ruleset, and the pusher holds
+bypass rights. The line is the protection being overridden, not a warning
+that was satisfied. It has happened at least three times: an agent's
+documentation push in September 2026 (`e3fb903` records it), *build error fixes*
+on 2026-11-05 (`fb72567`) and *update deploy to fix syntax* on 2026-11-18
+(`f91aae2`). The last two were repairs to a `main` that was already broken,
+which is what the bypass is for.
+
+**Why it matters more here than in most repositories.** Every push to `main`
+starts the Deploy workflow. A direct push is a production deployment that
+nobody reviewed.
+
+**Fix.** If it was a mistake, say so at once and open a pull request that
+reverts or completes it; do not rewrite `main`. To see who can bypass:
+repository Settings → Rules → Rulesets. The next owner should decide whether
+anyone but themselves keeps that right.
+
+**Who can fix it.** OWNER.
+
+## CI is red on `main` and production is running that commit
+
+**Symptom.** The Actions tab shows a commit on `main` with **CI failed** and
+**Deploy succeeded**. Production is serving a build whose tests did not pass.
+
+**Cause.** Deploy and CI are two separate workflows, both started by a push
+to `main`, and Deploy does not wait for CI. On a pull request only CI runs,
+so a normal merge has been tested before it lands. The gap opens when
+something reaches `main` untested: on 2026-11-05 a merge commit pushed
+directly to `main` (`eb80db4`) failed CI and deployed anyway; the repair
+(`fb72567`) followed seventeen minutes later.
+
+**Diagnosis.** `gh run list --branch main --limit 10` shows both workflows
+for each commit. Open the failed CI run and read which job failed: *verify*
+(typecheck, lint, tests, build), *image*, *reports-image*, *db-backup-image*
+or *infra*.
+
+**Fix.** If the app is serving and the failure is a test, fix forward by pull
+request; the next merge deploys the fix. If the app is broken, roll the web
+app back to the previous image, which is one command and needs no build:
+
+```bash
+az containerapp revision list -n <app> -g <resource-group> --all -o table \
+  --query "[].{name:name, created:properties.createdTime, active:properties.active, image:properties.template.containers[0].image}"   # find the last good image
+az containerapp update -n <app> -g <resource-group> --image <registry>.azurecr.io/phb-platform:<previous sha>
+```
+
+**A migration is not rolled back by this.** If the bad commit carried one,
+the database is already on the new schema; the old image must be able to run
+against it, or the fix has to go forward.
+
+**Who can fix it.** DEV for the fix; OWNER for the rollback and the merge.
+
+## The Deploy workflow fails at once and no step ran
+
+**Symptom.** A merge to `main` shows Deploy **failed** within seconds, with
+no step log, and GitHub says the workflow file is invalid. CI for the same
+commit is cancelled or red.
+
+**Cause.** `.github/workflows/deploy.yml` on `main` is not valid YAML. On
+2026-11-18 a large merge (`0031357`, PR #131) landed with three unresolved
+conflict blocks in it (`<<<<<<< HEAD` … `>>>>>>> origin/main`). Nothing was
+deployed for seven minutes, until `f91aae2`.
+
+**Fix.** Repair the file. This is one of the few cases the owner's bypass
+exists for, because a pull request cannot be merged into a `main` whose own
+checks cannot run. Then confirm the next Deploy run is green and that it
+deployed the merge that failed. **Prevention:** before merging a branch that
+touched a workflow file, search the whole diff for `<<<<<<<`.
+
+**Who can fix it.** OWNER.
+
+## After a merge, `tsc` stops with `TS1109` or `TS1005` in a file nobody edited by hand
+
+**Symptom.** Typecheck fails with *Expression expected* (`TS1109`) or
+*`'}'` expected* (`TS1005`) deep in a long test file or document, straight
+after merging `main` into a branch.
+
+**Cause.** Both sides appended a block to the end of the same file, and the
+conflict was resolved by taking both sides of every hunk, which interleaves
+the two blocks line by line. Seen on 2026-10-22 in
+`tests/deploy-guards.test.ts`, with two sections of
+`WHY-ITS-BUILT-THIS-WAY.md` both numbered 71 from the same merge (`22ec39a`).
+
+**Fix.** Take one side's block whole, then the other's whole. The files where
+this keeps happening are the ones everybody appends to:
+`tests/deploy-guards.test.ts`, `WHY-ITS-BUILT-THIS-WAY.md`, `CLAUDE.md` and
+this file. After such a merge, run typecheck and re-read the end of each of
+those files before pushing. Section numbers in
+`WHY-ITS-BUILT-THIS-WAY.md` have collided more than once (two sections are
+numbered 78 and two 82 today); cite a section by number and title.
+
+**Who can fix it.** DEV.
+
+## The notes say a feature shipped, and production does not have it
+
+**Symptom.** `CLAUDE.md` or a verification document says something is built
+and deployed. The screen is not there, or the template does not carry the
+setting.
+
+**Cause.** A branch was built, verified and written up, and never merged.
+Found twice on 2026-10-01: the value-plausibility check had sat on its branch
+for ten days while the notes said it was deployed, and the Key Vault
+reference for the Anthropic key had been built on 2026-09-17 and never
+landed. Work done on `main` in between was written as if neither existed.
+
+**Diagnosis.**
+
+```bash
+git fetch --prune
+git branch -r --no-merged origin/main      # branches holding work main does not have
+gh pr list --state open                    # what is waiting, and since when
+```
+
+**Fix.** Merge it or close it. A document is updated in the same pull
+request as the code it describes, and never ahead of the merge. Two pull
+requests are open on purpose and must not be merged without their own
+go-ahead: the ones with `HOLD` in the branch name (`HANDOVER.md`, *Where
+things stand*).
+
+**Who can fix it.** OWNER.
+
+## A test is failing and it is not obvious what it protects
+
+Several tests exist because of one defect that nothing else would catch.
+Before changing or deleting one, read what it remembers.
+
+| Test | The defect it remembers | What comes back without it |
+|---|---|---|
+| `tests/middleware-http.test.ts` | Until 2026-08-17 the middleware redirected unauthenticated `/api/*` requests to `/signin`, so a browser `fetch` resolved **200 with the sign-in page's HTML** and a client had to parse HTML to learn it was signed out (`679ae59`) | An expired session shows up as a JSON parse error instead of a 401. It is the only test that drives the real middleware over a socket |
+| `tests/mail-service.test.ts` and the paging tests beside it | Graph pages mail with `$skip`, not `$skiptoken`. The first listing code read only `$skiptoken`, so **every folder silently stopped at one page**, and fixtures that invented a `$skiptoken` link agreed with the bug (`9df6a9f`, 2026-08-19). Dropping `$orderby` on a later page would then have repeated and skipped messages | A folder that looks complete and is missing everything past the first page |
+| `tests/design-tokens.test.ts` | Twice on 2026-08-28 the whole platform rendered in the browser's default font while the font files loaded correctly: once from a CSS variable that referred to itself, once from a Tailwind class that generated no CSS (`7e8eef6`, `11e0914`). Neither shows in a diff, a typecheck, lint or the build | The same. Check the **built** CSS, not the dev server, which serves no utility CSS through a linked sheet |
+| `tests/mailbox-ui.test.ts` (tree roots) | The folder tree painted fully collapsed, so the screen showed 8 of 19 folders and no Projects hierarchy; reported as "folders are missing" (`3660928`, 2026-08-19). `Projects` is a child of Inbox, so a closed Inbox hides all of it | A collapsed tree that looks exactly like a truncated one |
+| `tests/module-settings-surface.test.ts` (the lookup tests) | A module whose key was `constructor`, `toString` or `valueOf` was handed settings rights, because a plain object lookup finds inherited members (`52dd481`, 2026-09-16). The lookup is a `Map` now | A permission check failing in the one direction it must not |
+| `tests/deploy-guards.test.ts` (the firewall step) | The deploy workflow passed the server as `--name` and the rule as `--rule-name`, so the step could never have run; it only executes on a GitHub runner, one step before the migration (`c771216`, 2026-09-14) | A first deploy that fails at *Open the database firewall for this runner* |
+
+**Who can fix it.** DEV.
+
+---
+
+# Change Orders — failures in the pipeline around the platform
+
+Added at handover, 2026-12-07. These are failures of the automation itself:
+the Power Automate flows, the workbook and the SharePoint queue. The platform
+did not cause either one and cannot repair either one. They are here because
+whoever owns the platform is the person who will be asked.
+
+**The rule for both: report, do not repair.** Never modify, disable,
+re-authorize or export a flow; never write `Bid Tracker.xlsx` or a file named
+`scrub_result.json`, `vendor_drafts.json`, `transfer_ready.json` or
+`classification_result.json`. `docs/02-existing-co-system.md` says why.
+
+## Emails sit in `_to_classify` and every classifier run says "nothing to process"
+
+**Symptom.** The classifier's run report (`run_summary.md`) reads *nothing to
+process* while items sit in
+`CO Managment Process/Change Order Step 2/_to_classify`, some of them weeks
+old. Every flow run is green. Found on 2026-10-21 with sixteen items in the
+queue, the oldest from 30 July.
+
+**Cause.** The flow `CO Response 2 - Update Tracker & File Quotes` wrote the
+review note for an item the classifier had declined, and had no step that
+moved the item out of the queue. Each later classifier run saw a result file
+already beside the item and skipped it. No step failed, so nothing was red.
+
+**Diagnosis.** Open the folder in SharePoint. An item that has a
+`classification_result.json` beside it and is still in `_to_classify` after
+the next flow run is this. Read the result file; do not edit it.
+
+**Fix.** The flow's owner added a step, `Move_the_item_to_needs_review`, to
+the flow's review branch on 2026-10-21, verified the same day on a test item
+and a real one. It applies only to items classified after that date: the
+backlog from July to October does not move by itself. A stuck item is moved
+by a person, in SharePoint, by the routine in `docs/13-needs-review.md` § 9.
+On 2026-12-07 the synced copy of the folder showed four entries in
+`_to_classify`; whether any of them is stuck was not checked.
+
+**What still nobody is told.** Nothing notifies anyone that an item is
+waiting in `_needs_review`. The Needs Review tab's count is the only signal,
+and somebody has to look at it (`docs/13-needs-review.md` § 8).
+
+**Who can fix it.** The flow's owner (the flow); OPERATOR (moving an item).
+Not DEV, and not from the platform.
+
+## A flow stops writing rows to `Bid Tracker.xlsx`, and the workbook looks fine
+
+**Symptom.** Rows stop appearing in the tracker, or a flow's Excel action
+fails to find the table `COTracker`. Opened in Excel, the workbook looks
+correct.
+
+**Cause.** Something saved the workbook with a library instead of Excel.
+Power Automate binds to the workbook's table by an internal id, and a library
+that rewrites the file regenerates those ids: the file still opens, and the
+flow no longer resolves the table. It has happened in production. A copy of
+the broken state is kept beside the live workbook
+(`.Bid Tracker.broken_table_uid_2026-07-31_1003.xlsx`), and the change-order
+engine carried code that did exactly this
+(`seed_response_bid_tracker`), dormant only because the path it looked for
+had stopped resolving. That code was removed on purpose in Phase 12 Part B
+(`WHY-ITS-BUILT-THIS-WAY.md` § 40).
+
+**Diagnosis.** In Excel (desktop, read-only, do not save): click a cell in
+the tracker and check that the *Table Design* tab appears and the table is
+named `COTracker`. The flow's run history, which only the flow's owner can
+read, names the failing action. From the repositories:
+`tests/test_no_bid_tracker_write.py` in `phb-co-engine` fails if any code
+path reaches the workbook; run it before believing the engine is innocent.
+
+**Fix.** Not from code, and not from the platform. The workbook's own
+version history in SharePoint holds the last version Excel or the flow
+wrote; restoring it is the flow owner's and the operator's decision, because
+rows written since are lost with it. Then find what wrote the file and stop
+it.
+
+**Never set `CO_BID_TRACKER_PATH`**, on any machine. It is the one variable
+that would have armed the engine's old write, and old maintainer notes
+recommended it.
+
+**Who can fix it.** The flow's owner and OPERATOR. DEV only to find the
+writer.
 
 ---
 
@@ -6363,6 +7402,13 @@ adding the action to the union without adding wording stops the build — which
 means this badge should only ever appear for a row written by an *older* build,
 never by the current one.
 
+**Since 2026-10-26 the two admin screens cannot show this badge at all**: they
+list only the nine account and access actions, and every one has wording
+(*The audit log screen does not show a mail send, a BAS question or a profile
+change*). The same fallback is still reachable in one place, a Freeze
+Protection unit's History, where an action with no wording reads
+`Name — action.name`.
+
 ## The audit date filter looks like it is dropping a day
 
 It is not, and the reason is worth knowing before "fixing" it.
@@ -6521,14 +7567,16 @@ wrong collation, which then surfaces somewhere else entirely.
 
 ## Adding a third module
 
-The grant matrix renders one column per active row in `modules`, and the filters
-read from the same place. Nothing in the admin screens names a module.
+A row's expanded panel on Admin → Employees renders one card per active row in
+`modules`, and the filters read from the same place. (Until 2026-11-13 this
+was a column per module; five modules are registered today.) Nothing in the
+admin screens names a module.
 
 `tests/admin-lists-and-modules.test.ts` greps every file under
 `app/(platform)/admin` for a literal module key and fails if one appears. If that
 test starts failing after a UI change, the fix is to read the key from the
-`modules` table rather than to relax the test — CLAUDE.md keys authorization on
-the stable `key`, never on a display label.
+`modules` table rather than to relax the test — the platform keys authorization on
+the stable `key`, never on a display label (`PLATFORM-CONTEXT.md`).
 
 The full walkthrough — row, grant, page, constants, accent, and the migration —
 is `docs/10-adding-a-module.md`. Read the next entry before you consider the
@@ -6579,6 +7627,12 @@ missing*. Everything below applies to it under either wording.)
 checkbox grants `is_module_admin`, which gates a module's settings screen. Change
 Orders has no settings screen — it is configured in Exchange and in the Power
 Automate flows — so the permission would have led to a page that does not exist.
+
+**Three modules have it today, not one** (read 2026-12-07): Building
+Automation, Cost Intelligence and Knowledge Base, the three keys of
+`MODULE_SETTINGS_SURFACES` in `lib/module-settings.ts`. The sentence above was
+written when Building Automation was the only one. The checkbox is missing on
+purpose for Change Orders and Freeze Protection.
 
 **A module gets the checkbox by declaring a settings route** in
 `lib/module-settings.ts`, one line, in the same pull request that adds the page.
@@ -6648,7 +7702,9 @@ daily process. Report and stop.
   offers.
 - Do not create a message or file that would satisfy a trigger.
 - Do not run the scheduled tasks off-schedule.
-- `PHB_ALLOW_SEND` stays `false`.
+- `PHB_ALLOW_SEND` stays `false` in `.env.local`. Do not touch production's
+  value, which has been `true` on purpose since 2026-10-14 (*The send gate is
+  open, deliberately*).
 
 ### Step 1 — write down the platform's write windows
 
@@ -6656,11 +7712,25 @@ daily process. Report and stop.
 window is any period the platform created, edited, moved or deleted a message in
 `changeorder@phb1899.com`.
 
+**This procedure was written in August 2026, when the platform wrote only
+from a developer's machine and only to `ZZTEST` subjects. That is still true
+outside production and no longer true in production**, where the ZZTEST fence
+does not apply (`assertWriteAllowed` in
+`lib/modules/change-orders/mail/guards.ts` returns at once) and people have
+edited, sent, moved and deleted real change-order mail every working day
+since 2026-10-14. A repeat run that looks only for ZZTEST misses every one of
+those writes.
+
 Sources, in order of reliability:
 
-- `git log --date=short` for the phase commits — the mailbox cannot have been
-  written before the code existed.
-- The `receivedDateTime` of the ZZTEST drafts the phase left behind (step 2).
+- **Production's writes: the audit log.** Every platform write to the mailbox
+  is an `audit_events` row whose action begins `mail.`, with the person and the
+  time; the query is under *Who moved, deleted or attached — the audit trail*.
+  These are the windows to compare flow runs against today.
+- Development's writes: `git log --date=short` for the phase commits — the
+  mailbox cannot have been written before the code existed.
+- The `receivedDateTime` of the ZZTEST drafts a development session left behind
+  (step 2).
 - Any verification script run recorded in that phase's own verification doc.
 
 The windows from the first run, kept as an example of the shape:
@@ -6690,7 +7760,9 @@ npx tsx scripts/co-verify-phase9.ts groups <folderId>
 What to pull out of it:
 
 - **Every message whose subject contains `ZZTEST`**, with its folder. Those are
-  the platform's artifacts, and step 3 checks whether any of them reached a flow.
+  the platform's **development** artifacts, and step 3 checks whether any of
+  them reached a flow. Production's writes carry real subjects and are found
+  from the audit log (step 1), not by this search.
 - **Where the platform's drafts ended up.** They should be in Deleted Items. The
   first run found one that was not — see *One draft in the Projects tree* below.
 - **Whether the automation kept filing.** Automation-shaped subjects — `New CO
@@ -6746,7 +7818,7 @@ spelling.**
 
 **`Bid Tracker.xlsx` — open read-only, do not save.**
 
-- **Search for `ZZ`, not `ZZTEST`.** This is the trap. The platform can only ever
+- **Search for `ZZ`, not `ZZTEST`.** This is the trap. Outside production the platform can only
   write `ZZTEST` subjects, but the tracker's own test-data convention is `ZZ`, so
   a `ZZTEST` search returns nothing and looks clean while `ZZ` rows sit in the
   sheet. Search `ZZ`, then discriminate.
@@ -6805,11 +7877,21 @@ application permissions actually granted.
 
 As of 2026-08-28 that is **`Mail.ReadWrite` and `Mail.Send`, and nothing else** —
 so SharePoint, `Bid Tracker.xlsx`, the CO state JSON and the sentinel files return
-`403 accessDenied` from the platform and always will until someone grants more.
+`403 accessDenied` to the mail app and always will until someone grants more.
 
 **That limitation is a feature here.** A credential that cannot reach the tracker
 cannot corrupt it, and half of why this verification comes back clean is that
 there is no path from the platform to most of what it is checking.
+
+**What has been granted since, to other registrations, and none of it can
+write the live tree.** `phb-platform-co-review` reads the one folder
+`_needs_review` (read 200, write 403, proven as the app on 2026-11-30). The
+shadow run's reader reads `CO Managment Process` and below, and its writes are
+refused the same way. `phb-co-engine` has Write on the AI Sandbox **site**,
+which does contain the live tree, and is held off it in code: its store
+refuses `CO Managment Process` by name at every call. No platform credential
+is meant to write the tracker, the state JSON or a sentinel file until
+cutover (`docs/PHASE-14.md`); `ARCHITECTURE.md` § 7 lists every registration.
 
 ### Writing it up
 
@@ -10422,6 +11504,161 @@ stations, and `UPDATE bas_points SET is_visible = true, hidden_source =
 'manual', hidden_reason = NULL, duplicate_of = NULL WHERE hidden_reason =
 'duplicate_copy'` puts back every copy it hid and keeps them shown. Reverting
 the change is the real off switch. `WHY-ITS-BUILT-THIS-WAY.md` § 95.
+
+---
+
+## A point was hidden automatically and should not have been
+
+Built 2026-12-07. The scheduler's point pass (every fifteen minutes,
+`phbplat-prod-bas-reports-sched`) ends with two steps that hide points by
+themselves. One hides dead duplicate copies - the entry above. The other,
+`lib/modules/bas/auto-hide-stopped.ts` over the rules in
+`lib/modules/bas/stopped-points.ts`, hides a history that has **stopped at
+the station**: this entry.
+
+**What it does.** A collected point is hidden as *stopped at the station*
+when all of these hold:
+
+- its newest reading is more than **30 days** old;
+- its roll horizon is **measured** (its buffer has been seen full) and the
+  silence is at least **20 times** that horizon - *Not full yet* and
+  *Unknown* never qualify, which is what keeps a quiet alarm out;
+- the station is answering for it: the collector's last attempt on that
+  history succeeded within 24 hours, the station gave its own count for it,
+  the station holds nothing newer than the platform does, and the station's
+  latest finished pass in the last 24 hours was `ok` or `partial`;
+- no person has set its *Shown* box.
+
+A history that has **never** had a record is hidden as *empty at the
+station* when the collector has listed it for more than 30 days, the
+station's own count for it is zero, and the same evidence holds.
+
+Hidden means what it always means: **still collected**, out of reports,
+Analyze and the stuck-value check. The point's role, equipment and label are
+not touched. It no longer reads *Data lost* or *Never collected* and is **not
+counted in points at risk**; Collection Health lists it under *N points
+stopped at the station* beneath the at-risk figure. When a new reading
+arrives the next pass shows it again and the status goes.
+
+**Where to see them.** Settings → General, the station's row: *N hidden:
+stopped at the station*. Clicking it opens the Points list on *Hidden:
+stopped at the station (N)*, each row reading *automatically · stopped at the
+station since Jan 8, 2026* with **Unhide**. Point Explorer, asked for one,
+says *That point was hidden automatically: its history stopped at the
+station, and its newest reading is from 2026-01-08.* The weekly report counts
+them in its existing Point Inventory line, *N points on <station> are hidden
+in Settings and were left out of this report*.
+
+**Symptom: a point is hidden and it should not be.** First read why. Every
+hide is one audit row with the numbers it was judged by:
+
+```sql
+SELECT a.occurred_at, e.email, a.action,
+       a.metadata->>'stationName' AS station, a.metadata->>'pointName' AS point,
+       a.metadata->>'reason' AS reason,
+       a.metadata->>'newestReadingAt' AS newest_reading,
+       a.metadata->>'silentDays' AS silent_days,
+       a.metadata->>'measuredHorizonHours' AS horizon_h,
+       a.metadata->>'horizonMultiple' AS horizons_silent,
+       a.metadata->'station' AS what_the_collector_recorded,
+       a.metadata->>'trigger' AS trigger
+  FROM audit_events a LEFT JOIN employees e ON e.id = a.actor_employee_id
+ WHERE a.action IN ('bas.point_auto_hidden', 'bas.point_auto_shown')
+   AND a.metadata->>'reason' IN ('stopped_at_station', 'empty_at_station', 'new_reading')
+ ORDER BY a.occurred_at DESC
+ LIMIT 50;
+```
+
+`email` is empty when the scheduler did it and a person's when it was *Run
+assignment now*. The audit log screen shows account and access events only, so SQL is the
+way to read these.
+
+**Fix:** **Unhide** on its row in Settings → Points (or tick its *Shown*
+box). That is a person's choice: the point is stamped `hidden_source =
+'manual'`, and **no automatic step ever hides it again**. Know what you get
+back: until the history records again the point reads *Data lost* (or *Never
+collected*) and **counts in points at risk**, as it did before 2026-12-07.
+That is correct for a point you believe should be recording - it is the
+alarm you are asking for. If the history really is dead on the station and
+somebody simply wants it out of the way, leave it hidden.
+
+To hand a point back to the platform after a person has shown or hidden it:
+`UPDATE bas_points SET hidden_source = NULL, is_visible = true WHERE point_id
+= <id>` (a point hidden by a person has no reason to clear), and the next
+pass decides it.
+
+**Symptom: a point stopped months ago and is NOT hidden.** One condition
+fails. This prints each one for a station's silent points:
+
+```sql
+SELECT p.niagara_history_name, p.hidden_source, h.horizon_state,
+       c.last_record_ts,
+       c.last_record_ts < now() - interval '30 days'                  AS a_silent_30d,
+       h.horizon_state = 'measured'
+         AND EXTRACT(EPOCH FROM (now() - c.last_record_ts)) >= 20 * h.measured_horizon_s
+                                                                      AS b_20_measured_horizons,
+       c.last_status = 'ok' AND c.last_run_at > now() - interval '24 hours'
+         AND c.station_count IS NOT NULL
+         AND c.completeness_checked_at > now() - interval '24 hours'  AS c_station_answered_for_it,
+       c.station_end <= c.last_record_ts                              AS c_station_has_nothing_newer,
+       (SELECT r.status FROM bas_ingest_runs r
+         WHERE r.station_id = p.station_id AND r.finished_at IS NOT NULL
+           AND r.started_at > now() - interval '24 hours'
+         ORDER BY r.finished_at DESC LIMIT 1)                         AS latest_pass,
+       p.first_seen_at, c.station_count
+  FROM bas_points p
+  JOIN bas_v_collection_health h USING (point_id)
+  LEFT JOIN bas_sync_checkpoints c USING (point_id)
+ WHERE p.station_id = <station id> AND p.is_active
+   AND (c.last_record_ts IS NULL OR c.last_record_ts < now() - interval '5 days')
+ ORDER BY 1;
+```
+
+The usual answers: `horizon_state` is `not_full` (an alarm or a state point
+that has simply not changed - by design, never hidden); `hidden_source` is
+`manual` (a person decided); `latest_pass` is `failed` or empty (the station
+is not answering, and that is the problem to fix - *A BAS run says `ok` and a
+point holds nothing* and the collector entries); `c_station_answered_for_it`
+is false with `last_status = 'error'` (the station no longer lists the
+history; the collector will mark it `no_longer_reported` at its next
+discovery, and Collection Health's vanished-points card owns it). For a
+history with no reading at all, `first_seen_at` must be more than 30 days
+ago and `station_count` must be 0: CEI_AHU_7's `AHU_7_Ra_Fan_DP_1` to `_6`,
+first listed 2026-11-20, are hidden as empty from 2026-12-20.
+
+**Symptom: a sensor reads one value for ever and is not hidden.** Correct.
+A sensor that keeps writing the same value is recording; the stuck-value
+card on Collection Health owns it (*Collection Health says a value has
+stopped changing*). This step hides a history that has stopped being
+written, never one that is written flat.
+
+**Symptom: Grafana or the office PC's health check still says `data_lost`
+for these points.** By design. `bas_v_collection_health` was not changed;
+the status is the platform's screens' (`lib/modules/bas/shown-risk.ts`), like
+labels and Hidden. `healthcheck.py` *(phb-bas)* will keep listing them.
+
+**Symptom: a scheduler execution reads Failed and its log says "the
+stopped-at-the-station step failed; see the line above".** The line above is
+the error. A check violation naming `bas_points_stopped_since_check` or
+`bas_points_hidden_reason_check` means something wrote `is_visible` or the
+reason without the other half; only the Settings service and the two
+automatic steps write them, and all clear both together. *Run assignment
+now* on a station runs the same code for that station and shows the error.
+
+**There is no switch.** In an emergency, this puts back every point the step
+hid and keeps them shown - they read *Data lost* / *Never collected* and
+count at risk again:
+
+```sql
+UPDATE bas_points
+   SET is_visible = true, hidden_source = 'manual', hidden_reason = NULL, stopped_since = NULL
+ WHERE hidden_reason IN ('stopped_at_station', 'empty_at_station');
+```
+
+Reverting the change is the real off switch. The thresholds are named
+constants with their reasons in `lib/modules/bas/stopped-points.ts`;
+`tests/bas-stopped-points.test.tsx` says what moves when one changes.
+`WHY-ITS-BUILT-THIS-WAY.md` § 106.
 
 ---
 
@@ -15461,6 +16698,8 @@ snapshots/<label>/    the state before a laptop run
 intake/<CO>/          inputs, the laptop's attempt artifacts (renamed), state, replays/
 batches/<id>/         one container pass: step2/, trackers/, results/, pass.json, calls.jsonl
 reports/<utc>.md      one report per collector run; WINDOW.md is the running state
+synthetic/<slug>/     a crafted ZZSHADOW exercise for a path the mail has not brought:
+                      its item, started.json, and exercise.json once it has run (below)
 captures/<run>.json   one manifest per feed or collector run, with the live items it
                       touched and whether any changed
 STOP                  present = the window is stopped (below)
@@ -15519,7 +16758,9 @@ each with its bar and both answers and, on the next day, *stability over
 4 runs*; *Container more cautious* (never a failure; a pattern of three on
 one reason is called out); named divergences; not-comparable rows with the
 cause; totals; the Q&A content section for a person to compare; intake
-replays with the differ's classes; the path coverage table; housekeeping -
+replays with the differ's classes; the synthetic exercises, once any has
+run; the path coverage table, with a line under it for each intake path
+saying which attempts the container replayed; housekeeping -
 live items changed during today's reads (expected 0), the laptop's
 `run_summary.md` modified time, spec drift, laptop run days seen. Weekly,
 fold the week into the verification record.
@@ -15884,6 +17125,122 @@ a snapshot was taken that day before that run, whether or not any item
 arrived. Compare the day's `snapshots/<label>/snapshot.json` `taken_utc`
 with the *laptop's run_summary.md last modified* line of that day's
 reports.
+
+**The floor is four counted weekdays since 2026-12-07** (plan § 14c; five
+before it, ten before 2026-11-30). Day one was Monday 2026-12-07, so the
+floor ends Thursday 2026-12-10 if Tuesday, Wednesday and Thursday each
+count. The line in `WINDOW.md` says *four* only from an image built with
+`phb-co-engine` #28; an older image still prints *five*. Reaching the floor
+ends nothing by itself: every path covered, no STOP and every FAIL
+explained are the exit, and since 2026-12-07 they are due by Thursday's
+23:00 UTC report.
+
+### The synthetic exercises: where they are, how to read one, how to run one again
+
+Two paths in the plan's § 8 table need tracker rows the live tracker does
+not hold: two open keys a word apart, and one key on two rows. From an
+image built with `phb-co-engine` #28 the feed job exercises each with a
+crafted email, under plan § 8's synthetic rule and § 14c.
+
+| Exercise | `synthetic/<slug>/` | The rule it must meet |
+|---|---|---|
+| near-duplicate keys | `near-duplicate-keys` | the match left unresolved, the reply sent to a person, the review text naming both keys, no count proposed |
+| a duplicate CO Key | `duplicate-co-key` | the match still resolved, sent to a person with a reason that says duplicate CO Key and the number of rows, the review text naming both rows' Date sent and Expected respondents, no count proposed |
+
+- **When they run.** One per hourly feed run, after that run's real
+  batches, and only in a run that has taken under fifteen minutes so far.
+  Each runs three passes, in three batches named
+  `batches/synthetic-<slug>-<utc>-<n>/`. So both are done by the second
+  feed run after the image is deployed. The feed's log has a line
+  `### SYNTHETIC` for each.
+- **What they touch.** The copy only. The crafted rows are in the
+  exercise's own batches (`synthetic.json` in each batch lists them).
+  Nothing is written under `items/` or `snapshots/`, no live folder is
+  read for them, and nothing is sent: every sender is an invented
+  `ZZSHADOW` company at `.example`.
+- **Reading one.** `synthetic/<slug>/exercise.json`: `verdict` is `held`
+  when every check passed in all three runs, else `NOT HELD`; `runs` has
+  each run's checks with what the container said. The collector's report
+  prints the same under *Synthetic exercises*, and ticks the path's
+  *exercised synthetically* column only for `held`. There is no laptop
+  answer for these, so they are in no FAIL or STOP count.
+- **Running one again**, after a prompt change for instance: delete the
+  folder `synthetic/<slug>/` in the copy. The next feed run starts it
+  afresh. The old batches stay as the record.
+
+### Symptom: a synthetic exercise reads `NOT HELD`
+
+The report's *Synthetic exercises* section shows `NOT HELD` with one or
+more lines `NOT HELD: <check> (saw: ...)`, and the path's exercised column
+stays 0.
+
+**Cause.** In at least one of the three runs the container's answer broke
+the spec's rule for that path. The line names the check and quotes what the
+container said. For `near-duplicate-keys` the likely ones are a match
+filed against one of the two keys, or a decline whose review text names
+only one of them; both are the model's doing (the `match` judgment). For
+`duplicate-co-key` the decline is code, so a failure there is a defect in
+the classifier package or in the exercise's rows.
+
+**Fix.** Treat it as a FAIL on a real item: read the three batches'
+`results/` and `calls.jsonl`, and explain it in
+`docs/phase-12-part-e-verification.md`. Do not delete the folder to get a
+better answer; three runs are the measurement. If the fix is a prompt
+change, it resets the floor's count for that judgment (plan § 8), and the
+exercise is run again afterwards by deleting its folder. The path stays
+uncovered until an exercise holds, and an uncovered path keeps the window
+open (plan § 14c).
+
+### Symptom: the report keeps saying *synthetic exercises not run yet*
+
+Under the path coverage table: `synthetic exercises not run yet:` and one
+or both names, on more than two reports in a row.
+
+**Cause.** One of four, each in the feed's manifest
+(`captures/<feed run>.json`, key `synthetic`) or its log:
+
+- `skipped: needs the ... judgment(s)`: the feed's `--steps` does not
+  enable `classify` or `match` (`coShadowClassifierSteps` in the template);
+- `skipped: this run had already taken N s`: the real work ran long. The
+  next run starts it;
+- `skipped: started 2 times and never finished`: two feed runs died inside
+  the exercise. Read those executions' logs for the reason (a timeout, the
+  model's key, Graph), then delete `synthetic/<slug>/` to allow another
+  start;
+- `error: ...`: the exercise raised. The feed's exit code is unaffected.
+  A `ValueError` naming a column means the live tracker's columns changed
+  and the crafted rows no longer fit.
+
+**Fix.** As the cause says. No snapshot is needed that day: an exercise
+uses the newest snapshot there is.
+
+If no report has the line at all and the copy has no `synthetic/` folder,
+the jobs' image predates `phb-co-engine` #28: read the three job
+definitions' image, and build and deploy one from the engine's `main`
+(*The change-order shadow run*, step 3).
+
+### Symptom: an intake attempt `02` or later reads `NOT REPLAYED`
+
+**Cause, on an image before `phb-co-engine` #28.** The note reads *N
+intake file(s) captured, attempt NN needs N*. That instrument replayed a
+resubmission by adding one intake file per run and feeding the newest form
+every time. The engine scrubs a CO again only when its form's bytes
+change, so that replay could never produce an attempt 02. `ZZ FLOW2 PR-03`
+attempts 02 to 04 read this way from 2026-12-02 to 12-07.
+
+**Fix.** Deploy an image with #28. The next collector run takes every such
+record again and replays attempt NN in NN engine runs, run k reading the
+form the laptop kept in attempt k's folder (`Intake Form.xlsx`). Nothing in
+the copy needs deleting.
+
+**Cause, on an image with #28.** The note names a form: *the form the
+laptop scrubbed at attempt 01 was not captured*. An earlier attempt's
+folder holds no `Intake Form.xlsx` in the copy. A transferred CO is the
+usual case: the transfer files that workbook elsewhere.
+
+**Fix.** None in the copy. The attempt cannot be replayed from what was
+captured, and the record says so. It is not a difference between the
+engines.
 
 ### Symptom: the report still lists a FAIL the record says is excluded
 
@@ -16484,8 +17841,14 @@ time - 534 MB on the first night, 803 MB on the last, read back by
 kill prints nothing, so the console log simply stopped after `archive
 readable`. *The nightly backup failed*, below, has how that was read and what
 it was. The fix is in the script and **reaches the job only when the image is
-rebuilt by hand** - *After a change to the script or the image*. Write the
-date of the first execution that wrote a dump here when it has run.
+rebuilt by hand** - *After a change to the script or the image*.
+
+**The first dump was written on 2026-12-04**, by an execution started by hand
+at 20:53 UTC after the image was rebuilt. The scheduled executions of 5, 6 and
+7 December each ended **Succeeded** (read from the job's execution list on
+2026-12-07; the blobs themselves were not listed from that account, so run
+*Did it run last night?* once to see one with your own eyes). **Nothing
+alerts on a failed night.** Somebody has to look.
 
 **How it is checked.** `npm run db:backup:verify` runs the real image end to
 end with nothing in Azure, and CI runs it on every pull request (job *Backup
@@ -16539,8 +17902,9 @@ table, the role was never granted it, `pg_dump` dies on the first table it
 cannot read. A dump as the owner of every object is complete by construction
 and stays complete through every migration, and turning it on is one flag
 rather than a role, a password and a vault secret first. The cost is that the
-job holds a credential that can write; what bounds it is that the image holds
-`pg_dump`, `pg_restore`, `curl` and the script and nothing else, the secret is
+job holds a credential that can write; what bounds it is that the image is
+stock `postgres:17-alpine` plus bash, curl, openssl and the script, with no
+application code in it, the secret is
 a Key Vault reference, and the script never prints it.
 
 **No password is on a command line, anywhere.** The job's `command` is the
@@ -16590,12 +17954,13 @@ at the job.
    ```
 
 2. **In `infra/main.parameters.json`** set `enableDbBackup` to `true`, and set
-   `postgresBackupRetentionDays` to the live value (read it first; 7 on
-   2026-10-21) or to 35 if that is the decision.
+   `postgresBackupRetentionDays` to the live value (read it first; 35 on
+   2026-12-04, and the owner's parameters file carries 35).
 
 3. **Deploy the template** as under *Deploy* in `infra/README.md`: `what-if`
-   first, then `create`, passing `containerImage` (and `cipWorkerImage`, since
-   `enableCipWorker` is on in production) and neither secure parameter.
+   first, then `create`, passing every running image exactly as *Deploy*
+   reads them (`containerImage`, `cipWorkerImage`, `basReportsImage`) and
+   neither secure parameter.
    `what-if` should list a storage account, a blob service, a container, a
    management policy, a role assignment and a job as *Create*, and nothing as
    *Delete*. The job reads `DATABASE-URL` by reference, so the version already
@@ -16910,7 +18275,8 @@ database**: restore into a new database beside it, check it, then switch.
    `scripts/setup-bas-analyze-role.sql`.
 
 2. **Create an empty database to restore into**, with the platform's
-   collation - *The database collation is set explicitly* is why.
+   collation - *The database collation is set explicitly* in
+   `infra/README.md` is why.
 
    ```bash
    # The admin URL, with the password read in rather than typed on the line.
@@ -16945,25 +18311,48 @@ database**: restore into a new database beside it, check it, then switch.
 
 5. **Re-assert the roles' grants on the restored database.** Roles are
    cluster-wide and already exist on the same server; grants are per database
-   and were dropped in step 3. Run `scripts/setup-bas-collector-role.sql` and
-   `scripts/setup-bas-analyze-role.sql` against the restored database, with
-   the roles' **existing** passwords (the scripts rotate what they are given;
-   `BAS-ASK-DATABASE-URL` and the collector's `.env` must keep matching).
+   and were dropped in step 3. Run `scripts/setup-bas-collector-role.sql`
+   against the restored database with **no** `-v pw` (since 2026-11-19 it
+   re-asserts the grants and leaves the password alone), and
+   `scripts/setup-bas-analyze-role.sql` with that role's **existing** password,
+   the one inside `BAS-ASK-DATABASE-URL` (it sets whatever it is given, and the
+   vault secret must keep matching).
 
-6. **Switch.** The app and the CIP worker read `DATABASE-URL`, which names
-   `phb_platform`; the collector on the office PC and the Analyze role name
-   it too. The switch is a rename, so nothing's URL changes:
+6. **Switch.** The switch is a rename, so nothing's URL changes - and a
+   rename is refused while **any** session is open on either database. More
+   things hold `DATABASE-URL` than the web app: the Cost Intelligence and
+   Knowledge Base worker jobs, the Reports scheduler (every quarter hour) and
+   worker, each of those jobs' scalers, the backup job, the collector on the
+   office PC, and the Analyze role.
 
    ```bash
-   # Stop every writer first: scale the app to zero and pause the collector's
-   # scheduled task on the office PC. A rename is refused while a session is
-   # open on either database.
+   # 1. Read the app's live scale first, so it can be put back (1 and 3 on 2026-11-12).
+   az containerapp show -n <baseName>-app -g <resource-group> --query "properties.template.scale.{min:minReplicas,max:maxReplicas}"
+
+   # 2. Stop the writers: the app, and the collector's scheduled task on the office PC.
    az containerapp update -n <baseName>-app -g <resource-group> --min-replicas 0 --max-replicas 0
+
+   # 3. Between two quarter-hour marks, see who is still connected, and end what is left.
+   psql -d postgres -c "SELECT pid, usename, application_name FROM pg_stat_activity WHERE datname IN ('phb_platform','phb_platform_restore')"
+   psql -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('phb_platform','phb_platform_restore') AND pid <> pg_backend_pid()"
+
+   # 4. The rename.
    psql -d postgres -c "ALTER DATABASE phb_platform RENAME TO phb_platform_broken" \
                     -c "ALTER DATABASE phb_platform_restore RENAME TO phb_platform"
-   az containerapp update -n <baseName>-app -g <resource-group> --min-replicas 0 --max-replicas 3
-   # Resume the collector. Keep phb_platform_broken until the next verified nightly dump exists.
+
+   # 5. Put the app back at the scale read in step 1, and resume the collector.
+   az containerapp update -n <baseName>-app -g <resource-group> --min-replicas 1 --max-replicas 3
+   # Keep phb_platform_broken until the next verified nightly dump exists.
    ```
+
+   **This step has never been run against production**; steps 1 to 4 of the
+   restore are what `npm run db:backup:verify` exercises. Two things to
+   expect: Azure may refuse `--max-replicas 0` (its documentation gives 1 as
+   the minimum), in which case stop the app by deactivating its active
+   revision instead (`az containerapp revision list`, then `revision
+   deactivate`, and `revision activate` afterwards); and the scale you set by
+   hand is drift until the parameters file says the same
+   (`appMinReplicas`, `appMaxReplicas`).
 
    **The readings between the dump and the failure are gone** unless the
    JACE still holds them: the collector's first pass against the restored
@@ -17007,7 +18396,8 @@ new one. Files it already published stay in `AI FILES`.
 Projects (one per job number) and the equipment from each project's mechanical
 schedule. A project is verified once: its verification date, step 7 signoff and
 transmittal are on the project, and each unit's results are on its own row.
-Everything is typed in here, so the platform is the only copy. Code:
+Everything is typed in here or brought in by one of the two imports, and an
+uploaded PDF is never kept, so the platform is the only copy. Code:
 `lib/modules/freeze-protection/`; tables `fp_projects` and `fp_equipment`.
 
 **History is the audit log.** Every write leaves an `fp.*` audit row with the
@@ -17028,8 +18418,16 @@ already a project.*
 so `26-104a` and `26-104A` are the same job.
 
 **Fix.** Open the existing project from the picker. If it is a mistaken
-duplicate, Admin → Audit, filter on *Freeze Protection project created*, shows
-who made each and when.
+duplicate, who made each and when is in the audit rows. The Admin → Audit
+screen does not list them (it shows account and access events only), so read
+them with SQL:
+
+```sql
+SELECT a.occurred_at, e.email, a.metadata->>'jobNumber' AS job_number
+FROM audit_events a LEFT JOIN employees e ON e.id = a.actor_employee_id
+WHERE a.action = 'fp.project_created'
+ORDER BY 1 DESC;
+```
 
 ## A unit cannot be added or renamed: "This project already has a unit named …"
 
@@ -17051,13 +18449,15 @@ verification* or *You recorded results in this verification.*
 the person who carried out the verification. The platform records the signed-in
 employee, never a typed name, so it can check. It refuses the person who marked
 it completed (also enforced by `fp_projects_reviewer_not_completer`), and anyone
-with an `fp.result_updated` audit row on the project, at any time. Fixing a
+with an `fp.result_updated` audit row on the project, at any time. Importing a
+filled verification form that carries answers writes those rows under the
+importer's name, so it counts as recording results. Fixing a
 unit's name, type, area served, coil or notes is not recording a result and does
 not count.
 
-**Fix.** Another engineer signs. If the wrong person marked it completed, they
-remove their completion (which also removes any review) and the right person
-marks it.
+**Fix.** Another engineer signs. If the wrong person marked it completed,
+anyone with the module removes the completion (which also removes any review)
+and the right person marks it.
 
 ## A report says "Changed after review"
 
@@ -17070,8 +18470,10 @@ transmittal and project renames do not count. The procedure requires a new
 review after any later change.
 
 **Fix.** Review again: remove the review signature, then a different engineer
-signs. The unit's History, or Admin → Audit filtered to Freeze Protection,
-shows what changed and who changed it.
+signs. The unit's History shows what changed and who changed it. For the
+whole project, read the `fp.%` audit rows with SQL (*The audit log screen does
+not show a mail send, a BAS question or a profile change* has the query
+shape); the Admin → Audit screen does not list them.
 
 ## The equipment schedule import (2026-11-03)
 
@@ -17137,6 +18539,12 @@ than the table text, outside the title block on the right edge of the sheet.
 with text, or ask the engineer of record for one. Otherwise add the units by
 hand.
 
+**Three more refusals at the same step**, each worded on screen: the file is
+over 40 MB (*Upload only the schedule sheets*), it has more than 60 pages, or
+it is not a PDF or cannot be read as one. Cut the upload down to the schedule
+sheets; the limits are `MAX_PDF_BYTES` and `MAX_PAGES` in
+`lib/modules/freeze-protection/import/pdf.ts`.
+
 ## The import left units out
 
 **Symptom.** The summary says some units were left out, or a schedule warns
@@ -17164,8 +18572,11 @@ are not already in the list.
 service's reason.
 
 **Cause.** That schedule's Claude call failed (the service was down or rate
-limited, 502) or the schedule was too long for one answer (422). Other
-schedules are not affected.
+limited, or its answer could not be parsed, 502), the model declined to read
+it, or the schedule was too long for one answer (both 422). Other
+schedules are not affected. **If every schedule fails with *The model service
+rejected the API key*,** the key is the problem, not the schedules: *The
+import says "Schedule import is not set up"* has where it lives.
 
 **Fix.** Run the import again later; units already added are skipped. A
 schedule that is always too long: add its units by hand.
@@ -17207,7 +18618,7 @@ an older or newer `fp-build-form.py`.
 
 **Fix.** Save the filled form itself and upload that file. For the wrong job,
 upload it on the right project or clear the job number on the form. For an old
-version, download **Blank form** again and copy the answers across.
+version, download the form again (**Template**, in the header) and copy the answers across.
 
 ## The form import says some answers differ
 

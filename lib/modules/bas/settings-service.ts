@@ -76,6 +76,8 @@ import type {
 } from "./types";
 import { toHorizonState } from "./types";
 import { toRollRisk } from "./service";
+import { HEALTH_AS_SHOWN } from "./shown-risk";
+import { STOPPED_REASONS, isStoppedReason } from "./stopped-points";
 import { judgePlausibility, type PlausibilityRow } from "./plausibility";
 import { autoAssignStation } from "./auto-assign";
 import {
@@ -148,6 +150,7 @@ interface StationRow {
   auto_assigned: bigint;
   need_decision: bigint;
   hidden_duplicates: bigint;
+  hidden_stopped: bigint;
   assumed_capacity: number;
   history_unknown: bigint;
   /** Username and timestamp only. The ciphertext column is never selected. */
@@ -194,6 +197,7 @@ function toStation(row: StationRow, renamedPairs = 0): SettingsStation {
     autoAssigned: Number(row.auto_assigned),
     needDecision: Number(row.need_decision),
     hiddenDuplicates: Number(row.hidden_duplicates),
+    hiddenStopped: Number(row.hidden_stopped),
     assumedCapacity: row.assumed_capacity,
     historyUnknown: Number(row.history_unknown),
     lastSeenAt: row.last_seen_at?.toISOString() ?? null,
@@ -462,13 +466,18 @@ export async function getBasSettingsTree(
         (SELECT count(*) FROM bas_points x
           WHERE x.station_id = st.station_id AND x.is_active AND NOT x.is_visible
             AND x.hidden_reason = 'duplicate_copy')           AS hidden_duplicates,
+        -- Histories the platform hid because they stopped, or are empty, at
+        -- the station (2026-12-07). The same kind of joinless count.
+        (SELECT count(*) FROM bas_points x
+          WHERE x.station_id = st.station_id AND x.is_active AND NOT x.is_visible
+            AND x.hidden_reason IN (${Prisma.join([...STOPPED_REASONS])})) AS hidden_stopped,
         -- The capacity assumed where none is entered, and the points whose
         -- history size still cannot be worked out (2026-11-20): the Projects
         -- card's muted count, by the card's own predicate, per station.
         st.assumed_capacity,
-        (SELECT count(*) FROM bas_v_collection_health hx
+        (SELECT count(*) FROM ${HEALTH_AS_SHOWN} hx
           WHERE hx.station_id = st.station_id AND hx.is_active
-            AND hx.roll_risk = 'roll_horizon_unknown')        AS history_unknown,
+            AND hx.shown_risk = 'roll_horizon_unknown')       AS history_unknown,
         -- The username and when it moved. password_ciphertext and key_version
         -- are NOT in this list and must never be: a column that is never
         -- selected cannot be leaked by a later change to the serialiser.
@@ -660,6 +669,8 @@ interface PointListRow extends PlausibilityRow {
   assignment_source: string | null;
   hidden_source: string | null;
   hidden_reason: string | null;
+  /** The newest reading a stopped point was hidden on (2026-12-07). */
+  stopped_since: Date | null;
   /** The live point a hidden copy reads (2026-11-23): its id, decoded name and station. */
   duplicate_of: bigint | null;
   duplicate_of_name: string | null;
@@ -677,7 +688,8 @@ interface PointListRow extends PlausibilityRow {
   capacity_source: string | null;
   effective_interval_s: number | null;
   interval_source: string | null;
-  roll_risk: string | null;
+  /** From HEALTH_AS_SHOWN: the view's risk, or the stopped / empty status. */
+  shown_risk: string | null;
 }
 
 const COMPLETENESS_VALUES: readonly Completeness[] = [
@@ -723,7 +735,7 @@ function toPoint(row: PointListRow, suggestion: PointSuggestion | null): Setting
       intervalSource:
         row.interval_source === "entered" || row.interval_source === "measured" ? row.interval_source : null,
     },
-    rollRisk: row.roll_risk === null ? null : toRollRisk(row.roll_risk),
+    rollRisk: row.shown_risk === null ? null : toRollRisk(row.shown_risk),
     lastRecordAt: row.last_record_ts?.toISOString() ?? null,
     visible: row.is_visible,
     // The same judge Collection Health uses, over the same facts, so the two
@@ -734,7 +746,9 @@ function toPoint(row: PointListRow, suggestion: PointSuggestion | null): Setting
     needsDecision: pointNeedsDecision({ collected: row.is_active, pointRole: row.point_role }),
     // The CHECKs close both sets; the guards are for the type.
     hiddenSource: isAssignmentSource(row.hidden_source) ? row.hidden_source : null,
-    hiddenReason: row.hidden_reason === "duplicate_copy" ? "duplicate_copy" : null,
+    hiddenReason:
+      row.hidden_reason === "duplicate_copy" || isStoppedReason(row.hidden_reason) ? row.hidden_reason : null,
+    stoppedSince: row.stopped_since?.toISOString() ?? null,
     duplicateOf:
       row.duplicate_of === null || row.duplicate_of_name === null || row.duplicate_of_station_id === null
         ? null
@@ -793,6 +807,7 @@ export async function getStationPoints(
         p.assignment_source,
         p.hidden_source,
         p.hidden_reason,
+        p.stopped_since,
         p.duplicate_of,
         dq.niagara_history_name AS duplicate_of_name,
         dq.station_id           AS duplicate_of_station_id,
@@ -807,7 +822,7 @@ export async function getStationPoints(
         h.capacity_source,
         h.effective_interval_s,
         h.interval_source,
-        h.roll_risk,
+        h.shown_risk,
         -- For the value-plausibility judge (lib/modules/bas/plausibility.ts):
         -- the role's kind and setpoint flag word the not-checked reason, the
         -- interval decides interval-versus-change-of-value, and the last
@@ -833,7 +848,9 @@ export async function getStationPoints(
       LEFT JOIN bas_stations         dst ON dst.station_id  = dq.station_id
       -- The horizon in its three states, from the one place that decides them.
       -- Cheap: the view reads checkpoints, never bas_readings.
-      LEFT JOIN bas_v_collection_health h ON h.point_id    = p.point_id
+      -- As the screens read it: the stopped / empty status in place of the
+      -- view's own risk (lib/modules/bas/shown-risk.ts).
+      LEFT JOIN ${HEALTH_AS_SHOWN} h ON h.point_id    = p.point_id
       -- The flat facts, LEFT and LATERAL: NULL for every point the role says
       -- not to check, four index probes for each that it does.
       ${plausibilityLateral(Prisma.sql`p`, Prisma.sql`pr`)}
@@ -1076,10 +1093,17 @@ export async function setBasPointVisibility(
   await prisma.$transaction(async (tx) => {
     await tx.basPoint.update({
       where: { pointId },
-      // A person's change is 'manual' (2026-11-23): the duplicate step never
-      // writes it again, hidden or shown. Unhiding a copy the platform hid
-      // clears why it was hidden, which the CHECK requires.
-      data: { isVisible: input.visible, hiddenSource: "manual", hiddenReason: null, duplicateOfId: null },
+      // A person's change is 'manual' (2026-11-23): no automatic step ever
+      // writes it again, hidden or shown. Unhiding a point the platform hid
+      // clears why it was hidden - and, for a stopped history, the date -
+      // which the CHECKs require.
+      data: {
+        isVisible: input.visible,
+        hiddenSource: "manual",
+        hiddenReason: null,
+        duplicateOfId: null,
+        stoppedSince: null,
+      },
     });
 
     await writeAuditEvent(tx, {
@@ -1096,6 +1120,8 @@ export async function setBasPointVisibility(
         collected: point.is_active,
         // Unhiding a dead copy the platform hid (2026-11-23) says so.
         ...(point.hidden_reason === "duplicate_copy" ? { wasDuplicateCopy: true } : {}),
+        // Unhiding a history the platform hid as stopped or empty (2026-12-07) says which.
+        ...(isStoppedReason(point.hidden_reason) ? { wasHiddenAs: point.hidden_reason } : {}),
       },
     });
   });
@@ -1161,7 +1187,13 @@ export async function bulkSetPointVisibility(
           where: { pointId: { in: toChange.map((row) => row.point_id) } },
           // Never isActive: hiding does not stop collection. A person's
           // change is 'manual' (2026-11-23), and clears why the platform hid it.
-          data: { isVisible: input.visible, hiddenSource: "manual", hiddenReason: null, duplicateOfId: null },
+          data: {
+            isVisible: input.visible,
+            hiddenSource: "manual",
+            hiddenReason: null,
+            duplicateOfId: null,
+            stoppedSince: null,
+          },
         });
         for (const row of toChange) {
           await writeAuditEvent(tx, {
@@ -1176,6 +1208,7 @@ export async function bulkSetPointVisibility(
               visible: input.visible,
               collected: row.is_active,
               ...(row.hidden_reason === "duplicate_copy" ? { wasDuplicateCopy: true } : {}),
+              ...(isStoppedReason(row.hidden_reason) ? { wasHiddenAs: row.hidden_reason } : {}),
               viaBulk: true,
               selectionSize: rows.length,
             },
@@ -2029,7 +2062,9 @@ export async function runAssignmentNow(viewer: Viewer, stationIdText: string): P
   const { stationId } = await loadScopedStation(viewer, stationIdText);
   const result = await autoAssignStation(stationId, { kind: "run_now", actorEmployeeId: viewer.id });
   // A role and a hidden point both change the Analyze catalogue.
-  if (result.pointsAssigned + result.duplicatesHidden + result.duplicatesShown > 0) resetSchemaContextCache();
+  if (result.pointsAssigned + result.duplicatesHidden + result.duplicatesShown + result.stoppedHidden + result.stoppedShown > 0) {
+    resetSchemaContextCache();
+  }
   return result;
 }
 

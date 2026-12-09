@@ -46,14 +46,33 @@ export type RollRisk =
   | "short_horizon"
   | "buffer_not_full"
   | "roll_horizon_unknown"
-  | "never_collected";
+  | "never_collected"
+  /**
+   * Not the view's (2026-12-07). The platform's own reading of a point it has
+   * hidden because its history stopped, or is empty, at the station - in place
+   * of the view's `data_lost` / `never_collected`, and only while the fact
+   * still holds. See lib/modules/bas/shown-risk.ts and STOPPED_ROLL_RISKS.
+   */
+  | "stopped_at_station"
+  | "empty_at_station";
 
 /**
  * THE ONE DEFINITION OF "AT RISK". Worst first.
  *
- * Every risk except `ok` and `buffer_not_full`. `buffer_not_full` is absent on
- * purpose: a buffer below capacity has overwritten nothing, and counting it
- * would be the 2026-09-18 defect again.
+ * Every risk except `ok`, `buffer_not_full` and the two stopped states.
+ * `buffer_not_full` is absent on purpose: a buffer below capacity has
+ * overwritten nothing, and counting it would be the 2026-09-18 defect again.
+ *
+ * `stopped_at_station` and `empty_at_station` are absent on purpose too
+ * (2026-12-07): the station is answering for the history and has nothing
+ * newer, so nothing is being lost. Thirteen CEI points whose trends stopped in
+ * January stood in this figure as `data_lost` for a loss that was not
+ * happening. They are their own count, STOPPED_ROLL_RISKS, on their own line,
+ * and the list they left is still the only definition of at risk. A point
+ * reads as stopped only when the platform's pass has marked it AND its newest
+ * record is still the one it was marked on (lib/modules/bas/shown-risk.ts -
+ * the one place the view's risk is replaced); the moment a reading arrives it
+ * reads as whatever the view says again, at risk included.
  *
  * Everything that answers "is this point at risk" answers it from here, and
  * from nowhere else: the tile's total (`atRiskCount`), its breakdown
@@ -91,6 +110,23 @@ export const AT_RISK_ROLL_RISKS: readonly RollRisk[] = [
  * seen, no interval entered or measured, and no count from the station.
  */
 export const HISTORY_UNKNOWN_RISK: RollRisk = "roll_horizon_unknown";
+
+/**
+ * A history that stopped, or is empty, at the station (2026-12-07). Never in
+ * AT_RISK_ROLL_RISKS, never `ok`: its own line, "N points stopped at the
+ * station". The definition is lib/modules/bas/stopped-points.ts.
+ */
+export const STOPPED_ROLL_RISKS: readonly RollRisk[] = ["stopped_at_station", "empty_at_station"];
+
+/** Is this point stopped or empty at the station, as the screens read it? */
+export function isStoppedAtStation(risk: RollRisk): boolean {
+  return STOPPED_ROLL_RISKS.includes(risk);
+}
+
+/** The count on that line, from per-state counts. */
+export function stoppedAtStationCount(counts: Record<RollRisk, number>): number {
+  return STOPPED_ROLL_RISKS.reduce((sum, risk) => sum + counts[risk], 0);
+}
 
 /** Is this point at risk of data loss? The one predicate; see AT_RISK_ROLL_RISKS. */
 export function isAtRisk(risk: RollRisk): boolean {
@@ -255,6 +291,13 @@ export interface CollectionHealthTotals {
   pointsHistoryUnknown: number;
   /** The composition of `pointsAtRisk`, so a total of 3 is never ambiguous. */
   riskCounts: Record<RollRisk, number>;
+  /**
+   * Active points whose history stopped, or is empty, at the station
+   * (STOPPED_ROLL_RISKS, 2026-12-07). NOT in `pointsAtRisk`: the station
+   * answers for them and has nothing newer. `CollectionHealth.stopped` names
+   * each one.
+   */
+  pointsStoppedAtStation: number;
   /**
    * Active points hidden from the browsing screens (B8.3). They are INSIDE
    * `activePoints`, inside `pointsAtRisk` and inside every completeness
@@ -450,6 +493,23 @@ export interface VanishedPoint {
   lastReadingAt: string | null;
 }
 
+/**
+ * A collected point whose history stopped, or is empty, at the station
+ * (2026-12-07). Listed by name under "N points stopped at the station",
+ * because the fix - restart the trend, or delete the history - is on the
+ * station and needs the name.
+ */
+export interface StoppedPoint {
+  pointId: string;
+  pointName: string;
+  siteName: string;
+  stationName: string;
+  /** `stopped`: it has readings and they ended. `empty`: it never had one. */
+  kind: "stopped" | "empty";
+  /** ISO 8601 UTC of its newest reading; `null` for an empty history. */
+  since: string | null;
+}
+
 export interface IngestRunRow {
   runId: string;
   startedAt: string;
@@ -630,6 +690,12 @@ export interface CollectionHealth {
    * an empty list is a claim the screen makes out loud - see VanishedCard.
    */
   vanished: VanishedPoint[];
+  /**
+   * Every collected point in scope whose history stopped, or is empty, at
+   * the station (2026-12-07). Hidden automatically, so absent from the
+   * per-point table; named here.
+   */
+  stopped: StoppedPoint[];
   /**
    * The value-plausibility check (2026-09-28): which points in scope were
    * judged, which were not and why, and every point whose value has stopped
@@ -1230,6 +1296,12 @@ export interface SettingsStation {
    */
   hiddenDuplicates: number;
   /**
+   * Collected points the platform hid because their history stopped, or is
+   * empty, at the station (hidden_reason 'stopped_at_station' /
+   * 'empty_at_station', 2026-12-07). Not the points a person hid.
+   */
+  hiddenStopped: number;
+  /**
    * Pairs of points the renamed-history rule proposes on this station
    * (2026-12-02, lib/modules/bas/renamed-points.ts): one no longer reported,
    * one first seen after it with the same name or the same equipment and
@@ -1319,6 +1391,13 @@ export interface StationAssignment {
    */
   duplicatesHidden: number;
   duplicatesShown: number;
+  /**
+   * The stopped-at-the-station step (2026-12-07): points on this station it
+   * hid because their history stopped or is empty at the station, and points
+   * it showed again because a new reading arrived.
+   */
+  stoppedHidden: number;
+  stoppedShown: number;
 }
 
 /** One weekday's occupied hours, HH:MM in the building's zone (Reports, Phase 2). */
@@ -1635,8 +1714,13 @@ export interface SettingsPoint {
    * 'manual' a person, null nobody. Unhide on the list makes it 'manual'.
    */
   hiddenSource: HiddenSource | null;
-  /** 'duplicate_copy' while the platform has it hidden as a copy; else null. */
-  hiddenReason: "duplicate_copy" | null;
+  /**
+   * Why the platform has it hidden, while it does: a dead copy, or a history
+   * that stopped or is empty at the station (2026-12-07). Else null.
+   */
+  hiddenReason: "duplicate_copy" | "stopped_at_station" | "empty_at_station" | null;
+  /** ISO 8601 UTC of the newest reading a stopped point was hidden on; else null. */
+  stoppedSince: string | null;
   /** The live point it is a copy of, while hiddenReason says so. */
   duplicateOf: DuplicateOfPoint | null;
 }

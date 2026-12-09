@@ -1,6 +1,10 @@
 # PHB Internal Platform
 
-Read this file before every task. It is short on purpose. Detail lives in `docs/`.
+Read this file before every task: everything down to *Current state*, and
+*Working rules* and *Reference docs* at the end. *Current state*, in between,
+is a dated log of what was built and why, and it is long; search it for the
+thing you are about to touch instead of reading it through. Detail lives in
+`docs/`, and `README.md` has the map of every document.
 
 ---
 
@@ -13,13 +17,16 @@ multiple internal systems as modules, admin-controlled access per employee.
 Microsoft 365 mailbox and automation pipeline that already works. We are building
 *around* that system, not rebuilding it. **BAS** (building automation) is module
 #2. **Cost Intelligence** is module #3, in progress, built by Karthik
-(`krachamolla@phb1899.com`) in this repository. **Freeze Protection**
+(`krachamolla@phb1899.com`) in this repository. **Knowledge Base** is module
+#4, also Karthik's. **Freeze Protection**
 (`freeze-protection`) is module #5, built by Karthik: each job's equipment
 schedule and its one freeze protection verification.
 
 Two people now work in this repo. `DEVELOPER-SETUP.md` is how a new developer
-gets running; `PLATFORM-CONTEXT.md` is the contract a new module satisfies.
-Neither restates the other, and neither restates `runbook.md`.
+gets running; `PLATFORM-CONTEXT.md` is the contract a new module satisfies;
+`ARCHITECTURE.md` is how the pieces fit (request flow, jobs, identities,
+deploys); `docs/14-adding-a-feature.md` is the path a change takes from a
+branch to production. None restates another, and none restates `runbook.md`.
 
 The platform is an **additional** client for change-order work. Outlook remains a
 fully working path forever. Never build anything the platform is the sole route to.
@@ -253,8 +260,11 @@ the `PRODUCTION_DATABASE_URL` **secret** is set, and the `production`
 **environment** exists with no protection rules. `AZURE_CLIENT_ID` was filled in
 on 2026-09-16, so the deploy job's `if:` guard now passes and **a merge to
 `main` runs a real production deploy** — image build, database migration,
-revision rollout — against a container app that still holds the placeholder
-image. Whether that is currently gated is the platform owner's decision; check
+revision rollout. **The Deploy workflow does not wait for CI**: a commit that
+reaches `main` with failing tests is deployed all the same, which happened
+once, on 2026-11-05 (`runbook.md` → *CI is red on `main` and production is
+running that commit*). Whether deploys are currently gated is the platform
+owner's decision; check
 the repository variables and the `production` environment before merging rather
 than assuming either state.
 
@@ -423,7 +433,8 @@ competing content, and a vendor's own email is competing content. See
 comments in `app/globals.css`, which are the authority on any colour value.
 
 **Phase 12 Parts A, B, C and D complete — Part D's six steps landed
-2026-10-28/29; Part E not started.** The change-order engine —
+2026-10-28/29; Part E is built and its shadow window is running (its own
+entry, below).** The change-order engine —
 `run_workflow.py`, ~196 KB, which had no version control at all — is now a
 repository, `phb-co-engine`, with the first commit verified byte-identical to
 the SharePoint copy. `docs/12-ai-layer-inventory.md` is the inventory every
@@ -462,15 +473,15 @@ halves read different intakes (run 4). **`docs/phase-12-part-c-verification.md`
 is the record** — the bar, the five runs, what the result proves, what it
 does not (no PDF rendering in the image, the later gates, flow triggering,
 concurrency, speed at volume: the Graph half is about twenty times slower per
-CO), and what was kept and deleted; `docs/phase-12-part-c-plan.md` is the
-reasoning run by run. Two guards later parts inherit: the file-access scan
+CO), and what was kept and deleted, with the reasoning run by run (the
+Part C plan was retired into it on 2026-12-07). Two guards later parts inherit: the file-access scan
 in `phb-co-engine` reads references with aliases resolved, and
 `tests/test_no_fs_bypass_runtime.py` replays the fixture COs with the engine
 forbidden to touch its tree. The job and the scratch copy were deleted on
 2026-10-28; the verification record says how to recreate both.
 
 **The two before-cutover items, both decided yes and both CLOSED on
-2026-10-28 (the plan doc's *Before cutover* sections):**
+2026-10-28 (the verification record's two *Before cutover* sections):**
 
 1. **The intake-selection rule — done, in the repository** (merged).
    `_find_intake_json` takes the newest `intake_*.json` by the creation time
@@ -560,6 +571,26 @@ explained as *the laptop-side record is not classifier output, with
 evidence* - first used to exclude `ZZ-PMTEST-0001` and `ZZ FIX2 DT-01`,
 which the reports still print. As of 2026-12-04 there is no day one yet.
 `WINDOW.md`'s day count knows neither rule; the record is the count.
+**Amended by the owner on 2026-12-07 (plan § 14c): the floor is four
+counted weekdays, ending Thursday 2026-12-10**, for the calendar before
+the owner's departure, giving up one quiet day; and the other exit
+conditions have a deadline - by Thursday's 23:00 UTC report every path
+observed or exercised synthetically, no STOP, every FAIL explained, or
+that condition and not the calendar decides the close. **Day one was
+2026-12-07.** Read that day, three paths were uncovered and the report's
+table was wrong in four places; `phb-co-engine` #28 carries the two
+`ZZSHADOW` exercises (near-duplicate keys, a duplicate CO Key), the replay
+of a resubmission with the form the laptop kept at each attempt (the
+engine re-scrubs on the form's bytes, not on a new intake file), and the
+collector's corrections. **Merged, built and deployed the same day as
+`part-e-shadow-ab9c3a3`, and by that day's 23:00 UTC report every path
+was observed or exercised**: both exercises held three runs of three and
+the chain replayed EQUIVALENT through Graph. The record's *Week 2* has
+each run and what it does not show; the count stood at one of four that
+evening and **two of four after Tuesday 2026-12-08**, a day with no new
+item, the laptop's two runs each after a snapshot, and `CCHMC 18` scrubbed
+by the laptop and replayed EQUIVALENT.
+`runbook.md` → *The synthetic exercises*.
 
 **Two findings from cutover prep, 2026-11-02, both true today.** (1) The
 `phb-co-engine` image never carried `infra/`: the three shadow jobs in the
@@ -1253,8 +1284,10 @@ modules are billed, rate-limited and revoked independently. Name in
 Key Vault `CO-ANTHROPIC-API-KEY` behind `coAnthropicApiKeyInKeyVault` - the
 fourth hand-set secret, same shape as the other three; the secret exists in
 the production vault, parked, and `coAnthropicApiKeyInKeyVault` stays false.
-**Nothing reads it yet**: no change-order code in this repo or in `phb-co-engine` creates an
-Anthropic client today, and Phase 12 Part D is where it will be used. The rule
+**Nothing in this repository reads it**: the web app makes no change-order
+model call. Since 2026-10-29 the classifier in `phb-co-engine` does, as the
+classify and shadow-feed jobs (deployed 2026-12-01), which carry their own
+reference to the secret; do not delete it as unused. The rule
 that matters: `ANTHROPIC_API_KEY` is the SDK's default name, so a client built
 without an explicit `apiKey` runs on the BAS key silently - the CO reader never
 falls back to it and `tests/anthropic-key-per-module.test.ts` walks both module
@@ -1349,8 +1382,9 @@ item folder anywhere, which is why the email comes from the mailbox and why
 **Request 5 complete, 2026-11-30:** the federated credential (added
 2026-11-19, subject `phbplat-prod-identity`) and the folder grant are both
 confirmed live - as the app, read 200, write 403, parent 404 - and the three
-template parameters are in the owner's parameters file, **not yet
-deployed**; the tab goes live at the next template deployment.
+template parameters are in the owner's parameters file. **The three
+variables were read, non-empty, on the running app on 2026-12-07**; nobody has
+yet recorded opening the tab in production.
 `docs/needs-review-verification.md`.
 **The two secure template parameters are optional, and omitted means unchanged
 (2026-10-21).** `postgresAdminPassword` and `authSecret` in `infra/main.bicep`
@@ -1415,6 +1449,8 @@ runbook's command, and runs in CI (job `db-backup-image`). Live on
 2026-12-04: point-in-time retention reads **35 days** (the template default
 is still 7; the owner's parameters file carries 35), and the dump must fit
 the job's 2 GiB of temporary disk - raise the job's CPU before it does not.
+**First dump written 2026-12-04** (an execution started by hand); the
+scheduled nights of 5, 6 and 7 December ended Succeeded.
 Still true until the Phase 13 alerts are deployed (below): nothing alerts on
 a failed night. `runbook.md` → *The nightly
 backup failed*, *After a change to the script or the image*, *Restoring from
@@ -2336,6 +2372,48 @@ Building Automation** (`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`) and
 `WHY-ITS-BUILT-THIS-WAY.md` § 105; `runbook.md` → *A user says Collection
 Health is missing*; `tests/bas-collection-health-admin-only.test.tsx`.
 
+**A history that stopped at the station is its own status, hidden
+automatically, and not counted at risk (2026-12-07).** For CEI's thirteen
+points with a newest reading from 5-8 January 2026, each with a measured
+buffer and a station still answering for it. The scheduler's point pass,
+after the duplicate step, runs `lib/modules/bas/auto-hide-stopped.ts` (the
+rules alone, with every number, in `lib/modules/bas/stopped-points.ts`): a
+collected point is **stopped** when its newest reading is over 30 days old,
+its roll horizon is **measured** and the silence is at least 20 of them, and
+**the collector recorded that the station answered for that history within
+24 hours** - the point's own attempt `ok`, a station count, nothing newer on
+the station, and the station's latest finished pass `ok` or `partial`. *Not
+full yet* and *Unknown* never qualify (a quiet alarm is not stopped); a
+sensor writing one value for ever is recording and stays the stuck-value
+check's; **nothing qualifies on a station whose passes are failing**. A
+history listed over 30 days with no record and a station count of zero is
+**empty**. The point is hidden - `hidden_source 'auto'`, `hidden_reason
+'stopped_at_station'` / `'empty_at_station'`, new column
+`bas_points.stopped_since` = the checkpoint's newest record, copied in SQL -
+audited (`bas.point_auto_hidden`, with the numbers and the collector's
+evidence), and shown again by the pass when a newer reading arrives
+(`bas.point_auto_shown`, `reason: "new_reading"`). Role and equipment are not
+touched. **A person's show or hide stamps `'manual'` and the step never
+writes that point again** - refused in the candidate query, the rule and each
+`UPDATE`. **The two statuses are not in `AT_RISK_ROLL_RISKS`**: what a screen
+shows is `shown_risk` from ONE relation, `HEALTH_AS_SHOWN`
+(`lib/modules/bas/shown-risk.ts`), which holds the status only while the
+checkpoint's newest record still equals `stopped_since`; **no service reads
+the view's `roll_risk` directly**, held by `tests/bas-at-risk-predicate.test.ts`.
+**The `bas_v_*` views are unchanged** - Grafana and `healthcheck.py` still say
+`data_lost`. Collection Health: *N points stopped at the station* under the
+at-risk figure, with the list; out of the reporting ratio and the headroom
+badge. Settings → General: *N hidden: stopped at the station*; the Points
+list's *Hidden: stopped at the station (N)*, each with Unhide - which makes
+the point the person's, *Data lost* and at risk again. Reports: counted in
+the Point Inventory's existing hidden-points line. Migration
+`20261207140000_bas_auto_hide_stopped_points` is one column and two CHECKs;
+**neither role script needs a re-run** (table-level grants). Dry run on
+production, read-only as `bas_analyze`: exactly the thirteen; CEI_AHU_7's six
+never-collected histories qualify as empty from 2026-12-20.
+`WHY-ITS-BUILT-THIS-WAY.md` § 106; `runbook.md` → *A point was hidden
+automatically and should not have been*; `tests/bas-stopped-points.test.tsx`.
+
 **Phase 13 Parts B and C - the alerts: built 2026-11-02, brought up to
 `main` 2026-12-08, not deployed, no rule has fired.** Part A's schedule
 mechanism was delivered by Part E's E5 (the three shadow jobs); this is the
@@ -2473,11 +2551,14 @@ well it is written.
 
 | File | Contents | Who it is for |
 |---|---|---|
+| `README.md` | **The map.** What this is, every other document and when to read it, and the fifteen-minute local setup | Anyone, first |
+| `ARCHITECTURE.md` | **How the pieces fit.** How a request flows, the code map, every job and its schedule, the change-order pipeline, every Entra app and what it may touch, how code reaches production, what nothing watches. Diagrams in Mermaid | Someone about to debug or extend it |
 | `DEVELOPER-SETUP.md` | **Start here if you are a new developer.** Installs, databases, `.env.local`, seeds, first test run — and the things that bite before they bite | Someone about to write code |
 | `PLATFORM-CONTEXT.md` | **Read before designing a module.** What the platform already provides, the four-part integration contract, and the seven decisions a module makes for itself | Someone about to design one |
 | `HANDOVER.md` | **Start here if you are inheriting this.** What this is, what must not break, what will fail and when, what to do first | Whoever owns it after December 2026 |
-| `WHY-ITS-BUILT-THIS-WAY.md` | **Read before changing something.** 49 decisions, why each was made, and what breaks if you undo it | Anyone changing existing behaviour |
-| `runbook.md` | Failure modes, recovery, what expires and when | Anyone with a broken thing |
+| `WHY-ITS-BUILT-THIS-WAY.md` | **Read before changing something.** More than a hundred decisions, why each was made, and what breaks if you undo it. Section numbers have collided in merges; cite number and title | Anyone changing existing behaviour |
+| `runbook.md` | Failure modes, recovery, what expires and when. Its first pages say how to use it, who can fix what, and what to do in the first ten minutes of a production problem | Anyone with a broken thing |
+| `TODO.md` | Open work on Cost Intelligence, Knowledge Base, Freeze Protection, Wire Sheets and Admin → Usage, written by Karthik on 2026-12-03 | Whoever picks those modules up |
 
 Setup instructions live in `DEVELOPER-SETUP.md` and the per-variable detail lives
 in `runbook.md` → *Filling in `.env.local` on a new machine*. Do not restate
@@ -2493,6 +2574,7 @@ either anywhere else — point at them.
 | `docs/04-auth-and-permissions.md` | Login rules, authorization contract, admin security |
 | `docs/05-database-and-sources.md` | Schema ownership, migration vs seed, source of truth |
 | `docs/06-roadmap.md` | Phases 1–14 |
+| `docs/PHASE-1.md`, `docs/PHASE-4.md` to `docs/PHASE-13.md` | **The phase specifications as issued**, one file per phase (1 and 4 to 13; phases 2 and 3 never had one). History: what each phase was asked to do. What was actually built is in this file and the verification records |
 | `docs/PHASE-14.md` | **The cutover checklist — the one list for cutover day.** Every item any document says must happen at, before or after the cloud engine takes over, with its source; first the cutover diff (the intake rule, the by-name refusal, the Bid Tracker write, the timezone stamps), then prompts, schedule, rollback, and where the documents disagree |
 | `docs/07-conventions.md` | Code, API, errors, logging, secrets, environments |
 | `docs/08-bas-and-niagara.md` | **BAS: why the module is shaped this way** — Niagara, oBIX, the roll horizon, headroom |
@@ -2501,8 +2583,13 @@ either anywhere else — point at them.
 | `docs/11-analyze-voice.md` | **The canonical spec for every sentence Analyze shows a person** — answers, clarifying questions, no-data and error text. The team's voice guideline, verbatim, adopted 2026-10-13; the summariser and planner rules in `lib/modules/bas/analyze/planner.ts` implement it |
 | `docs/KB-P0-P1.md` | **Knowledge Base: decisions, scope, the index schema, the phase plan** and the access still to request |
 | `docs/12-ai-layer-inventory.md` | **Phase 12: what the change-order engine reads, writes and decides.** The input to every later part |
+| `docs/14-adding-a-feature.md` | **Read before changing anything.** The path of one change from a branch to production: where code goes, schema and migrations, routes and guards, screens, audit, a new variable or secret, tests, the guard tests that will stop you, and the branch, pull request and merge rules |
+| `docs/15-freeze-protection.md` | **Freeze Protection, the module:** what it does, its routes, tables, rules, imports, audit actions and tests |
 | `docs/13-needs-review.md` | **The `_needs_review` folder, in plain language:** what a note is, why items land there, the routine for working one, and the 2026-10-21 flow fix. The reference the Needs Review tab is built against |
 | `docs/needs-review-verification.md` | **The Needs Review tab's access, checked live:** the federated credential read from Entra, the folder grant proven as the app on 2026-11-30 (read 200, write 403, parent 404, with request ids), the parameter values, and what is left to check after the deployment |
+| `docs/testing-blind-spots.md` | Claims the test suite can check only by reading source text: for each, why it cannot be provoked and what would turn it into a real test |
+| `docs/BAS-B5.md`, `docs/B7_settings_and_hierarchy_plan.md`, `docs/B8_point_management_plan.md` | Building Automation plans as issued: the Analyze tab, Settings and the hierarchy, point management |
+| `docs/bas-b5-verification.md` | The Analyze tab's verification record, results pasted verbatim |
 | `docs/DESIGN-BRIEF.md` | The redesign brief as issued, plus what the build actually chose where the two differ |
 | `docs/phase-1-verification.md` | Manual verification record |
 | `docs/phase-8-verification.md` | What Exchange actually did for the email actions |
@@ -2511,11 +2598,9 @@ either anywhere else — point at them.
 | `docs/phase-12-part-b-verification.md` | The file-access extraction: what was measured, and what is still unproven |
 | `docs/bas-analyze-chats-verification.md` | **Analyze's saved chats and follow-up memory, 2026-12-07:** how Analyze worked before and what a question cost, the two tables, what a follow-up is given and the limits, the measured cost of a first question, a second and one at the limit, what the tests and the twenty-four mutations prove, and the by-hand steps after the merge |
 | `docs/bas-plausibility-verification.md` | **The value-plausibility check against live data:** both dead sensors flagged, nothing else, the thresholds defended by the longest healthy runs, the cost measured, four mutations |
-| `docs/phase-12-part-c-plan.md` | **Part C: what `Sites.Selected` actually blocks**, what it does not, and what has already been settled by measurement |
 | `docs/phase-12-part-c-verification.md` | **Part C's record, 2026-10-28:** the bar, the five comparison runs including the four that failed and why, what eight-of-eight proves and does not, what was kept and deleted, and how to re-run |
-| `docs/phase-12-part-d-plan.md` | **Part D, the plan, approved 2026-10-28:** the classifier is the only judgment, most of its task is deterministic rule and becomes code, four model judgments in consequence order behind switches, schema and candidate-list validation, the key's type question and why `coAnthropicApiKeyInKeyVault` stays false; § 14 holds the owner's six decisions |
 | `docs/phase-12-part-d-verification.md` | **Part D's record, step by step:** D0's capture (20 laptop answers, three excluded with evidence); D1's harness and the first replay — every reproducible deterministic item equivalent, no FAIL, no STOP, no model call made; D2's bid leader — the scorer against the live master names, the first real call and the two things it found (the schema keywords the API refuses; a refusal on a toy prompt), the cache read back; D3's classification — the first replay on the real emails, 13 of 15 labels exact three of three, the injection fixture answered as a plain quote, and the internal-sender rule the owner decided the same day — a named divergence from the laptop, decided by code before the model, after which both unstable internal items come out the same way every run; D4's Q&A log — code keeps the record in the laptop's own shape, the model adds the writer's words, one prompt change after a consistent miss, the owner's two Q&A decisions built the same day; D5's match by body inference — 15 of 17 equivalent, every item the laptop declined declined by the container too, no STOP, no instability across three runs, the two gaps both closed COs the container was never offered; D6's plumbing — the archive sweep through the store held to the shipped script by a differential, the tracker-unreadable rule, the image with the scripts, the job spec |
-| `docs/phase-12-part-e-plan.md` | **Part E, the plan, approved 2026-10-29:** a read-only reader identity with Read on the live tree, the state snapshot before each laptop run, both halves (the classifier as a scheduled shadow, the intake engine as a post-hoc replay with the Part C instrument), Phase 13's schedule without its alerts, the STOP file, the daily report, exit by path coverage with a five-laptop-weekday floor (ten until 2026-11-30), the cost, what `PHASE-13.md` now gets wrong, the owner's eight decisions (§ 14), the floor amended on 2026-11-30 (§ 14a) and the dates counting the IT grant (§ 15, the forecast of 2026-10-29) |
+| `docs/phase-12-part-e-plan.md` | **Part E, the plan, approved 2026-10-29:** a read-only reader identity with Read on the live tree, the state snapshot before each laptop run, both halves (the classifier as a scheduled shadow, the intake engine as a post-hoc replay with the Part C instrument), Phase 13's schedule without its alerts, the STOP file, the daily report, exit by path coverage with a floor of four counted weekdays (five until 2026-12-07, ten until 2026-11-30), the cost, what `PHASE-13.md` now gets wrong, the owner's eight decisions (§ 14), the floor amended on 2026-11-30 (§ 14a), § 8 amended on 2026-12-04 (§ 14b), the floor amended again on 2026-12-07 with a deadline for the other exit conditions and the plan for the paths the mail has not brought (§ 14c), and the dates counting the IT grant (§ 15, the forecast of 2026-10-29) |
 | `docs/phase-12-part-e-equivalence.md` | **Part E: what counts as equivalent**, written 2026-09-22 before any comparison ran so the bar cannot be set to fit a disagreement; recovered and re-checked 2026-10-28 |
 | `docs/phase-12-part-e-verification.md` | **Part E's record:** what E1–E6 built and where it is held, the one finding from the real engine on the way, then day one, the weeks, every disagreement, the path coverage table at close, what the window proves and does not |
 | `docs/phase-13-verification.md` | **Phase 13 Parts B and C, the alerts:** what the rules are, the live log facts they rest on (`Completed`, `BackoffLimitExceeded`), the rendered queries run against the workspace, the collector check run for real, what has NOT been verified (no rule has fired), the decisions, where `PHASE-13.md` disagrees with the Part E plan, and § 7 - the read-back of 2026-12-08: what each rule would have done over the jobs' real history, the three jobs that had no rule, and the band it corrected |

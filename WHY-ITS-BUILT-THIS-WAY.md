@@ -2500,7 +2500,9 @@ neither falls back to the other, and in Azure each is its own Key Vault
 secret behind its own boolean (`CO-ANTHROPIC-API-KEY`,
 `coAnthropicApiKeyInKeyVault`), the same shape as § 62. Nothing in the
 change-order code calls the API yet - Phase 12 Part D will - so the change
-is the door and the wiring, not a call site.
+is the door and the wiring, not a call site. *(True when written, on
+2026-10-16. Since 2026-10-29 the classifier in `phb-co-engine` is the call
+site: § 75. The web app still never reads this key.)*
 
 **Why two keys.** One key is one bill, one rate limit and one revocation.
 A BAS key that runs out of prepaid credit (it has, `runbook.md` → *Analyze
@@ -2991,6 +2993,27 @@ item in `docs/PHASE-14.md` that updates the live spec and prompt. A shadow
 run that failed on them would be measuring the decision, not the code; a
 scorer that quietly passed them would be hiding a difference a bid leader
 will see on the PDF.
+
+**Why `claude-opus-5-5` at `high`, and no fallback (owner's decision,
+2026-10-28; `EFFORT = "high"` and `MAX_TOKENS = 4096` read back from
+`co_classifier/constants.py` on 2026-12-07).** `output_config.effort: "high"`, adaptive thinking left at
+its default (the `thinking` parameter omitted), structured outputs,
+`max_tokens` 4096, non-streaming, no tools, the Python SDK pinned
+(`anthropic==2.3.0`), the client built as
+`anthropic.Anthropic(api_key=os.environ["CO_ANTHROPIC_API_KEY"])` and
+nothing else. The bar is "the laptop is right until proven otherwise", and
+the laptop's model is recorded nowhere that could be read. The stronger
+generally available tier at `high` effort means a Part E disagreement is
+about the prompt or the data, not model capacity, which is the only thing
+the window can act on. Cost is not a factor at this volume. Not Sonnet 5.5
+yet: probably as good on the label and cents cheaper, and the place to
+find out is the Part E window's data, after the window. Not Fable 5.1:
+different API behaviour, a 30-day retention requirement, and a price the
+task does not need. `stop_reason == "refusal"` is a decline. No server-side
+fallback model is configured: a second model answering a classification
+silently is exactly what the log would not show. Structured output is
+`output_config.format`, because assistant prefill is gone and a forced
+`tool_choice` is a 400 on this model.
 
 **What breaks if you undo it.** Let a client be built without `api_key=`
 and the pipeline bills to BAS Analyze's key with no error anywhere (§ 68).
@@ -5358,6 +5381,150 @@ reads *No points at risk* to everyone who is not an admin - the 28 August
 failure with a new audience. Add a sentence that names Collection Health to a
 screen everybody opens and the sweep fails until somebody decides who it is
 for.
+
+## 106 · A history that stopped at the station is its own status, hidden by the platform and never counted at risk; the evidence is what the collector recorded, and the views are not changed
+
+**Decision (2026-12-07).** Thirteen points on CEI's two air-handler
+controllers had a newest reading from 5 to 8 January 2026. Each had a full
+buffer whose span had been measured - 24.9 hours to 3.7 days - and each sat
+on a station the collector read successfully every fifteen minutes, which
+answered for the history every time and held nothing newer. Collection
+Health called all thirteen *Data lost* and counted them at risk; three carry
+roles a report reads (two `cooling_valve_cmd`, one `outside_air_temp`). They
+are not losing data. Nothing is being written to them on the station, so
+nothing is being overwritten, and a figure that says *13 points at risk* over
+a building that is losing nothing teaches its reader to ignore the figure.
+
+A point in that state is now recognised by the scheduler's point pass, given
+its own status - *Stopped at the station since <the date of its newest
+reading>* - hidden with its own reason, and shown again by the same pass when
+it records again. No person clicks anything. The rules alone, with every
+number, are `lib/modules/bas/stopped-points.ts`; the database half is
+`lib/modules/bas/auto-hide-stopped.ts`, run after the duplicate-copy step
+(§ 95) by the same job and by *Run assignment now*.
+
+**The definition, and why each condition is there.** All of them must hold.
+
+- **(a) At least one reading, the newest more than 30 days old**
+  (`STOPPED_MIN_SILENCE_DAYS`). Thirty days is longer than any outage this
+  system has recorded and longer than any report period: a point silent for
+  less is still a finding for a person - Data Health reports it exactly as
+  before - and a point silent for more has stopped being news.
+- **(b) A MEASURED roll horizon, and silence of at least 20 times it**
+  (`STOPPED_HORIZON_MULTIPLE`). A measured horizon is the proof the history
+  was once busy: its buffer filled and its span was seen. *Not full yet* and
+  *Unknown* never qualify, whatever their dates. This is the condition that
+  keeps the alarms out. `AHU_7_Frz_Alm` has one record, from January, and so
+  does every alarm that has never tripped since: a change-of-value point that
+  has not changed is doing its job, and nothing measured says it should have
+  written anything. Twenty horizons, not one, because a quiet stretch of a
+  few horizons is ordinary for a change-of-value trend (§ 48 - the horizon
+  kept is the *shortest* span ever seen); the thirteen real points were
+  between 158 and 323 horizons silent.
+- **(c) The station is answering for this point.** This is the condition
+  that separates *the history stopped* from *we stopped hearing*, and it is
+  decided only from what the collector writes down:
+  - the point's own last attempt succeeded, within 24 hours
+    (`bas_sync_checkpoints.last_status = 'ok'`, `last_run_at`). The
+    collector's first step for every point on every pass is a GET of that
+    history on the station; a history the station no longer lists fails
+    there and the attempt is recorded as an error;
+  - the station gave its own count for the history on that attempt
+    (`station_count` not null, `completeness_checked_at` within 24 hours);
+  - the station's newest record is not newer than the platform's
+    (`station_end <= last_record_ts`), so it is not a backfill in progress;
+  - the station's latest finished pass, within 24 hours, collected
+    (`bas_ingest_runs.status` of `ok` or `partial`).
+  `partial` is accepted, by decision: the collector writes it when the pass
+  collected and something else on the station faulted, and this point's own
+  attempt is still required to be `ok`. A `failed`, `awaiting` or unfinished
+  pass, or none in the window, and **nothing on that station qualifies** -
+  silence from a station that is not answering is the outage this module
+  exists to report, and must stay loud.
+- **(d) No person has decided the point's visibility.** As for duplicate
+  copies: `hidden_source = 'manual'` is never written by the step, hidden or
+  shown.
+
+**Empty at the station** is the same idea for a history that never had a
+record: listed by the collector for more than 30 days
+(`EMPTY_MIN_LISTED_DAYS`, from `first_seen_at`), the station's own count for
+it zero, and (c) in full. A point with no checkpoint at all - nothing shows
+the station was ever asked - stays *Never collected*.
+
+**What happens to a point that qualifies.** `is_visible = false`,
+`hidden_source = 'auto'`, `hidden_reason = 'stopped_at_station'` (or
+`'empty_at_station'`), and for a stopped history `stopped_since` = the
+checkpoint's newest record, copied inside the `UPDATE`. Hidden means what it
+has meant since § 92: still collected, out of reports, Analyze and the
+stuck-value check. Role, equipment, label and `is_active` are not touched.
+One `bas.point_auto_hidden` audit row per point, carrying the numbers it was
+judged by, the thresholds, and under `station` everything the collector had
+recorded; one `bas.point_auto_shown` (`reason: "new_reading"`) when it comes
+back.
+
+**Why a column, and why the status is not just the reason.**
+`bas_points.stopped_since` is the one schema change (no new table; two CHECKs
+hold it to the reason). The status a screen shows is decided in one SQL
+relation, `HEALTH_AS_SHOWN` in `lib/modules/bas/shown-risk.ts`: the view's
+own `roll_risk`, replaced by `stopped_at_station` only while the point is
+hidden with that reason **and the checkpoint's newest record still equals
+`stopped_since`**. So the status cannot outlive the fact. The collector
+writes a new record at any minute and the pass runs every fifteen; in
+between, the point is still hidden and already reads whatever the view says,
+never *Stopped since January* beside a reading from today. The date is
+copied in SQL because a timestamp that has been through JavaScript has lost
+its microseconds and would never compare equal.
+
+**Why the views are not changed.** `bas_v_collection_health` still says
+`data_lost` for these points, and Grafana, `healthcheck.py` *(phb-bas)* and
+the Analyze model's SQL still read it. The stopped status depends on
+`is_visible`, which § 54 and § 92 keep out of every view on purpose: a view
+is the collector-side truth, and what the platform's screens choose to show
+is the platform's. A view that hid risk because a platform flag said so would
+be the first one that could make the office PC's health check look better
+than the data.
+
+**One at-risk definition, changed in one place.** `AT_RISK_ROLL_RISKS`
+(§ 49) does not hold the two new statuses, and that absence is the whole
+change to the definition: every figure - the Collection Health tile, the
+breakdown, the hidden-risk sentence, the Projects card, Home - already
+counted from that list. `STOPPED_ROLL_RISKS` beside it is the new count,
+*N points stopped at the station*, drawn under the at-risk figure with every
+point named, its station and the date. The reporting ratio and the headroom
+badge leave these points out too: a history that ended in January is not at
+risk and is not "reporting" either. `tests/bas-at-risk-predicate.test.ts`
+holds a stopped and an empty point in its fixture and every surface to not
+counting them, and fails on a read of the view's `roll_risk` anywhere in the
+services outside `shown-risk.ts`.
+
+**A person's choice wins, in three places.** The query that loads
+candidates, the rule, and each `UPDATE` all refuse a `'manual'` point. A
+person who unhides a stopped point gets it back as their own: it reads *Data
+lost* again, counts at risk again, and is never hidden automatically again.
+A point a person hid is never shown by the step, new reading or not. The
+platform's own show leaves `hidden_source = 'auto'`, so a history that comes
+back and stops again a month later is hidden again.
+
+**Measured on production before the merge (2026-12-07, read-only, as
+`bas_analyze`).** The definition qualified exactly the thirteen points and
+none of the six it was expected to leave alone (three alarms with no
+measured horizon; `Unit_Status_Mode`, lost against a two-hour horizon but
+last written that day; `points_RoomT` and `V1_03/DaTemp`, both recording).
+Six more histories on CEI_AHU_7 (`AHU_7_Ra_Fan_DP_1` to `_6`) have never had
+a record and the station's count for each is zero, but they were first
+listed on 2026-11-20; they qualify as empty on 2026-12-20 and stay *Never
+collected*, at risk, until then.
+
+**What breaks if you undo it.** The mutation record is at the foot of
+`tests/bas-stopped-points.test.tsx`. Put either status in the at-risk list
+and twelve tests fail across two files, every surface together. Drop the
+equality with `stopped_since` and a point that has just recorded still reads
+*Stopped*. Accept a failed pass, lower either threshold, drop the
+station-holds-nothing-newer test or the point's own `ok`, and a named point
+in the fixture that must not be hidden is hidden. Remove all three
+"a person decided" guards and a point somebody unhid is taken back from
+them on the next pass - the one failure the whole mechanism cannot be
+allowed to have.
 
 ## 107 · Silence is the absence of a completed execution, and the collector's alert is a job that fails
 

@@ -22,7 +22,7 @@ mirror of Microsoft 365.
 | Module definitions | **Platform** |
 | Employee → module grants | **Platform** |
 | Audit events | **Platform** |
-| AI prompts | **SharePoint** today (`docs/09_Scheduled_Task_Prompts_VERBATIM.md`). Moves to the platform only at cutover of the centralized AI logic, with the SharePoint copy re-labeled a mirror on the same day. Until then, SharePoint wins. |
+| AI prompts | **SharePoint** today (`docs/09_Scheduled_Task_Prompts_VERBATIM.md` in the change-order system's own SharePoint folder; that file is not in this repository). Moves to the platform only at cutover of the centralized AI logic, with the SharePoint copy re-labeled a mirror on the same day. Until then, SharePoint wins. |
 
 Never create a second authoritative copy. When one is unavoidable, name the winner
 explicitly and put a banner on the loser.
@@ -64,6 +64,7 @@ ModuleGrant
   id                    uuid pk
   employeeId            fk Employee
   moduleKey             fk Module
+  isModuleAdmin         boolean default false  -- may change the module's settings
   grantedById           fk Employee
   grantedAt             timestamptz
   unique (employeeId, moduleKey)
@@ -108,8 +109,8 @@ Each of those arrives with the phase that needs it, or not at all.
 
 ## Seeds
 
-- `Module`: four rows — `change-orders`, `bas`, `cost-intelligence`,
-  `knowledge-base`. **The seed is not how a module row reaches production**:
+- `Module`: five rows — `change-orders`, `bas`, `cost-intelligence`,
+  `knowledge-base`, `freeze-protection`. **The seed is not how a module row reaches production**:
   production was seeded once, on 9 September 2026, and never again, so every
   module since carries a migration as well. `docs/10-adding-a-module.md`.
 - `Position`: so early users aren't all choosing "Other" — Accounting,

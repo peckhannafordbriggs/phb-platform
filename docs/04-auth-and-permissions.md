@@ -163,9 +163,12 @@ behind it calls `requireModuleAdmin` and so does every route it fetches.
 - **Grants are read from the database on every request.** Never baked into a session
   token or JWT claim. A cache of a few seconds is acceptable; anything longer means
   revocation doesn't take effect until sign-out.
-- **The middleware is the security boundary.** The sidebar and the admin toggle are
-  conveniences. A module route must reject an ungranted request even if no UI exists
-  for it.
+- **The guard in `lib/authz` is the security boundary**, called by every page and
+  every route (`requireModuleAccess` and its siblings in `lib/authz/guard.ts`).
+  `middleware.ts` is not it: the middleware runs on the edge without the database
+  and checks only that a session cookie is present. The sidebar and the admin toggle
+  are conveniences. A module route must reject an ungranted request even if no UI
+  exists for it. `ARCHITECTURE.md` § 2 walks one request through every layer.
 - **Never trust client-supplied roles, permissions, or employee IDs.**
 - Authorization lives in one place (`lib/authz`). Services do not reimplement it.
 

@@ -27,7 +27,7 @@ rest of this document.
 | | Why |
 |---|---|
 | Path arithmetic (`os.path.join`, `dirname`, `basename`, `splitext`) | String manipulation, not file access. The engine runs on Linux so these already produce forward slashes. Rewriting them would be a large diff buying nothing |
-| `_glob_session_mount` | Finds where the store's root is mounted. Asking the store where the store is would be circular, and a Graph run never reaches it. A test asserted this was the **only** raw filesystem call left - and was wrong: it scanned calls, and `sorted(cands, key=os.path.getmtime)` in `_find_intake_json` is a reference, found by the third Part C comparison run on 2026-10-28. The scan now reads references with aliases resolved, and a runtime trap replays the fixture COs with the engine forbidden to touch its tree (`docs/phase-12-part-c-plan.md` → *The third run*) |
+| `_glob_session_mount` | Finds where the store's root is mounted. Asking the store where the store is would be circular, and a Graph run never reaches it. A test asserted this was the **only** raw filesystem call left - and was wrong: it scanned calls, and `sorted(cands, key=os.path.getmtime)` in `_find_intake_json` is a reference, found by the third Part C comparison run on 2026-10-28. The scan now reads references with aliases resolved, and a runtime trap replays the fixture COs with the engine forbidden to touch its tree (`docs/phase-12-part-c-verification.md` → *Five runs*, run 3; `WHY-ITS-BUILT-THIS-WAY.md` § 74) |
 | Local scratch (`stage_*`) | Workbook writes stage outside the synced folder because OneDrive will otherwise observe a half-written file and merge the two versions into a corrupt blend; LibreOffice needs a real local file. Both stores need scratch — for Graph it is where a download lands on its way to LibreOffice — so it is store *methods* but explicitly not store *content* |
 | In-memory validation | The base64 repair loads decoded bytes to check openpyxl can read them before writing anything, and the PDF path validates the staged local copy. Neither touches a store path. Both are in the test's `ALLOWED_RAW_CALLS` with reasons |
 
@@ -110,6 +110,11 @@ there, `TIME` is the clock, `OOXML` is metadata the writer stamps — which Part
 measured on the live library, where two copies of one generated workbook shared
 an mtime and differed in bytes.
 
+One caveat, found in Part C when the differential was first run on Linux:
+the `NEWLINE 10` reported here on Windows may have included files that
+differed only in time. On Windows both effects were present at once, so
+nothing could have told them apart then. The verdict above is unchanged.
+
 ### Against the A3 fixtures
 
 6 of 14 artifacts reproduce **exactly** after time normalization. For **all 14**,
@@ -163,8 +168,8 @@ The fixtures are not in git. `tests/test_filestore_interface.py` and
 > **Closed by Part C, 2026-10-28.** Everything in this section was open when
 > it was written and is not now. `GraphFileStore` has run against the real
 > library as the engine's own app registration: step 7's conformance harness
-> exercised each `GRAPH-TODO` below as the app (`docs/phase-12-part-c-plan.md`
-> → *Step 7, third pass*), and the two-store comparison produced equivalent
+> exercised each `GRAPH-TODO` below as the app (`docs/phase-12-part-c-verification.md`
+> → *Step 7: the engine app's credential and its site grant, proven as the app*), and the two-store comparison produced equivalent
 > output to `LocalFileStore` for all eight fixture COs on its fifth run
 > (`docs/phase-12-part-c-verification.md`). The engine has run on Linux: the
 > Part B differential inside the container is eight of eight, and the
