@@ -453,7 +453,30 @@ export type AuditAction =
    * fifteen-day purge is logged and not audited, as a report run's is.
    */
   | "review.note_set_aside"
-  | "review.note_restored";
+  | "review.note_restored"
+  /**
+   * Platform alerts (2026-12-09): the collector-silent and backup-missing
+   * emails the scheduler job sends (lib/alerts/). One row per email EVENT,
+   * not per recipient, written only after at least one recipient's message
+   * was accepted, with the platform as the actor (no `actorEmployeeId`).
+   *
+   * `alert.raised`, `alert.reminded` and `alert.recovered` are also THE
+   * ALERT'S MEMORY: the newest of the three for an alert says what is open
+   * (`metadata.open`) and when somebody was last told, and that is all the
+   * "already sent" state there is - no table of its own. `metadata.alert` is
+   * which alert; `recipients` is how many messages were accepted and
+   * `recipientEmployeeIds` whose - ids, never addresses.
+   *
+   * `alert.test_requested` is a platform admin pressing Send test alert on
+   * Admin -> Alerts; `alert.test_sent` is the scheduler answering it, naming
+   * the request rows it answered. Neither is read as state, so a test can
+   * never open, close or silence a real alert.
+   */
+  | "alert.raised"
+  | "alert.reminded"
+  | "alert.recovered"
+  | "alert.test_requested"
+  | "alert.test_sent";
 
 export interface AuditEventInput {
   action: AuditAction;
@@ -463,6 +486,13 @@ export interface AuditEventInput {
   targetEmployeeId?: string | null;
   moduleKey?: string | null;
   metadata?: Record<string, unknown> | null;
+  /**
+   * When it happened, for the one writer whose clock is handed to it: the
+   * platform alerts read their own rows back to decide whether a reminder is
+   * due, and a test moves that clock. Omitted everywhere else, and the
+   * database's now() stamps the row as it always has.
+   */
+  occurredAt?: Date;
 }
 
 /**
@@ -482,6 +512,7 @@ function auditRow(event: AuditEventInput) {
       event.metadata === undefined || event.metadata === null
         ? undefined
         : (event.metadata as Prisma.InputJsonValue),
+    ...(event.occurredAt === undefined ? {} : { occurredAt: event.occurredAt }),
   };
 }
 

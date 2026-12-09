@@ -516,6 +516,17 @@ param basMailbox string = ''
 @description('The report email send gate, mirroring PHB_ALLOW_SEND. False: every delivery is recorded as not sent and nothing leaves the platform. Set true only once Request 7 is complete and a Send to me has been verified (runbook: Turning report email on).')
 param basReportsAllowSend bool = false
 
+// The platform alerts (2026-12-09): the last step of the scheduler job
+// checks that the BAS collector is still succeeding against every station it
+// connects to and that last night's dump is in the backup container, and
+// emails the people who hold the right when either stops (lib/alerts/). The
+// email goes through the report sender above, under the same send gate. This
+// is the ONE switch that turns the step off, for maintenance: true unless
+// somebody says otherwise, because alerts that are off by accident are the
+// failure they exist to prevent.
+@description('The platform alerts (collector silent, backup missing), sent by the BAS Reports scheduler job. True by default. False skips the whole step - no check, no email, no reminder, no recovery email, no test alert - until it is true again (runbook: Turning the platform alerts off for maintenance).')
+param platformAlertsEnabled bool = true
+
 
 // ---------------------------------------------------------------------------
 // Phase 12 Part E - the change-order shadow run
@@ -1653,7 +1664,9 @@ resource cipWorkerJob 'Microsoft.App/jobs@2024-03-01' = if (enableCipWorker) {
 //   report whose next run time has passed and advances that time in the
 //   same transaction - a report that missed several ticks gets one run,
 //   never a backfill - and pauses reports whose owner's account is
-//   disabled. It needs the database and nothing else;
+//   disabled. Its last step is the platform alerts (2026-12-09): it
+//   needs the database, and for that step the report sender's plain values
+//   and the backup container's address - no secret beyond DATABASE-URL;
 //
 //   the WORKER, on a scaler that counts queued runs, stalled ones, queued
 //   PDF renders and - since 2026-11-17 - report emails that are due, exactly
@@ -1674,7 +1687,9 @@ resource cipWorkerJob 'Microsoft.App/jobs@2024-03-01' = if (enableCipWorker) {
 // by reference - DATABASE-URL, BAS-ASK-DATABASE-URL (the read-only role,
 // for Phase 6's planner questions) and ANTHROPIC-API-KEY (the BAS key, the
 // one Analyze uses) - and the scheduler only DATABASE-URL, because it calls
-// no model and should hold no key it never reads.
+// no model and should hold no key it never reads. The scheduler sends the
+// platform alerts (and only those - never a report) as the same sender app,
+// through the managed identity, which is not a secret either.
 // ---------------------------------------------------------------------------
 
 resource basReportsSchedulerJob 'Microsoft.App/jobs@2024-03-01' = if (enableBasReports) {
@@ -1744,6 +1759,62 @@ resource basReportsSchedulerJob 'Microsoft.App/jobs@2024-03-01' = if (enableBasR
             {
               name: 'NODE_ENV'
               value: 'production'
+            }
+            // The platform alerts (2026-12-09), the last step of every pass
+            // (lib/alerts/pass.ts). Identifiers and switches, never a
+            // secret, and NO role assignment: the email goes through the
+            // report sender, so the job carries the six plain values the
+            // worker below carries for it, written by the same expressions -
+            // one gate, basReportsAllowSend, closes report email and alert
+            // email together - and the backup check lists the dumps
+            // container as this job's identity, which already holds Storage
+            // Blob Data Contributor on it (backupBlobWrite).
+            {
+              name: 'BAS_MAIL_CLIENT_ID'
+              value: basMailClientId
+            }
+            {
+              name: 'BAS_MAIL_TENANT_ID'
+              value: basMailTenantId
+            }
+            {
+              name: 'BAS_MAILBOX'
+              value: basMailbox
+            }
+            {
+              name: 'BAS_REPORTS_ALLOW_SEND'
+              value: basReportsAllowSend ? 'true' : 'false'
+            }
+            {
+              name: 'GRAPH_MANAGED_IDENTITY_CLIENT_ID'
+              value: identity.properties.clientId
+            }
+            {
+              name: 'PLATFORM_URL'
+              value: authUrl
+            }
+            // The one switch. The step runs unless this is exactly 'false'.
+            {
+              name: 'PLATFORM_ALERTS_ENABLED'
+              value: platformAlertsEnabled ? 'true' : 'false'
+            }
+            // Where the nightly dumps are: the backup job's own values,
+            // blank when the backup is not deployed, and the step then says
+            // the backup was not checked. Built from the name for the reason
+            // the backup job's entry gives (BCP318).
+            {
+              name: 'BACKUP_BLOB_ENDPOINT'
+              value: enableDbBackup ? 'https://${backupStorageAccountName}.blob.${environment().suffixes.storage}/' : ''
+            }
+            {
+              name: 'BACKUP_CONTAINER'
+              value: enableDbBackup ? dbBackupContainerName : ''
+            }
+            // The backup job's size floor: a newest dump under it is a
+            // missing backup.
+            {
+              name: 'BACKUP_MIN_BYTES'
+              value: string(dbBackupMinBytes)
             }
           ]
         }
@@ -1890,8 +1961,9 @@ resource basReportsWorkerJob 'Microsoft.App/jobs@2024-03-01' = if (enableBasRepo
             // boolean, so it is never absent and never a hand-typed string:
             // the worker opens it for exactly 'true' and nothing else, as
             // PHB_ALLOW_SEND's guard does. tests/deploy-guards.test.ts holds
-            // the expression. Only the worker carries it: the worker is the
-            // only process that sends a report.
+            // the expression. The worker is the only process that sends a
+            // report; the scheduler carries the same gate, by the same
+            // expression, for the platform alerts (2026-12-09).
             {
               name: 'BAS_REPORTS_ALLOW_SEND'
               value: basReportsAllowSend ? 'true' : 'false'

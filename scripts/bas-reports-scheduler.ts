@@ -5,6 +5,11 @@ import { abandonedCount, runSchedulerPass } from "../lib/modules/bas/reports/sch
 import { runRetentionPass } from "../lib/modules/bas/reports/run-deletion";
 import { runAutoAssignPass } from "../lib/modules/bas/auto-assign";
 import { refreshMeasuredIntervals } from "../lib/modules/bas/measured-interval";
+import { readWorkerMailEnv } from "../lib/modules/bas/reports/job-env";
+import { createReportMailer } from "../lib/modules/bas/reports/email/mailer";
+import { createAzureBackupStore } from "../lib/alerts/backup";
+import { readAlertEnv } from "../lib/alerts/env";
+import { runAlertPass, type AlertPassResult } from "../lib/alerts/pass";
 
 /**
  * The report scheduler, one pass (Reports, Phase 3).
@@ -60,13 +65,93 @@ import { refreshMeasuredIntervals } from "../lib/modules/bas/measured-interval";
  * collector's guard use where no interval is entered. A failure is printed
  * and the execution exits 1, after everything above has committed.
  *
- * Read through lib/modules/bas/reports/job-env.ts and never lib/env.ts,
- * which is the web app's boot schema and fails a job that imports it
- * (the worker did, 2026-11-11). tests/bas-reports-jobs-env.test.ts boots
- * this script with only the template's variables.
+ * THE ALERT STEP (2026-12-09). Last of all, and whatever happened above -
+ * even when the report pass itself threw - the execution runs the two
+ * platform alerts (lib/alerts/pass.ts): a station the collector connects to
+ * directly with no successful pass in over an hour, and a nightly backup
+ * whose newest dump in the storage container is over 26 hours old or under
+ * the size floor. Each sends one email when its problem starts, one a day
+ * while it lasts and one when it clears, through the report sender, to the
+ * people who hold the right today; it also sends any TEST alert a platform
+ * admin asked for on Admin -> Alerts. The step NEVER changes this script's
+ * exit code and never stops the work above: it catches its own failures,
+ * prints them, and is abandoned after ALERT_STEP_TIMEOUT_MS if a service it
+ * calls hangs. PLATFORM_ALERTS_ENABLED=false skips it. runbook.md -> "You
+ * received a collector silent email", "You received a backup missing email".
+ *
+ * Read through lib/modules/bas/reports/job-env.ts and lib/alerts/env.ts and
+ * never lib/env.ts, which is the web app's boot schema and fails a job that
+ * imports it (the worker did, 2026-11-11). tests/bas-reports-jobs-env.test.ts
+ * boots this script with only the template's variables.
  */
+
+/** Three minutes: the two checks and a handful of sends take seconds, and the replica's own timeout is ten minutes. */
+const ALERT_STEP_TIMEOUT_MS = 180_000;
+
+/**
+ * The alert step. Never throws and never rejects: a failure is a printed
+ * line. The mail sender is built here, in the job script, and nowhere under
+ * app/ - the web app queues a test alert as an audit row and this sends it.
+ */
+async function alertStep(): Promise<void> {
+  const tag = "[bas-reports-scheduler] alerts:";
+  try {
+    const env = readAlertEnv();
+    if (!env.enabled) {
+      console.log(`${tag} switched off (PLATFORM_ALERTS_ENABLED=false); nothing was checked and nothing was sent`);
+      return;
+    }
+    const mail = readWorkerMailEnv();
+    const pass = runAlertPass({
+      now: new Date(),
+      env,
+      mailer: createReportMailer(mail),
+      platformUrl: mail.platformUrl,
+      backupStore:
+        env.backup === null
+          ? null
+          : createAzureBackupStore({
+              blobEndpoint: env.backup.blobEndpoint,
+              container: env.backup.container,
+              managedIdentityClientId: env.backup.managedIdentityClientId,
+            }),
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ALERT_STEP_TIMEOUT_MS);
+    });
+    const result: AlertPassResult | null = await Promise.race([pass, timeout]);
+    if (timer !== undefined) clearTimeout(timer);
+    if (result === null) {
+      console.error(`${tag} abandoned after ${ALERT_STEP_TIMEOUT_MS / 1000} s without an answer; the next pass runs the checks again`);
+      return;
+    }
+    for (const alert of result.alerts) console.log(`${tag} ${alert.line}`);
+    for (const test of result.tests) console.log(`${tag} ${test.line}`);
+    if (result.errors.length > 0) {
+      console.error(`${tag} ${result.errors.length} check(s) failed and the pass carried on; see the lines above`);
+    }
+  } catch (error) {
+    console.error(`${tag} the step failed and the pass carried on:`, error instanceof Error ? error.message : error);
+  }
+}
+
 async function main(): Promise<void> {
   readSchedulerJobEnv();
+  // The alerts run whatever the work above them did, and their own outcome
+  // never reaches the exit code: the work's error, if any, is what is thrown.
+  let workError: unknown = null;
+  try {
+    await scheduledWork();
+  } catch (error) {
+    workError = error;
+    console.error("[bas-reports-scheduler] the scheduled work failed; the alert step runs before this execution exits 1 with the reason");
+  }
+  await alertStep();
+  if (workError !== null) throw workError;
+}
+
+async function scheduledWork(): Promise<void> {
   const pass = await runSchedulerPass();
   console.log(`[bas-reports-scheduler] pass at ${pass.at}`);
   for (const r of pass.enqueued) {

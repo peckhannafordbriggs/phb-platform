@@ -298,7 +298,7 @@ names them):
 | SSO | Employee sign-in | Client ID `220921c1-f23e-4d01-b354-736884ba3d00`. Client secret expires **13 August 2028** |
 | Change Order Mail | Graph access to the mailbox | Client ID `d1795907-d017-4a5e-9da3-033c4bee4ec1`. Scoped by Exchange policy to that one mailbox. **No SharePoint access, by design** |
 | phb-platform-co-review | Read-only Graph access to ONE SharePoint folder, `_needs_review`, for the Needs Review tab | Client ID `b9e81eed-5153-4d73-a72a-1f729e37ad21`, created 2026-10-21. `Files.SelectedOperations.Selected` consented and granted Read on that folder only - proven as the app on 2026-11-30: read 200, write 403, the parent folder 404. Signs in with the managed identity through a federated identity credential (added 2026-11-19); no secret. The three template parameters are in the parameters file from 2026-11-30, and the settings were read on the running app on 2026-12-07. `runbook.md` → *What to ask IT for* → *Request 5 status*; `docs/needs-review-verification.md` |
-| phb-platform-bas-mail | Sends BAS report email from `controlls@phb1899.com` | **Requested, not confirmed** (Request 7). `Mail.Send` only, fenced by its own Exchange policy to that one mailbox, managed identity and no secret. Until it exists, and `BAS_REPORTS_ALLOW_SEND` is opened (§ 8), report email does not go and each delivery says why. `runbook.md` → *Turning report email on* |
+| phb-platform-bas-mail | Sends BAS report email from `controlls@phb1899.com`, and since 2026-12-09 the two platform alerts (`runbook.md` → *Platform alerts*) | **In place and sending** (Request 7). Corrected 2026-12-09 on the owner's word: report runs since 2026-11-20 show *1 of 1 sent* from this sender in production; this line read *Requested, not confirmed* until then. `Mail.Send` only, fenced by its own Exchange policy to that one mailbox, managed identity and no secret. `BAS_REPORTS_ALLOW_SEND` (§ 8) is the gate for both; shut, report email and alert email do not go and each says why. `runbook.md` → *Turning report email on* |
 
 The change-order engine's registrations, including the read-only reader the shadow run
 uses (Request 6, granted and proven as the app on 2026-11-30), belong to `phb-co-engine`;
@@ -628,10 +628,12 @@ open, deliberately*.
 **BAS report email has a gate of its own, `BAS_REPORTS_ALLOW_SEND`,** written on every
 template deployment from `basReportsAllowSend` (default `false`). It is deliberately not
 `PHB_ALLOW_SEND`: reusing the open Change Orders gate would have started mailing reports
-the day the code deployed. Report email is the only automatic send in the platform, and
-it is scoped to `controlls@phb1899.com`; the Change Orders rule — one human, one draft,
+the day the code deployed. Report email and, since 2026-12-09, the two platform alerts
+(collector silent, backup missing — `runbook.md` → *Platform alerts*) are the only
+automatic sends in the platform, both under this one gate and both scoped to
+`controlls@phb1899.com`; the Change Orders rule — one human, one draft,
 one deliberate send — is untouched (`CLAUDE.md` prohibition 1;
-`WHY-ITS-BUILT-THIS-WAY.md` § 87).
+`WHY-ITS-BUILT-THIS-WAY.md` §§ 87, 108).
 
 **One outstanding oddity, harmless.** On 26 August, CO Intake 3 logged ten successful runs
 but one message reached Sent Items. Possibly a per-vendor fan-out, possibly retries.

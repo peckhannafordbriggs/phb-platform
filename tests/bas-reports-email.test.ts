@@ -750,14 +750,27 @@ describe("the worker is the only sender", () => {
     expect(callers).toEqual(["lib/modules/bas/reports/email/mailer.ts"]);
   });
 
-  it("nothing in the web app imports the mailer or the drain; only the worker does", () => {
+  it("nothing in the web app imports the mailer or the drain; only the two job scripts build a mailer, and only the worker drains", () => {
     const importers = (target: RegExp) =>
       all.filter((f) => target.test(stripComments(readFileSync(path.join(ROOT, f), "utf8")))).sort();
-    expect(importers(/from ["'](?:\.\/|[^"']*email\/)mailer["']/)).toEqual([
+    // AMENDED 2026-12-09, by the owner's request for the platform alerts
+    // (collector silent, backup missing): the scheduler job's script is the
+    // third importer. It builds the mailer and hands it to the alert step
+    // (lib/alerts/pass.ts), which sends one message per admin. The list is
+    // still exact - a fourth importer fails here - and nothing under app/ or
+    // lib/alerts is on it (tests/platform-alerts.test.ts holds that side).
+    const mailerImporters = importers(/from ["'](?:\.\/|[^"']*email\/)mailer["']/);
+    expect(mailerImporters).toEqual([
       "lib/modules/bas/reports/email/send.ts",
+      "scripts/bas-reports-scheduler.ts",
       "scripts/bas-reports-worker.ts",
     ]);
+    expect(mailerImporters.filter((f) => f.startsWith("app/") || f.startsWith("components/"))).toEqual([]);
+    // A REPORT is still sent by the worker alone: the drain has one importer,
+    // and the scheduler's script never reaches it.
     expect(importers(/from ["'][^"']*email\/send["']/)).toEqual(["lib/modules/bas/reports/worker.ts"]);
+    const scheduler = stripComments(readFileSync(path.join(ROOT, "scripts/bas-reports-scheduler.ts"), "utf8"));
+    expect(scheduler).not.toMatch(/email\/send|reports\/worker|drainDeliveries/);
     // The worker module is reached from the worker script, the dev run script's
     // neighbours and nothing under app/.
     expect(importers(/from ["'][^"']*reports\/worker["']/).filter((f) => f.startsWith("app/"))).toEqual([]);

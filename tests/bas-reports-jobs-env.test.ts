@@ -15,6 +15,7 @@ import {
   readSchedulerJobEnv,
   readWorkerJobEnv,
 } from "@/lib/modules/bas/reports/job-env";
+import { SCHEDULER_ALERT_VARS } from "@/lib/alerts/env";
 
 /**
  * The Reports jobs boot with ONLY what their template entries give them
@@ -307,9 +308,15 @@ function jobEnvNamesInTemplate(resource: string): string[] {
 }
 
 describe("the template gives each job exactly what its reader needs, and nothing unexplained", () => {
-  it("scheduler: DATABASE_URL by reference and NODE_ENV", () => {
+  it("scheduler: DATABASE_URL by reference, NODE_ENV, and the alert step's plain values - nothing else", () => {
+    // AMENDED 2026-12-09: the scheduler's last step sends the platform alerts
+    // (lib/alerts), so its list grew by exactly SCHEDULER_ALERT_VARS - the
+    // report sender's six and the four alert settings, each with a reader in
+    // lib/alerts/env.ts or readWorkerMailEnv. Still an exact list: a name
+    // with no reader fails here.
     const names = jobEnvNamesInTemplate("basReportsSchedulerJob");
-    expect(names).toEqual([...SCHEDULER_JOB_VARS, "NODE_ENV"].sort());
+    expect(names).toEqual([...SCHEDULER_JOB_VARS, ...SCHEDULER_ALERT_VARS, "NODE_ENV"].sort());
+    expect(new Set(names).size).toBe(names.length);
   });
 
   it("worker: DATABASE_URL, ANTHROPIC_API_KEY and BAS_ASK_DATABASE_URL by reference, and NODE_ENV", () => {

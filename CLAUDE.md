@@ -112,8 +112,12 @@ Violating any of these can break a production pipeline PH+B runs on daily.
    sender in the platform is BAS report email — a scheduled report, one message per
    recipient, from `controlls@phb1899.com` through its own app registration whose
    Exchange policy refuses every other mailbox, sent only by the Reports worker and only
-   while `BAS_REPORTS_ALLOW_SEND` is `true` (`WHY-ITS-BUILT-THIS-WAY.md` § 87). It is
-   not a precedent: any other automatic send, from any mailbox, is a stop-and-ask.
+   while `BAS_REPORTS_ALLOW_SEND` is `true` (`WHY-ITS-BUILT-THIS-WAY.md` § 87). Since
+   2026-12-09, by the owner's request, the same sender carries one more thing: the two
+   platform alerts (collector silent, backup missing), one message per admin, from the
+   same mailbox through the same app registration under the same gate, sent only by the
+   last step of the Reports scheduler job (§ 108). Neither is a precedent: any other
+   automatic send, from any mailbox, is a stop-and-ask.
 2. **Never modify, disable, re-authorize, or export any Power Automate flow.**
 3. **Never write these filenames anywhere:** `scrub_result.json`, `vendor_drafts.json`,
    `transfer_ready.json`, `classification_result.json`. They are live flow triggers.
@@ -2468,6 +2472,54 @@ or deleting the job - `runbook.md` → *How to pause a schedule
 deliberately*. `docs/phase-13-verification.md`
 (§ 7 is the read-back); `runbook.md` → *Alerts (Phase 13 Part B)*;
 `WHY-ITS-BUILT-THIS-WAY.md` § 107.
+
+**The platform sends two alerts of its own: collector silent and backup
+missing (2026-12-09).** The BAS Reports scheduler job's LAST step
+(`lib/alerts/`, `alertStep` in `scripts/bas-reports-scheduler.ts`) checks,
+every pass: each station the collector connects to **directly** for a pass
+that finished `ok` or `partial` in the last 60 minutes (a failed or running
+pass is not contact; a via-parent station follows its parent and is never
+listed), and the **newest dump in the `dumps` container** for being under 26
+hours old and at least 10 MB (the container, listed GET-only, never the
+backup job's exit code). One email listing every silent station to every
+active BAS module admin; one about the backup to every active platform
+admin; recipients read at send time, no address anywhere. **Once when it
+starts, once every 24 hours while it lasts, once when it clears.** The
+state is the audit log - the newest `alert.raised` / `alert.reminded` /
+`alert.recovered` row for an alert is what the last email left open and
+when - so there is **no new table and no migration**, and **nothing is
+recorded unless an email was accepted**: with the gate shut, nobody holding
+the right or every send refused, the pass logs it and the first pass that
+can send sends the first email. Sent through the report mailer under
+`BAS_REPORTS_ALLOW_SEND`, which the template now writes to the scheduler
+from the same parameter by the same expression as the worker; ten plain
+values on the scheduler job, **no new resource, no role assignment** (the
+platform's identity already holds Storage Blob Data Contributor on the
+container), no secret. One switch, `platformAlertsEnabled` /
+`PLATFORM_ALERTS_ENABLED`, default on. The step runs even when the
+scheduled work threw, is capped at three minutes, and never changes the
+exit code. *Admin → Alerts* (`/admin/alerts`) shows the recipient counts
+and has **Send test alert**: the route writes `alert.test_requested`, the
+scheduler's next pass sends a labelled TEST to the real recipients and
+writes `alert.test_sent`; the web app still imports no sender, and a test
+is never read as state. **Three guards were amended, not removed** - the
+mailer's importer list (now three, exact), the template's "only the worker
+carries the gate" (now the two jobs, never the web app), the scheduler's
+env list - each with the date. **The known limit: if the scheduler job
+stops, neither alert fires**; Phase 13's `PHB job silent` rule on it covers
+that once deployed. **Nothing reaches the job until a template deployment
+runs.** The alerts share report email's gate (`basReportsAllowSend`), which
+is open in production: report runs since 2026-11-20 show *1 of 1 sent* (the
+owner's word, 2026-12-09). **The scheduler can send only these emails, only
+to people the access model names** - one send call, recipients from
+`alertRecipients` alone, no address from a request, a row or a setting -
+held by tests. Not proven: the container listing against real
+storage, an email in a real inbox. `WHY-ITS-BUILT-THIS-WAY.md` § 108;
+`runbook.md` → *You received a collector silent email*, *You received a
+backup missing email*, *Sending a test alert*, *An alert was due and no
+email arrived*, *Turning the platform alerts off for maintenance*,
+*Deploying the alert settings, once, after the merge*;
+`tests/platform-alerts.test.ts`.
 
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
