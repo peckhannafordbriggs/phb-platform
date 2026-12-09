@@ -575,7 +575,10 @@ collector's corrections. **Merged, built and deployed the same day as
 `part-e-shadow-ab9c3a3`, and by that day's 23:00 UTC report every path
 was observed or exercised**: both exercises held three runs of three and
 the chain replayed EQUIVALENT through Graph. The record's *Week 2* has
-each run and what it does not show; the count stood at one of four.
+each run and what it does not show; the count stood at one of four that
+evening and **two of four after Tuesday 2026-12-08**, a day with no new
+item, the laptop's two runs each after a snapshot, and `CCHMC 18` scrubbed
+by the laptop and replayed EQUIVALENT.
 `runbook.md` → *The synthetic exercises*.
 
 **Two findings from cutover prep, 2026-11-02, both true today.** (1) The

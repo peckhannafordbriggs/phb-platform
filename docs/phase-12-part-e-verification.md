@@ -883,18 +883,66 @@ the owner's reading, and it is why this table keeps that column. What is
 left for Thursday's 23:00 UTC report is the count (one of four on this
 evening), no STOP, and no FAIL beyond the two explained.
 
-**2026-12-08, Tuesday, as far as 13:00 UTC. [observed]** The 22:45 UTC
-feed of Monday and the 11:45 and 12:45 UTC feeds of Tuesday ran clean with
-no new item, and no exercise is pending, so each took under six minutes.
-The 12:45 run took snapshot `20261208-1245` at 12:49:39 UTC: 38 tracker
-rows, 27 intake states, the spec not drifted. Tuesday counts as the second
-day if the laptop runs after it (plan § 14b); the evidence will be
-`run_summary.md`'s time in that day's 21:00 UTC report.
+**2026-12-08, Tuesday: day two. [observed]** Read on 2026-12-09 from the
+copy's three reports of the day, its snapshots, and the jobs' system log.
 
-**Owed in this section:** `CCHMC 18` once the laptop scrubs it (at 12:49
-UTC on 2026-12-08 the copy still held its inputs and no attempt); and the
-counted days of Tuesday to Thursday, each needing a snapshot before the
-laptop's run.
+| | |
+|---|---|
+| Snapshots | `20261208-1245`, taken 12:49:39 UTC by feed `phbplat-prod-co-shadow-feed-29945565`: 38 tracker rows, 27 intake states, the spec not drifted. `20261208-1745`, taken 17:50:21 UTC by feed `phbplat-prod-co-shadow-feed-29945865`: 38 rows, 28 intake states (the one more is `CCHMC 18`, below), not drifted |
+| The laptop's runs | `run_summary.md` modified 13:10:04 UTC (printed by the 16:00 UTC report) and 18:02:34 UTC (the 21:00 and 23:00 UTC reports). Each came after a snapshot of the day: twenty minutes after the first, twelve after the second |
+| New classifier items | none. 30 items scored in all three reports, as on Monday evening |
+| The cloud path | twelve feed executions, 11:45 to 22:45 UTC, and three collector executions, 16:00, 21:00 and 23:00 UTC. Every one logged `Completed`; none failed and none is missing |
+| The reports | no STOP. The totals are Monday evening's: equivalent 203, not judged 14, more cautious 4, divergence 16, FAIL 3, STOP 0, none unstable. The FAIL rows are the three rows of the two excluded items and nothing else. The path table and both exercises' `held` are unchanged |
+
+So Tuesday counts under plan § 14b: a weekday whose snapshot preceded the
+laptop's run, with no new item. **The floor's count is two of four.**
+`WINDOW.md` prints *laptop run days seen: 5*, which is still the days the
+laptop ran and not the count.
+
+**`CCHMC 18`, scrubbed by the laptop and replayed: EQUIVALENT.
+[observed]** The CO that was waiting on Monday.
+
+- *The laptop's scrub.* In Tuesday's morning run. The review workbook in
+  the live attempt folder is timed 13:10:00 UTC, and the state reads
+  `complete`, attempt 1, Gate A approved, moved from `1 - New Requests`
+  to `3 - Ready for Vendor Pricing`. The state file stamps the scrub
+  `08:09:59Z`: Eastern time under a `Z`, the stamp of cutover item 1.4,
+  and the same scrub.
+- *The replay.* The copy's attempt folder was written at 13:45 to 13:46
+  UTC, inside the 13:45 feed. The 16:00 UTC collector
+  (`phbplat-prod-co-shadow-collect-29945760`) replayed it at 16:01:15 UTC
+  in one engine run of 51.5 seconds, batch `intake-cchmc18-01`,
+  instrument 3. Five files compared: the review workbook, the vendor
+  copy, `Intake Form.xlsx`, `Review.docx` and
+  `gate-a-scrub-payload.json`. No difference of any class and nothing on
+  one side only. The 21:00 and 23:00 UTC reports print the same line.
+- *Two intake files.* `intake_20261207172217.json` and
+  `intake_20261207172657.json` were both in the folder at the scrub. The
+  laptop's state names the second as the one it read; the replay was fed
+  both and read the second. It is the first CO of the window with two.
+  It is not evidence that the laptop's selection rule and the
+  container's agree where they could differ (cutover item 1.1): the two
+  files are named in the order they arrived, four minutes apart, and
+  this record did not read the originals' own times.
+- *Not compared.* The bulletin's two PDFs; the instrument compares no
+  PDF. In the laptop's attempt folder they are the sizes of the captured
+  inputs, 15,360,279 and 251,007 bytes.
+- *Where the replays stand.* `CCHMC 18` 01, `CCHMC 254` 01,
+  `CCHMC Temp Lab CD` 01 and `ZZ FLOW2 PR-03` 01 to 04, all EQUIVALENT.
+  `CCHMC 18` is a CO complete at its first scrub; the path table has no
+  row for that, so no row's count moved.
+
+**2026-12-09, Wednesday, as far as 13:45 UTC. [observed]** The 11:45 and
+12:45 UTC feeds both logged `Completed`. The 12:45 run took snapshot
+`20261209-1245` at 12:50:19 UTC: 38 tracker rows, 28 intake states, the
+spec not drifted. The laptop's `run_summary.md` in the synced live tree
+is timed 13:36:07 UTC, after that snapshot. Wednesday therefore counts as
+the third day once a report of the day prints that time with no STOP and
+no new FAIL; the first is the 16:00 UTC one.
+
+**Owed in this section:** Wednesday's reports, and Thursday's counted day
+with its 23:00 UTC report, which is the close (*Path coverage at close*,
+below).
 
 *(Week 3 and on: one section for each week the window stays open past the
 floor - a path not yet covered, a FAIL not yet explained, a count reset.)*
