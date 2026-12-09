@@ -529,9 +529,18 @@ model BasPoint {
 
   /// Why the platform hid this point: 'duplicate_copy' (it reads one value
   /// while the same measurement varies on another station of the building),
-  /// or NULL. Only ever set while hidden_source is 'auto' and the point is
-  /// hidden; a person's show or hide clears it.
+  /// 'stopped_at_station' (its history stopped on the station long ago and
+  /// the station still answers for it), 'empty_at_station' (the station has
+  /// listed the history for over 30 days and holds no record), or NULL. Only
+  /// ever set while hidden_source is 'auto' and the point is hidden; a
+  /// person's show or hide clears it. lib/modules/bas/stopped-points.ts.
   hiddenReason String? @map("hidden_reason")
+
+  /// The newest reading the point held when the platform hid it as
+  /// 'stopped_at_station' (2026-12-07): the date its history stopped. Set
+  /// only with that reason (a CHECK holds the pair). A reading newer than
+  /// this is what shows the point again.
+  stoppedSince DateTime? @map("stopped_since") @db.Timestamptz()
 
   /// The live point this one is a dead copy of, while hidden_reason is
   /// 'duplicate_copy'. SET NULL if that point is ever deleted.

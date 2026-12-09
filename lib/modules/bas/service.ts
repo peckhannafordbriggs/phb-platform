@@ -21,6 +21,7 @@ import type {
   RunRecordPoint,
   SiteOption,
   StationOption,
+  StoppedPoint,
   TrendGap,
   TrendPoint,
   TrendRange,
@@ -39,9 +40,11 @@ import {
 } from "./range";
 import {
   AT_RISK_ROLL_RISKS,
+  STOPPED_ROLL_RISKS,
   atRiskCount,
   historyUnknownCount,
   isAtRisk,
+  stoppedAtStationCount,
   toHorizonState,
   type CapacitySource,
   type HorizonIntervalSource,
@@ -77,6 +80,8 @@ import {
   type AxisSide,
   type LineIdentity,
 } from "./chart-lines";
+import { HEALTH_AS_SHOWN } from "./shown-risk";
+import { EMPTY_AT_STATION, STOPPED_AT_STATION } from "./stopped-points";
 import {
   booleanStates,
   valueKindFromDataType,
@@ -529,6 +534,9 @@ const RISK_VALUES: readonly RollRisk[] = [
   "buffer_not_full",
   "roll_horizon_unknown",
   "never_collected",
+  // The platform's two, from shown_risk (lib/modules/bas/shown-risk.ts).
+  "stopped_at_station",
+  "empty_at_station",
 ];
 
 /**
@@ -606,6 +614,8 @@ interface TotalsRow {
   risk_buffer_not_full: number;
   risk_roll_horizon_unknown: number;
   risk_never_collected: number;
+  risk_stopped_at_station: number;
+  risk_empty_at_station: number;
   comp_complete: number;
   comp_backfilling: number;
   comp_incomplete: number;
@@ -626,7 +636,7 @@ interface PointRow {
   site_name: string;
   point_role: string | null;
   unit: string | null;
-  roll_risk: string;
+  shown_risk: string;
   last_record_ts: Date | null;
   minutes_ago: number | null;
   roll_horizon_hours: number | null;
@@ -649,6 +659,27 @@ interface VanishedRow {
   site_name: string;
   station_name: string;
   last_record_ts: Date | null;
+}
+
+interface StoppedRow {
+  point_id: bigint;
+  point_name: string;
+  site_name: string;
+  station_name: string;
+  shown_risk: string;
+  last_record_ts: Date | null;
+}
+
+function toStoppedPoint(row: StoppedRow): StoppedPoint {
+  const empty = row.shown_risk === "empty_at_station";
+  return {
+    pointId: row.point_id.toString(),
+    pointName: row.point_name,
+    siteName: row.site_name,
+    stationName: row.station_name,
+    kind: empty ? "empty" : "stopped",
+    since: empty ? null : iso(row.last_record_ts),
+  };
 }
 
 /** One active point with everything the plausibility judge needs, plus its names for the card. */
@@ -741,12 +772,11 @@ export async function getCollectionHealth(
 
     // bas_v_collection_health exposes site_id AND station_id directly;
     // bas_readings and bas_ingest_runs reach both through bas_stations, exactly
-    // as Grafana does.
-    const healthSites = Prisma.sql`${siteFilter(siteIds, Prisma.sql`site_id`)}
-      AND ${stationFilter(stationId, Prisma.sql`station_id`)}`;
-    // The same filter with the view aliased `h`, for the statements that join
-    // bas_points (B8.3) - both sides carry a station_id, so the bare column
-    // name would be ambiguous.
+    // as Grafana does. The view is always aliased `h` here: every statement
+    // reads it through HEALTH_AS_SHOWN or joins bas_points (B8.3), and both
+    // carry a station_id, so the bare column name would be ambiguous. (Until
+    // 2026-12-07 the tiles read the view unaliased, through a second copy of
+    // this filter.)
     const healthSitesH = Prisma.sql`${siteFilter(siteIds, Prisma.sql`h.site_id`)}
       AND ${stationFilter(stationId, Prisma.sql`h.station_id`)}`;
     const stationSites = Prisma.sql`${siteFilter(siteIds, Prisma.sql`st.site_id`)}
@@ -768,23 +798,33 @@ export async function getCollectionHealth(
           -- point is still collected, so it can still fall behind its horizon
           -- or lose data, and it counts here exactly like a shown one. Only
           -- the per-point table leaves it out, and the screen says so.
-          count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'ok')::int
+          --
+          -- shown_risk, not the view's own risk column (2026-12-07): a history
+          -- the pass found stopped or empty at the station is counted under
+          -- its own two states and not as data_lost / never_collected. See
+          -- lib/modules/bas/shown-risk.ts, the one place that is decided.
+          count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'ok')::int
             AS risk_ok,
-          count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'at_risk')::int
+          count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'at_risk')::int
             AS risk_at_risk,
-          count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'data_lost')::int
+          count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'data_lost')::int
             AS risk_data_lost,
           -- The horizon itself is under four collector polls (2026-11-20).
-          count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'short_horizon')::int
+          count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'short_horizon')::int
             AS risk_short_horizon,
           -- Counted so the screen can name it; NOT added to pointsAtRisk below.
           -- A buffer below capacity has overwritten nothing.
-          count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'buffer_not_full')::int
+          count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'buffer_not_full')::int
             AS risk_buffer_not_full,
-          count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'roll_horizon_unknown')::int
+          count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'roll_horizon_unknown')::int
             AS risk_roll_horizon_unknown,
-          count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'never_collected')::int
+          count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'never_collected')::int
             AS risk_never_collected,
+          -- Counted so the screen can name them; NOT added to pointsAtRisk.
+          count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'stopped_at_station')::int
+            AS risk_stopped_at_station,
+          count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'empty_at_station')::int
+            AS risk_empty_at_station,
           -- The completeness check (phb-bas), by state. A point with no
           -- checkpoint row has a NULL here and is counted as unknown: never
           -- checked is not the same as checked and fine.
@@ -822,7 +862,7 @@ export async function getCollectionHealth(
           count(*) FILTER (WHERE NOT h.is_active
                              AND p.inactive_reason = 'no_longer_reported')::int
             AS points_no_longer_reported
-        FROM bas_v_collection_health h
+        FROM ${HEALTH_AS_SHOWN} h
         -- For is_visible and inactive_reason, which the view does not carry
         -- and should not: the six views are what Grafana and the AI read, and
         -- hiding is a preference of these screens alone.
@@ -861,7 +901,7 @@ export async function getCollectionHealth(
         h.site_name,
         h.point_role,
         h.unit,
-        h.roll_risk,
+        h.shown_risk,
         h.last_record_ts,
         round(h.seconds_since_last_record / 60.0)::int AS minutes_ago,
         (h.horizon_s / 3600.0)::float8 AS roll_horizon_hours,
@@ -876,7 +916,7 @@ export async function getCollectionHealth(
         h.station_count,
         h.held_count,
         p.is_visible AS visible
-      FROM bas_v_collection_health h
+      FROM ${HEALTH_AS_SHOWN} h
       JOIN bas_points p USING (point_id)
       WHERE h.is_active AND ${healthSitesH}
       -- Grafana's ordering, and it is the right one: NULLS FIRST puts a point
@@ -913,6 +953,29 @@ export async function getCollectionHealth(
         AND p.inactive_reason = 'no_longer_reported'
         AND ${healthSitesH}
       ORDER BY h.last_record_ts DESC NULLS LAST, ${shownPointName(Prisma.sql`h`)}, h.point_id
+    `;
+
+    // --- histories stopped or empty at the station (2026-12-07) -------------
+
+    // By name, with the date the readings ended. These points are hidden by
+    // the pass that found them, so the per-point table does not draw them;
+    // this list is where they are named. Same relation, same column, as the
+    // count on the line above it - the two cannot disagree.
+    const stopped = await tx.$queryRaw<StoppedRow[]>`
+      SELECT
+        h.point_id,
+        ${shownPointName(Prisma.sql`h`)} AS point_name,
+        h.site_name,
+        COALESCE(st.display_name, st.niagara_station_name) AS station_name,
+        h.shown_risk,
+        h.last_record_ts
+      FROM ${HEALTH_AS_SHOWN} h
+      JOIN bas_points p USING (point_id)
+      JOIN bas_stations st ON st.station_id = h.station_id
+      WHERE h.is_active
+        AND h.shown_risk IN (${Prisma.join([...STOPPED_ROLL_RISKS])})
+        AND ${healthSitesH}
+      ORDER BY station_name, ${shownPointName(Prisma.sql`h`)}, h.point_id
     `;
 
     // --- values that have stopped changing (2026-09-28) ---------------------
@@ -1104,12 +1167,12 @@ export async function getCollectionHealth(
           >`
             SELECT
               count(*) FILTER (WHERE h.is_active)::int AS active_points,
-              count(*) FILTER (WHERE h.is_active AND ${atRiskSql(Prisma.sql`h.roll_risk`)})::int
+              count(*) FILTER (WHERE h.is_active AND ${atRiskSql(Prisma.sql`h.shown_risk`)})::int
                 AS points_at_risk,
               count(*) FILTER (WHERE NOT h.is_active
                                  AND p.inactive_reason = 'no_longer_reported')::int
                 AS points_no_longer_reported
-            FROM bas_v_collection_health h
+            FROM ${HEALTH_AS_SHOWN} h
             JOIN bas_points p USING (point_id)
             WHERE ${siteFilter(entitled, Prisma.sql`h.site_id`)}
           `,
@@ -1135,6 +1198,7 @@ export async function getCollectionHealth(
       readingTotals,
       points,
       vanished,
+      stopped,
       plausibilityRows,
       runs,
       newestRun,
@@ -1153,6 +1217,8 @@ export async function getCollectionHealth(
     buffer_not_full: result.totals.risk_buffer_not_full,
     roll_horizon_unknown: result.totals.risk_roll_horizon_unknown,
     never_collected: result.totals.risk_never_collected,
+    stopped_at_station: result.totals.risk_stopped_at_station,
+    empty_at_station: result.totals.risk_empty_at_station,
   };
 
   // By the one list. buffer_not_full is not in it: a buffer below capacity has
@@ -1241,6 +1307,7 @@ export async function getCollectionHealth(
       pointsAtRisk,
       pointsHistoryUnknown: historyUnknownCount(riskCounts),
       riskCounts,
+      pointsStoppedAtStation: stoppedAtStationCount(riskCounts),
       hiddenPoints: result.totals.hidden_points,
       hiddenPointsAtRisk,
       pointsNoLongerReported: result.totals.points_no_longer_reported,
@@ -1251,6 +1318,7 @@ export async function getCollectionHealth(
     },
     points,
     vanished: result.vanished.map(toVanishedPoint),
+    stopped: result.stopped.map(toStoppedPoint),
     plausibility,
     runs: result.runs.map(toIngestRunRow),
     newestRunAt: iso(result.newestRun),
@@ -1293,6 +1361,8 @@ interface DashboardRow {
   risk_buffer_not_full: number;
   risk_roll_horizon_unknown: number;
   risk_never_collected: number;
+  risk_stopped_at_station: number;
+  risk_empty_at_station: number;
   minutes_since: number | null;
 }
 
@@ -1363,16 +1433,22 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
         -- alone. is_visible appears nowhere. A hidden point is still collected
         -- and can still lose data, so it is in the card's figure.
         count(*) FILTER (WHERE h.is_active)::int AS active_points,
-        count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'ok')::int AS risk_ok,
-        count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'at_risk')::int AS risk_at_risk,
-        count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'data_lost')::int AS risk_data_lost,
-        count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'short_horizon')::int AS risk_short_horizon,
-        count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'buffer_not_full')::int
+        -- shown_risk, as on Collection Health: a history stopped or empty at
+        -- the station is its own state, not data_lost / never_collected.
+        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'ok')::int AS risk_ok,
+        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'at_risk')::int AS risk_at_risk,
+        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'data_lost')::int AS risk_data_lost,
+        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'short_horizon')::int AS risk_short_horizon,
+        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'buffer_not_full')::int
           AS risk_buffer_not_full,
-        count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'roll_horizon_unknown')::int
+        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'roll_horizon_unknown')::int
           AS risk_roll_horizon_unknown,
-        count(*) FILTER (WHERE h.is_active AND h.roll_risk = 'never_collected')::int
+        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'never_collected')::int
           AS risk_never_collected,
+        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'stopped_at_station')::int
+          AS risk_stopped_at_station,
+        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'empty_at_station')::int
+          AS risk_empty_at_station,
         -- Collection Health's "Since newest reading", scoped to the project.
         (SELECT (EXTRACT(EPOCH FROM (now() - max(r.ts))) / 60.0)::float8
            FROM bas_readings r
@@ -1388,7 +1464,7 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
       LEFT JOIN bas_sites ps
         ON ps.project_id = pr.project_id
        AND ${siteFilter(entitled, Prisma.sql`ps.site_id`)}
-      LEFT JOIN bas_v_collection_health h ON h.site_id = ps.site_id
+      LEFT JOIN ${HEALTH_AS_SHOWN} h ON h.site_id = ps.site_id
       WHERE ${projectScope(entitled)}
       GROUP BY pr.project_id, pr.name, o.name
       ORDER BY o.name, pr.name
@@ -1416,6 +1492,8 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
         buffer_not_full: row.risk_buffer_not_full,
         roll_horizon_unknown: row.risk_roll_horizon_unknown,
         never_collected: row.risk_never_collected,
+        stopped_at_station: row.risk_stopped_at_station,
+        empty_at_station: row.risk_empty_at_station,
       };
       return {
         projectId: row.project_id.toString(),
@@ -1546,7 +1624,7 @@ function toPointHealthRow(row: PointRow): PointHealthRow {
     siteName: row.site_name,
     pointRole: row.point_role,
     unit: row.unit,
-    risk: toRollRisk(row.roll_risk),
+    risk: toRollRisk(row.shown_risk),
     lastReadingAt: iso(row.last_record_ts),
     minutesAgo: row.minutes_ago,
     rollHorizonHours: row.roll_horizon_hours,
@@ -1720,6 +1798,7 @@ interface HiddenPointRow {
   hidden_source: string | null;
   hidden_reason: string | null;
   duplicate_of: bigint | null;
+  stopped_since: Date | null;
   station_name: string;
 }
 
@@ -1773,6 +1852,29 @@ async function loadHiddenDuplicate(
 
 export const HIDDEN_POINT_MESSAGE =
   "That point is hidden from Point Explorer. Show it again under Settings → Points.";
+
+/**
+ * The refusal for a point the PLATFORM hid because its history stopped, or
+ * is empty, at the station (2026-12-07). Still a refusal - there is nothing
+ * recent to draw - and it says why the point is hidden and that nobody hid
+ * it, so a bookmark does not read as somebody's decision. Null for any other
+ * hidden point, which gets HIDDEN_POINT_MESSAGE.
+ */
+export function stoppedPointMessage(point: {
+  hidden_source: string | null;
+  hidden_reason: string | null;
+  stopped_since: Date | null;
+}): string | null {
+  if (point.hidden_source !== "auto") return null;
+  if (point.hidden_reason === STOPPED_AT_STATION && point.stopped_since !== null) {
+    const since = point.stopped_since.toISOString().slice(0, 10);
+    return `That point was hidden automatically: its history stopped at the station, and its newest reading is from ${since}. It is shown again when a new reading arrives, or under Settings → Points.`;
+  }
+  if (point.hidden_reason === EMPTY_AT_STATION) {
+    return "That point was hidden automatically: its history is empty at the station. It is shown again when a reading arrives, or under Settings → Points.";
+  }
+  return null;
+}
 
 /** Grafana's point picker is single-select, and so is this. See `getPointExplorer`. */
 export function parsePointId(value: string | null | undefined): bigint | null {
@@ -2046,7 +2148,7 @@ async function loadSeries(
 
 /** One point's row in bas_v_collection_health, for the Data health tile. */
 interface HistoryRow {
-  roll_risk: string;
+  shown_risk: string;
   horizon_state: string | null;
   roll_horizon_hours: number | null;
   current_horizon_hours: number | null;
@@ -2068,7 +2170,7 @@ function toIntervalSource(value: string | null): HorizonIntervalSource {
 /** The view row as the tile reads it. Shared with Collection Health's per-point horizon. */
 function toPointHistory(row: HistoryRow): PointHistory {
   return {
-    risk: toRollRisk(row.roll_risk),
+    risk: toRollRisk(row.shown_risk),
     horizon: {
       state: toHorizonState(row.horizon_state),
       hours: row.roll_horizon_hours,
@@ -2375,7 +2477,8 @@ export async function getPointExplorer(
       // this can only ever describe a point the viewer could see if shown.
       const hidden = await tx.$queryRaw<HiddenPointRow[]>`
         SELECT v.point_id, p.niagara_history_name, p.unit, p.hidden_source, p.hidden_reason,
-               p.duplicate_of, COALESCE(st.display_name, st.niagara_station_name) AS station_name
+               p.duplicate_of, p.stopped_since,
+               COALESCE(st.display_name, st.niagara_station_name) AS station_name
         FROM bas_v_point v
         JOIN bas_points p USING (point_id)
         JOIN bas_stations st ON st.station_id = p.station_id
@@ -2390,7 +2493,7 @@ export async function getPointExplorer(
       if (hiddenDuplicate === null) {
         throw new BasError(
           "point_not_found",
-          hidden.length > 0 ? HIDDEN_POINT_MESSAGE : POINT_NOT_AVAILABLE_MESSAGE,
+          copy !== undefined ? (stoppedPointMessage(copy) ?? HIDDEN_POINT_MESSAGE) : POINT_NOT_AVAILABLE_MESSAGE,
         );
       }
     }
@@ -2598,13 +2701,13 @@ export async function getPointExplorer(
     const history =
       (
         await tx.$queryRaw<HistoryRow[]>`
-          SELECT roll_risk, horizon_state,
-                 (horizon_s / 3600.0)::float8 AS roll_horizon_hours,
-                 (current_full_span_s / 3600.0)::float8 AS current_horizon_hours,
-                 station_count, effective_capacity, capacity_source,
-                 effective_interval_s, interval_source
-          FROM bas_v_collection_health
-          WHERE point_id = ${pointId}
+          SELECT h.shown_risk, h.horizon_state,
+                 (h.horizon_s / 3600.0)::float8 AS roll_horizon_hours,
+                 (h.current_full_span_s / 3600.0)::float8 AS current_horizon_hours,
+                 h.station_count, h.effective_capacity, h.capacity_source,
+                 h.effective_interval_s, h.interval_source
+          FROM ${HEALTH_AS_SHOWN} h
+          WHERE h.point_id = ${pointId}
         `
       )[0] ?? null;
 

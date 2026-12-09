@@ -6,6 +6,7 @@ import { equipmentKey, groupEquipmentPrefixes, groupIncludedByDefault } from "./
 import { readableName, suggestClassification, type EquipmentFacts, type RoleFacts } from "./suggestions";
 import { planStationPieces, stationUnit } from "./station-equipment";
 import { countChangesByStation, hideDuplicateCopies, runDuplicatePass, type DuplicatePass } from "./auto-hide";
+import { countStoppedByStation, hideStoppedPoints, runStoppedPass, type StoppedPass } from "./auto-hide-stopped";
 import type { StationAssignment, StationAssignmentOutcome } from "./types";
 
 export type { StationAssignment, StationAssignmentOutcome } from "./types";
@@ -85,6 +86,8 @@ export interface AssignmentPass {
   failed: Array<{ stationId: string; stationName: string; error: string }>;
   /** The duplicate-copy step, per building (2026-11-23). Its counts are also on each station above. */
   duplicates: DuplicatePass;
+  /** The stopped-at-the-station step, every station at once (2026-12-07). Its counts are also on each station above. */
+  stopped: StoppedPass;
 }
 
 // ---------------------------------------------------------------------------
@@ -517,6 +520,8 @@ async function writePlan(
     needDecision: await countNeedDecision(tx, facts.stationId),
     duplicatesHidden: 0,
     duplicatesShown: 0,
+    stoppedHidden: 0,
+    stoppedShown: 0,
   };
   // A press of the button writes its summary after the duplicate step, in
   // autoAssignStation, so the one row carries both.
@@ -548,6 +553,8 @@ async function writeSummary(
       needDecision: result.needDecision,
       duplicatesHidden: result.duplicatesHidden,
       duplicatesShown: result.duplicatesShown,
+      stoppedHidden: result.stoppedHidden,
+      stoppedShown: result.stoppedShown,
     },
   });
 }
@@ -572,6 +579,8 @@ export async function autoAssignStation(stationId: bigint, trigger: AutoAssignTr
     needDecision: await countNeedDecision(prisma, stationId),
     duplicatesHidden: 0,
     duplicatesShown: 0,
+    stoppedHidden: 0,
+    stoppedShown: 0,
   });
 
   const result =
@@ -600,6 +609,11 @@ export async function autoAssignStation(stationId: bigint, trigger: AutoAssignTr
       result.duplicatesHidden = changes.filter((c) => c.kind === "hidden").length;
       result.duplicatesShown = changes.filter((c) => c.kind === "shown").length;
     }
+    // Histories that stopped at the station (2026-12-07): this station's
+    // points, by the scheduler's own function.
+    const stopped = await hideStoppedPoints({ stationId }, trigger);
+    result.stoppedHidden = stopped.filter((c) => c.kind === "hidden").length;
+    result.stoppedShown = stopped.filter((c) => c.kind === "shown").length;
     await writeSummary(prisma, facts, result, trigger);
   }
   return result;
@@ -627,6 +641,7 @@ export async function runAutoAssignPass(now: Date = new Date()): Promise<Assignm
     stations: [],
     failed: [],
     duplicates: { buildings: 0, changes: [], failed: [] },
+    stopped: { changes: [], error: null },
   };
   for (const station of stations) {
     if (Number(station.candidates) === 0) {
@@ -643,6 +658,8 @@ export async function runAutoAssignPass(now: Date = new Date()): Promise<Assignm
         needDecision: Number(station.need_decision),
         duplicatesHidden: 0,
         duplicatesShown: 0,
+        stoppedHidden: 0,
+        stoppedShown: 0,
       });
       continue;
     }
@@ -665,6 +682,16 @@ export async function runAutoAssignPass(now: Date = new Date()): Promise<Assignm
     const entry = counts.get(station.stationId);
     station.duplicatesHidden = entry?.hidden ?? 0;
     station.duplicatesShown = entry?.shown ?? 0;
+  }
+
+  // Histories that stopped at the station, after the duplicate step: one
+  // query for the candidates, one for their stations' latest passes.
+  pass.stopped = await runStoppedPass(now);
+  const stoppedCounts = countStoppedByStation(pass.stopped.changes);
+  for (const station of pass.stations) {
+    const entry = stoppedCounts.get(station.stationId);
+    station.stoppedHidden = entry?.hidden ?? 0;
+    station.stoppedShown = entry?.shown ?? 0;
   }
   return pass;
 }

@@ -10425,6 +10425,161 @@ the change is the real off switch. `WHY-ITS-BUILT-THIS-WAY.md` § 95.
 
 ---
 
+## A point was hidden automatically and should not have been
+
+Built 2026-12-07. The scheduler's point pass (every fifteen minutes,
+`phbplat-prod-bas-reports-sched`) ends with two steps that hide points by
+themselves. One hides dead duplicate copies - the entry above. The other,
+`lib/modules/bas/auto-hide-stopped.ts` over the rules in
+`lib/modules/bas/stopped-points.ts`, hides a history that has **stopped at
+the station**: this entry.
+
+**What it does.** A collected point is hidden as *stopped at the station*
+when all of these hold:
+
+- its newest reading is more than **30 days** old;
+- its roll horizon is **measured** (its buffer has been seen full) and the
+  silence is at least **20 times** that horizon - *Not full yet* and
+  *Unknown* never qualify, which is what keeps a quiet alarm out;
+- the station is answering for it: the collector's last attempt on that
+  history succeeded within 24 hours, the station gave its own count for it,
+  the station holds nothing newer than the platform does, and the station's
+  latest finished pass in the last 24 hours was `ok` or `partial`;
+- no person has set its *Shown* box.
+
+A history that has **never** had a record is hidden as *empty at the
+station* when the collector has listed it for more than 30 days, the
+station's own count for it is zero, and the same evidence holds.
+
+Hidden means what it always means: **still collected**, out of reports,
+Analyze and the stuck-value check. The point's role, equipment and label are
+not touched. It no longer reads *Data lost* or *Never collected* and is **not
+counted in points at risk**; Collection Health lists it under *N points
+stopped at the station* beneath the at-risk figure. When a new reading
+arrives the next pass shows it again and the status goes.
+
+**Where to see them.** Settings → General, the station's row: *N hidden:
+stopped at the station*. Clicking it opens the Points list on *Hidden:
+stopped at the station (N)*, each row reading *automatically · stopped at the
+station since Jan 8, 2026* with **Unhide**. Point Explorer, asked for one,
+says *That point was hidden automatically: its history stopped at the
+station, and its newest reading is from 2026-01-08.* The weekly report counts
+them in its existing Point Inventory line, *N points on <station> are hidden
+in Settings and were left out of this report*.
+
+**Symptom: a point is hidden and it should not be.** First read why. Every
+hide is one audit row with the numbers it was judged by:
+
+```sql
+SELECT a.occurred_at, e.email, a.action,
+       a.metadata->>'stationName' AS station, a.metadata->>'pointName' AS point,
+       a.metadata->>'reason' AS reason,
+       a.metadata->>'newestReadingAt' AS newest_reading,
+       a.metadata->>'silentDays' AS silent_days,
+       a.metadata->>'measuredHorizonHours' AS horizon_h,
+       a.metadata->>'horizonMultiple' AS horizons_silent,
+       a.metadata->'station' AS what_the_collector_recorded,
+       a.metadata->>'trigger' AS trigger
+  FROM audit_events a LEFT JOIN employees e ON e.id = a.actor_employee_id
+ WHERE a.action IN ('bas.point_auto_hidden', 'bas.point_auto_shown')
+   AND a.metadata->>'reason' IN ('stopped_at_station', 'empty_at_station', 'new_reading')
+ ORDER BY a.occurred_at DESC
+ LIMIT 50;
+```
+
+`email` is empty when the scheduler did it and a person's when it was *Run
+assignment now*. The audit log screen shows account and access events only, so SQL is the
+way to read these.
+
+**Fix:** **Unhide** on its row in Settings → Points (or tick its *Shown*
+box). That is a person's choice: the point is stamped `hidden_source =
+'manual'`, and **no automatic step ever hides it again**. Know what you get
+back: until the history records again the point reads *Data lost* (or *Never
+collected*) and **counts in points at risk**, as it did before 2026-12-07.
+That is correct for a point you believe should be recording - it is the
+alarm you are asking for. If the history really is dead on the station and
+somebody simply wants it out of the way, leave it hidden.
+
+To hand a point back to the platform after a person has shown or hidden it:
+`UPDATE bas_points SET hidden_source = NULL, is_visible = true WHERE point_id
+= <id>` (a point hidden by a person has no reason to clear), and the next
+pass decides it.
+
+**Symptom: a point stopped months ago and is NOT hidden.** One condition
+fails. This prints each one for a station's silent points:
+
+```sql
+SELECT p.niagara_history_name, p.hidden_source, h.horizon_state,
+       c.last_record_ts,
+       c.last_record_ts < now() - interval '30 days'                  AS a_silent_30d,
+       h.horizon_state = 'measured'
+         AND EXTRACT(EPOCH FROM (now() - c.last_record_ts)) >= 20 * h.measured_horizon_s
+                                                                      AS b_20_measured_horizons,
+       c.last_status = 'ok' AND c.last_run_at > now() - interval '24 hours'
+         AND c.station_count IS NOT NULL
+         AND c.completeness_checked_at > now() - interval '24 hours'  AS c_station_answered_for_it,
+       c.station_end <= c.last_record_ts                              AS c_station_has_nothing_newer,
+       (SELECT r.status FROM bas_ingest_runs r
+         WHERE r.station_id = p.station_id AND r.finished_at IS NOT NULL
+           AND r.started_at > now() - interval '24 hours'
+         ORDER BY r.finished_at DESC LIMIT 1)                         AS latest_pass,
+       p.first_seen_at, c.station_count
+  FROM bas_points p
+  JOIN bas_v_collection_health h USING (point_id)
+  LEFT JOIN bas_sync_checkpoints c USING (point_id)
+ WHERE p.station_id = <station id> AND p.is_active
+   AND (c.last_record_ts IS NULL OR c.last_record_ts < now() - interval '5 days')
+ ORDER BY 1;
+```
+
+The usual answers: `horizon_state` is `not_full` (an alarm or a state point
+that has simply not changed - by design, never hidden); `hidden_source` is
+`manual` (a person decided); `latest_pass` is `failed` or empty (the station
+is not answering, and that is the problem to fix - *A BAS run says `ok` and a
+point holds nothing* and the collector entries); `c_station_answered_for_it`
+is false with `last_status = 'error'` (the station no longer lists the
+history; the collector will mark it `no_longer_reported` at its next
+discovery, and Collection Health's vanished-points card owns it). For a
+history with no reading at all, `first_seen_at` must be more than 30 days
+ago and `station_count` must be 0: CEI_AHU_7's `AHU_7_Ra_Fan_DP_1` to `_6`,
+first listed 2026-11-20, are hidden as empty from 2026-12-20.
+
+**Symptom: a sensor reads one value for ever and is not hidden.** Correct.
+A sensor that keeps writing the same value is recording; the stuck-value
+card on Collection Health owns it (*Collection Health says a value has
+stopped changing*). This step hides a history that has stopped being
+written, never one that is written flat.
+
+**Symptom: Grafana or the office PC's health check still says `data_lost`
+for these points.** By design. `bas_v_collection_health` was not changed;
+the status is the platform's screens' (`lib/modules/bas/shown-risk.ts`), like
+labels and Hidden. `healthcheck.py` *(phb-bas)* will keep listing them.
+
+**Symptom: a scheduler execution reads Failed and its log says "the
+stopped-at-the-station step failed; see the line above".** The line above is
+the error. A check violation naming `bas_points_stopped_since_check` or
+`bas_points_hidden_reason_check` means something wrote `is_visible` or the
+reason without the other half; only the Settings service and the two
+automatic steps write them, and all clear both together. *Run assignment
+now* on a station runs the same code for that station and shows the error.
+
+**There is no switch.** In an emergency, this puts back every point the step
+hid and keeps them shown - they read *Data lost* / *Never collected* and
+count at risk again:
+
+```sql
+UPDATE bas_points
+   SET is_visible = true, hidden_source = 'manual', hidden_reason = NULL, stopped_since = NULL
+ WHERE hidden_reason IN ('stopped_at_station', 'empty_at_station');
+```
+
+Reverting the change is the real off switch. The thresholds are named
+constants with their reasons in `lib/modules/bas/stopped-points.ts`;
+`tests/bas-stopped-points.test.tsx` says what moves when one changes.
+`WHY-ITS-BUILT-THIS-WAY.md` § 106.
+
+---
+
 ## A point's trend stops on one date and a near-identical point's starts later ("N points look renamed")
 
 Built 2026-12-02. **Symptom:** a sensor's history is split across two

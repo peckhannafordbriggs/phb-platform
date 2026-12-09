@@ -31,7 +31,9 @@ import {
   describeBulkVisibilityResult,
   describeEquipmentFromNamesResult,
   describeCollected,
+  RISK_EXPLANATION,
   describeCopyOf,
+  describeStoppedPoint,
   describePlausibility,
   describePointCompleteness,
   describeSuggestion,
@@ -116,9 +118,11 @@ export interface PointFilters {
   /**
    * Shown or hidden (2026-11-23). `hidden`: every hidden point, whoever hid
    * it. `duplicate_copy`: the dead copies the platform hid - each row says
-   * what it is a copy of and offers Unhide.
+   * what it is a copy of and offers Unhide. `stopped` (2026-12-07): the
+   * histories the platform hid because they stopped, or are empty, at the
+   * station - each row says which and since when, and offers Unhide.
    */
-  visibility: "any" | "hidden" | "duplicate_copy";
+  visibility: "any" | "hidden" | "duplicate_copy" | "stopped";
 }
 
 export const NO_POINT_FILTERS: PointFilters = {
@@ -133,6 +137,29 @@ export const NO_POINT_FILTERS: PointFilters = {
 /** A dead copy the platform hid (2026-11-23): the filter's predicate, and the row's. */
 export function pointIsHiddenCopy(point: Pick<SettingsPoint, "visible" | "hiddenReason">): boolean {
   return !point.visible && point.hiddenReason === "duplicate_copy";
+}
+
+/**
+ * A history the platform hid because it stopped, or is empty, at the station
+ * (2026-12-07): the filter's predicate, and the row's.
+ */
+export function pointIsHiddenStopped(point: Pick<SettingsPoint, "visible" | "hiddenReason">): boolean {
+  return !point.visible && (point.hiddenReason === "stopped_at_station" || point.hiddenReason === "empty_at_station");
+}
+
+/** The row's words: "stopped at the station since Jan 8, 2026", or "empty at the station". */
+export function describeStoppedRow(
+  point: Pick<SettingsPoint, "hiddenReason" | "stoppedSince">,
+  locale?: string,
+  timeZone?: string,
+): string {
+  const words = describeStoppedPoint(
+    { kind: point.hiddenReason === "empty_at_station" ? "empty" : "stopped", since: point.stoppedSince ?? null },
+    locale,
+    timeZone,
+  );
+  // After "automatically ·", so no capital; the date keeps its own.
+  return words.charAt(0).toLowerCase() + words.slice(1);
 }
 
 /** The card's predicate, for one row. */
@@ -162,6 +189,7 @@ export function pointMatchesFilters(point: SettingsPoint, filters: PointFilters)
   // Absent on a filter object built before the field existed: no filter.
   if (filters.visibility === "hidden" && point.visible) return false;
   if (filters.visibility === "duplicate_copy" && !pointIsHiddenCopy(point)) return false;
+  if (filters.visibility === "stopped" && !pointIsHiddenStopped(point)) return false;
   return true;
 }
 
@@ -417,9 +445,10 @@ export function StationPoints({
   }, []);
 
   /**
-   * Unhide a dead copy the platform hid (2026-11-23). The same PATCH the
-   * Shown box sends, so it is a person's choice - 'manual' - and the
-   * duplicate step never hides it again. Refetched rather than flipped,
+   * Unhide a point the platform hid - a dead copy (2026-11-23) or a history
+   * stopped at the station (2026-12-07). The same PATCH the Shown box sends,
+   * so it is a person's choice - 'manual' - and no automatic step ever hides
+   * it again. Refetched rather than flipped,
    * because the row's "copy of" goes with it.
    */
   const unhide = useCallback(
@@ -982,6 +1011,10 @@ function ClassificationToolbar({
             {
               value: "duplicate_copy",
               label: `Hidden: duplicate copies (${list.points.filter(pointIsHiddenCopy).length})`,
+            },
+            {
+              value: "stopped",
+              label: `Hidden: stopped at the station (${list.points.filter(pointIsHiddenStopped).length})`,
             },
           ]}
           className="min-w-52"
@@ -1563,6 +1596,30 @@ function PointRow({
                   disabled={busy}
                   onClick={() => void onUnhide(point)}
                   title="Show this point again. It becomes a person's choice, and is never hidden automatically again."
+                >
+                  Unhide
+                </Button>
+              </>
+            )}
+          </span>
+        )}
+        {/* A history stopped or empty at the station (2026-12-07): which, since when, and Unhide. */}
+        {pointIsHiddenStopped(point) && (
+          <span
+            className="block text-[var(--muted)]"
+            data-testid="bas-point-stopped"
+            title={RISK_EXPLANATION[point.hiddenReason === "empty_at_station" ? "empty_at_station" : "stopped_at_station"]}
+          >
+            automatically ·{" "}
+            {describeStoppedRow(point)}
+            {onUnhide !== undefined && (
+              <>
+                {" "}
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void onUnhide(point)}
+                  title="Show this point again. It becomes a person's choice, and is never hidden automatically again. It will read Data lost or Never collected, and count at risk, until it records again."
                 >
                   Unhide
                 </Button>

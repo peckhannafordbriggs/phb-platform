@@ -163,6 +163,15 @@ export type AuditAction =
    * `bas.point_auto_shown`: the platform showed a former copy again -
    * `reason` "readings_vary" (it varies now) or "swap" (it varies and the
    * point it copied is now the flat one, which is hidden in its place).
+   *
+   * Since 2026-12-07 the same two actions record a history that stopped, or
+   * is empty, at the station (lib/modules/bas/auto-hide-stopped.ts), told
+   * apart by `reason`: hidden with "stopped_at_station" (`newestReadingAt`,
+   * `silentDays`, `measuredHorizonHours`, `horizonMultiple`) or
+   * "empty_at_station" (`firstSeenAt`, `listedDays`), each with the
+   * `thresholds` it was judged by and, under `station`, what the collector
+   * had recorded for the point and its station; shown with "new_reading" and
+   * the `previousReason`.
    */
   | "bas.point_auto_hidden"
   | "bas.point_auto_shown"

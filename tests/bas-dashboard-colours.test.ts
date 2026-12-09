@@ -110,6 +110,8 @@ const risks = (over: Partial<Record<RollRisk, number>> = {}): Record<RollRisk, n
   roll_horizon_unknown: 0,
   short_horizon: 0,
   never_collected: 0,
+  stopped_at_station: 0,
+  empty_at_station: 0,
   ...over,
 });
 

@@ -149,6 +149,9 @@ describe("the five tiles", () => {
       buffer_not_full: 0,
       roll_horizon_unknown: 1,
       never_collected: 1,
+      // 2026-12-07: their own counts, never in the at-risk figure.
+      stopped_at_station: 0,
+      empty_at_station: 0,
     });
     expect(result.totals.pointsAtRisk).toBe(3);
     expect(result.totals.pointsHistoryUnknown).toBe(1);
@@ -722,6 +725,8 @@ describe("the building filter", () => {
       buffer_not_full: 0,
       roll_horizon_unknown: 1,
       never_collected: 0,
+      stopped_at_station: 0,
+      empty_at_station: 0,
     });
   });
 

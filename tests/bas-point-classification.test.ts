@@ -894,7 +894,7 @@ describe("the list's rules", () => {
     horizon: { state: "unknown", hours: null, currentHours: null, stationCount: null, capacity: null, capacitySource: "entered", intervalS: null, intervalSource: null },
     rollRisk: null,
     collected: true, inactiveReason: null, completeness: null, lastRecordAt: null, visible: true,
-    plausibility: notCheckedPlausibility("no_role"), assignmentSource: null, needsDecision: false, hiddenSource: null, hiddenReason: null, duplicateOf: null, ...over,
+    plausibility: notCheckedPlausibility("no_role"), assignmentSource: null, needsDecision: false, hiddenSource: null, hiddenReason: null, stoppedSince: null, duplicateOf: null, ...over,
   });
 
   it("filters by role, equipment and collected, and 'select all shown' is the filtered set", () => {

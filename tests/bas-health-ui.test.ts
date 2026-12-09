@@ -63,6 +63,8 @@ const EVERY_RISK: RollRisk[] = [
   "buffer_not_full",
   "roll_horizon_unknown",
   "never_collected",
+  "stopped_at_station",
+  "empty_at_station",
 ];
 
 describe("unknown is never rendered as safe", () => {
@@ -111,6 +113,8 @@ const atRisk = (partial: Partial<Record<RollRisk, number>>): Record<RollRisk, nu
   roll_horizon_unknown: 0,
   short_horizon: 0,
   never_collected: 0,
+  stopped_at_station: 0,
+  empty_at_station: 0,
   ...partial,
 });
 
@@ -509,6 +513,8 @@ describe("the risk breakdown says which states make up the total", () => {
     roll_horizon_unknown: 0,
     short_horizon: 0,
     never_collected: 0,
+    stopped_at_station: 0,
+    empty_at_station: 0,
     ...partial,
   });
 
@@ -539,6 +545,8 @@ describe("the risk breakdown says which states make up the total", () => {
       short_horizon: 1,
       roll_horizon_unknown: 1,
       never_collected: 1,
+      stopped_at_station: 0,
+      empty_at_station: 0,
     });
 
     expect(riskBreakdown(all).map((entry) => entry.risk).sort()).toEqual(

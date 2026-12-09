@@ -578,6 +578,8 @@ describe("the cards as rendered", () => {
     roll_horizon_unknown: 0,
     short_horizon: 0,
     never_collected: 0,
+    stopped_at_station: 0,
+    empty_at_station: 0,
     ...over,
   });
   const render = (data: BasDashboard, canAdminister = false) =>
