@@ -2381,7 +2381,13 @@ of 2026-11-02), read by nothing in the platform; it lives only in the
 gitignored parameters file, which carried neither it nor either flag on
 2026-12-08. No availability test, by decision. With the alerts on, the
 feed's refusal to run past a STOP file in the shadow copy is an email an
-hour until a person clears it, by design. `docs/phase-13-verification.md`
+hour until a person clears it, by design. **A flag turned off pauses and
+removes nothing**: a template deployment is incremental, so a job or a rule
+the template stops naming is left as it is, schedule included (what-if,
+2026-12-09: the three shadow jobs read *Ignore* under
+`enableCoShadow=false`); a schedule is paused by parking its cron parameter
+or deleting the job - `runbook.md` → *How to pause a schedule
+deliberately*. `docs/phase-13-verification.md`
 (§ 7 is the read-back); `runbook.md` → *Alerts (Phase 13 Part B)*;
 `WHY-ITS-BUILT-THIS-WAY.md` § 107.
 

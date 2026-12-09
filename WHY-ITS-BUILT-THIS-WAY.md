@@ -5435,8 +5435,12 @@ an empty list - and the parameter's description says the rest.
 `by`, or count completions and alert below one, and a job that never ran
 returns no row at all: the rule then rests on how Azure reads an empty
 result, which its own guidance says a log alert does badly.
-Move the silence rules out from behind the jobs' flags and a deliberate
-pause produces an alert every six hours. Point `alertContactEmails` at a
+Move the silence rules out from behind the jobs' flags and a deployment
+creates a rule for a job it never created, which emails every six hours
+from its first evaluation. (The flags decide what a deployment creates, and
+nothing else: one turned off later removes neither the job nor its rule -
+`runbook.md` → *How to pause a schedule deliberately*.) Point
+`alertContactEmails` at a
 person and the control expires with their account. Change the collector
 check to count `running` or `failed` as success and a collector that cannot
 reach its station reads as healthy. And the acceptance boxes PHASE-13 cares

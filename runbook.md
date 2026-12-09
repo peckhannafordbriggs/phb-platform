@@ -15524,15 +15524,18 @@ live items changed during today's reads (expected 0), the laptop's
 `run_summary.md` modified time, spec drift, laptop run days seen. Weekly,
 fold the week into the verification record.
 
-**Pausing the shadow is free; nothing live depends on it.** Set
-`enableCoShadow` to `false` and deploy, or stop the two scheduled jobs
-(`az containerapp job stop` ends a running execution; to stop the schedule,
-redeploy with the flag off). After cutover the same flag will govern the
-live schedule, and pausing it then stops the pipeline (`docs/PHASE-14.md`
-3.2). The feed's and the collector's alert rules (*Alerts (Phase 13 Part
-B)*, once `enableAlerts` is on) are behind the same flag, so pausing by the
-flag raises no silence alert; a job stopped any other way leaves its rule
-asking after it, which is the point.
+**Pausing the shadow is free; nothing live depends on it.**
+`az containerapp job stop` ends a running execution. To stop the schedule,
+park the two crons (`coShadowFeedCron`, `coShadowCollectCron`) and deploy,
+or delete the two jobs - *Alerts (Phase 13 Part B)* → *How to pause a
+schedule deliberately* has both. **`enableCoShadow` set to `false` and a
+deployment stops nothing**: a template deployment leaves a job the template
+no longer names exactly as it is, schedule included (read from a what-if on
+2026-12-09; this paragraph said the opposite until then). After cutover the
+schedule is the live one, and pausing it then stops the pipeline
+(`docs/PHASE-14.md` 3.2). Once `enableAlerts` is on, a paused feed or
+collector is a `PHB job silent` email every six hours until it runs again
+or its rule is disabled, which is the point.
 
 ### Symptom: the feed fails at the snapshot with `403 AccessDenied` - *Could not obtain a WAC access token*
 
@@ -15668,7 +15671,8 @@ before serving it. Both were seen, and they need opposite handling.
 **A tracker's fingerprint changing any other way on a snapshot run, with
 nothing else writing it** - a new version, a new modified time, or the
 tags moving on every read - is what a download cannot cause: stop the
-schedule (the flag off), repeat the hand-run read with the fields
+schedule (*How to pause a schedule deliberately*; the flag off does
+not stop it), repeat the hand-run read with the fields
 recorded, and find the writer before the next run. The read has been a
 download since 2026-11-30 (plan § 2c step 3); there is no other read
 path to switch to.
@@ -16065,12 +16069,14 @@ its last two lines.
 1. **The job is paused or gone.** `az containerapp job show -n <job> -g
    <resource-group> --query "properties.{trigger:configuration.triggerType,
    cron:configuration.scheduleTriggerConfig.cronExpression,
-   state:provisioningState}"`. *Not found*: the job was deleted, or a template
-   deployment ran with its flag off while the alert rule stayed (the rules
-   and the jobs are behind the same flags, so that needs the two to have been
-   deployed from different parameters files). *Found, right cron, no recent
-   execution in `execution list`*: the schedule did not fire - a support
-   ticket, nothing in this platform stops a schedule.
+   state:provisioningState}"`. *Not found*: the job was deleted by hand. No
+   template deployment removes a job, with its flag on or off, and none
+   removes its rule, so a job deleted on purpose leaves its rule asking
+   after it until the rule is deleted too. *Found, with a cron that is not
+   the template's*: somebody parked it (*How to pause a schedule
+   deliberately*, below). *Found, right cron, no recent execution in
+   `execution list`*: the schedule did not fire - a support ticket, nothing
+   in this platform stops a schedule.
 2. **The job is hung.** `execution list` shows `Running` with a `startTime`
    older than its `replicaTimeout`: the platform has not yet killed it. Read
    its log for where it stopped; `az containerapp job stop -n <job> -g
@@ -16248,24 +16254,48 @@ for this.
 
 ### How to pause a schedule deliberately
 
-There is no pause switch on a Container Apps schedule. To stop a scheduled
-job for a while: its flag off (`enableDbBackup`, `enableBasCollectorCheck`,
-`enableBasReports`, `enableCoShadow`) in the parameters file and a routine
-template deployment.
-**The job's alert rules are behind the same flag, so they go with it** and a
-deliberate pause produces no silence alert; a job removed any other way -
-deleted in the portal, or a deployment from a parameters file that disagrees
-with the one the rules came from - leaves its rule asking after it, which is
-the right outcome. To pause only the alerts and keep the jobs:
-`enableAlerts` off and deploy. To stop one running execution: `az containerapp
-job stop`, which ends that execution and nothing else.
+There is no pause switch on a Container Apps schedule, **and turning a
+job's flag off does not pause it.** A template deployment is incremental: a
+resource the template no longer names is left exactly as it is. Read from a
+what-if on 2026-12-09 with `enableCoShadow=false` on the command line: the
+three shadow jobs read *Ignore* - still there, still scheduled, still
+running. The same holds for `enableDbBackup`, `enableBasCollectorCheck`,
+`enableBasReports` and `enableAlerts`: off means *not created and not
+updated by this deployment*, never *removed*. (This section said the
+opposite until 2026-12-09, and nobody had acted on it.)
+
+To stop a scheduled job for a while, one of two:
+
+- **Park its cron.** Every scheduled job's cron is a parameter
+  (`dbBackupCron`, `basCollectorCheckCron`, `basReportsSchedulerCron`,
+  `coShadowFeedCron`, `coShadowCollectCron`). Put a time that is not coming
+  in the parameters file - `0 0 1 1 *`, midnight UTC on 1 January, is the
+  one *Testing the alerts* uses - and run the routine deployment; take the
+  line out and deploy again to resume. The job, its history and its rules
+  stay. A pause that has to last past New Year needs another date, or the
+  job runs once that night.
+- **Delete the job** (`az containerapp job delete -n <job> -g
+  <resource-group>`), with its flag off in the parameters file so that the
+  next deployment does not put it back. The flag on, and a deployment
+  recreates it.
+
+**Either way the job's silence rule keeps asking**, and emails every six
+hours while the pause lasts. That is the right outcome for a pause somebody
+forgot. For one that is meant to last, disable that one rule in the portal
+(*Monitor → Alerts → Alert rules*); the next template deployment enables it
+again, because the template says `enabled: true`. To quiet every alert and
+keep the jobs, disable the rules the same way: `enableAlerts` off and a
+deployment leaves every rule and the action group in place, firing. To
+remove the alerts altogether, delete the rules and the action group by hand
+and leave `enableAlerts` off. To stop one running execution: `az
+containerapp job stop`, which ends that execution and nothing else.
 
 **Pausing the shadow is free; pausing after cutover stops the pipeline.**
 During Phase 12 Part E the shadow jobs run against the copy and the laptop
-runs the real process, so `enableCoShadow` off costs nothing but comparison
-days. After Phase 14 the same flag governs the live schedule, and off means
-no intake and no classifier run until it is on again (`docs/PHASE-14.md`
-3.2). The runbook entry does not change at cutover; what it costs does.
+runs the real process, so a parked shadow costs nothing but comparison
+days. After Phase 14 the schedule is the live one, and parked means no
+intake and no classifier run until it is back (`docs/PHASE-14.md` 3.2). The
+runbook entry does not change at cutover; what it costs does.
 
 ### The DST decision
 
