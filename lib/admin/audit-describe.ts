@@ -1144,7 +1144,52 @@ const KNOWN_ACTIONS: Record<AuditAction, SentenceBuilder> = {
     const itemId = stringField(meta, "itemId");
     return `${actor} restored ${itemId === null ? "a Needs Review note" : `the Needs Review note ${itemId}`} from Trash`;
   },
+
+  /*
+   * Platform alerts (2026-12-09). The scheduler job's emails, one row per
+   * email event. Counts, never addresses: the row carries employee ids and
+   * the sentence says how many.
+   */
+  "alert.raised": ({ actor, meta }) => `${actor} sent the ${alertName(meta)} alert to ${alertRecipientsPhrase(meta)}${alertSubjectPhrase(meta)}`,
+  "alert.reminded": ({ actor, meta }) =>
+    `${actor} sent a reminder that the ${alertName(meta)} alert is still open to ${alertRecipientsPhrase(meta)}${alertSubjectPhrase(meta)}`,
+  "alert.recovered": ({ actor, meta }) => {
+    const open = Array.isArray(meta.open) ? meta.open.length : 0;
+    const still = open === 0 ? "" : `, with ${open} still open`;
+    return `${actor} sent the ${alertName(meta)} recovery email to ${alertRecipientsPhrase(meta)}${still}`;
+  },
+  "alert.test_requested": ({ actor, meta }) => `${actor} asked for a test of the ${alertName(meta)} alert`,
+  "alert.test_sent": ({ actor, meta }) => `${actor} sent a TEST of the ${alertName(meta)} alert to ${alertRecipientsPhrase(meta)}`,
 };
+
+/** "collector silent" / "backup missing", or the raw value for an alert this file has not heard of. */
+function alertName(meta: Record<string, unknown>): string {
+  const alert = stringField(meta, "alert");
+  if (alert === "collector_silent") return "collector silent";
+  if (alert === "backup_missing") return "backup missing";
+  return alert ?? "platform";
+}
+
+function alertRecipientsPhrase(meta: Record<string, unknown>): string {
+  const n = typeof meta.recipients === "number" ? meta.recipients : 0;
+  const failed = typeof meta.failed === "number" ? meta.failed : 0;
+  return `${n} recipient${n === 1 ? "" : "s"}${failed > 0 ? ` (${failed} more failed)` : ""}`;
+}
+
+/** What the email was about: the silent stations by name, or the newest dump. */
+function alertSubjectPhrase(meta: Record<string, unknown>): string {
+  if (Array.isArray(meta.stations)) {
+    const names = meta.stations
+      .map((s) => (s !== null && typeof s === "object" ? stringField(s as Record<string, unknown>, "stationName") : null))
+      .filter((n): n is string => n !== null);
+    if (names.length > 0) return `: ${names.length} station${names.length === 1 ? "" : "s"} silent (${names.join(", ")})`;
+  }
+  const reason = stringField(meta, "reason");
+  if (reason === "no_dump") return ": no backup in storage";
+  if (reason === "too_old") return ": the newest backup is too old";
+  if (reason === "too_small") return ": the newest backup is too small";
+  return "";
+}
 
 /**
  * Describes one audit row.
@@ -1329,6 +1374,11 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "mail.attachment_removed": "Attachment removed",
   "review.note_set_aside": "Needs Review note moved to Trash",
   "review.note_restored": "Needs Review note restored",
+  "alert.raised": "Platform alert sent",
+  "alert.reminded": "Platform alert reminder sent",
+  "alert.recovered": "Platform alert recovery sent",
+  "alert.test_requested": "Platform test alert requested",
+  "alert.test_sent": "Platform test alert sent",
 };
 
 /** The label for one action, or the raw name when it is not a known action. */

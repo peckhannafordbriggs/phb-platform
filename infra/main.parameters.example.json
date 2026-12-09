@@ -188,6 +188,9 @@
     "basReportsAllowSend": {
       "value": false
     },
+    "platformAlertsEnabled": {
+      "value": true
+    },
     "enableDbBackup": {
       "value": false
     },

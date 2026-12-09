@@ -19242,3 +19242,261 @@ Three requests, in order of need. Vitis Technologies owns Azure and Entra.
 > already lets read the file. Please make sure the employees who will use the
 > Knowledge Base have read access to the legacy projects folder, for example
 > through the group that already reads the project library.
+
+---
+
+## Platform alerts (2026-12-09): the two emails the platform itself sends
+
+**What it is.** The BAS Reports scheduler job (`<baseName>-bas-reports-sched`,
+every 10 or 15 minutes - `basReportsSchedulerCron`) ends every execution with
+an alert step, `lib/alerts/`. It checks two things and emails the people who
+can act:
+
+| Alert | It means | Who receives it | Judged from |
+|---|---|---|---|
+| **Collector silent** | a station the collector connects to directly has had no successful pass for more than 60 minutes | every active Building Automation **module admin** | `bas_ingest_runs`: the newest run that finished `ok` or `partial`. A failed run, or one still `running`, does not count |
+| **Backup missing** | the newest dump in backup storage is more than 26 hours old, or smaller than 10 MB, or there is none | every active **platform admin** | the `dumps` container itself, listed read-only. Never the backup job's exit code |
+
+For each alert: **one email when the problem starts, one reminder every 24
+hours while it lasts, one "recovered" email when it clears, and nothing
+else.** The recipients are read from the access model at the moment of
+sending; no address is written anywhere. The emails come from the BAS
+mailbox (`controlls@phb1899.com`) through the report sender, under the report
+send gate. The numbers are in `lib/alerts/thresholds.ts`.
+
+**These are not the Azure Monitor alerts** (*Alerts (Phase 13 Part B)*,
+above). Those are rules in Azure that email one shared mailbox; these are
+the platform's own, to the admins by name of their right. The two overlap on
+purpose and neither replaces the other - `WHY-ITS-BUILT-THIS-WAY.md` § 108.
+
+**The known limit.** Both alerts are sent by the scheduler job. **If the
+scheduler job itself stops, neither fires.** What covers that is the Azure
+Monitor rule `PHB job silent - <baseName>-bas-reports-sched` (one hour),
+once the Phase 13 alerts are deployed; until then nothing does, and a person
+should look at *Admin → Alerts* and the job's execution list now and then.
+
+### You received a collector silent email
+
+The email lists each silent station, its building and the time of its last
+successful pass. A station that is read through one of them (*via parent*) is
+silent with it and is not listed separately. Check, in this order:
+
+1. **The collector PC is on, plugged in and on the office network.** It is
+   the office PC that runs the collector. On 1-3 December 2026 it was in
+   standby for 47.6 hours. If it was asleep: wake it, and check Windows power
+   settings still say *never sleep* on mains power. If it is on, check it can
+   reach the internet and the JACE.
+2. **The scheduled task "BAS Collector Sync" is enabled.** On the PC, in
+   PowerShell: `Get-ScheduledTaskInfo 'BAS Collector Sync'`. `LastRunTime`
+   should be within the last 15 minutes and `LastTaskResult` 0. If the task
+   is disabled, enable it; if it has not run, run it once by hand from Task
+   Scheduler.
+3. **The collector can do its work.** On the PC: `python -m collector check`.
+   It names what is wrong: the database is unreachable, a permission is
+   missing (*The collector stops on "permission denied" for a bas_\* table or
+   sequence*), or the platform schema is ahead of the collector.
+4. **Only some stations are listed.** The PC is fine and those stations are
+   not answering: the collector's log on the PC names the station; check its
+   address and login in Settings → General, and that the JACE itself is on.
+5. **Read which kind of silence it is** on Collection Health's run table:
+   *Collection Health says the collector has not reported a completed pass
+   since …* tells no rows, `failed` rows and `running` rows apart, and what
+   to do for each. Then phb-bas `RUNBOOK.md` → *Collection has stopped*.
+
+**How long you have.** A change-of-value point can roll its history off the
+JACE in about two hours; most points hold about 42. What rolls off is gone.
+
+**When it is fixed** you get one email, *Recovered: the BAS collector is
+collecting again*, on the scheduler's next pass after the collector
+completes one - within about half an hour. If a reminder arrives instead, a
+day later, it is not fixed.
+
+**It was a false alarm.** A station nobody expects to be collected (a JACE
+taken out of service) alerts for ever, once a day. Set it inactive in
+Settings → General; an inactive station is not watched, and no "recovered"
+email is sent for it.
+
+### You received a backup missing email
+
+The email gives the newest dump's name, the time it was written and its
+size, and says which of three things is wrong. Check, in this order:
+
+1. **Did last night's backup job run, and how did it end?** *Nightly
+   database backup* → *Did it run last night?* The job is
+   `<baseName>-db-backup`, at 08:30 UTC.
+2. **If it failed:** *The nightly backup failed*. Read the console log's
+   last line first; a log that just stops means the container was killed,
+   and the system log says why (out of memory on every night from 23
+   November to 4 December 2026).
+3. **If the email says the newest backup is too small:** the job wrote a
+   file and it is not a real backup. The job's own floor (`dbBackupMinBytes`)
+   should have refused it; treat it as a failed night, and check the image
+   the job runs is the current one (*After a change to the script or the
+   image*).
+4. **If the job ran and says `OK`, and the email still came:** the dump is
+   in a different place from the one the alert reads. The scheduler job's
+   `BACKUP_BLOB_ENDPOINT` and `BACKUP_CONTAINER` come from the template; a
+   storage account or container renamed by hand is drift. Compare them with
+   the job's upload line.
+5. **Until it is fixed, the server's own point-in-time restore is the only
+   backup.** It covers 35 days on the live server (*Nightly database
+   backup*). Do not make a risky change to the database on a day this email
+   is open.
+
+**When it is fixed** - a new dump of full size, written within the last 26
+hours - you get one email, *Recovered: the nightly database backup is back*.
+Running the backup job by hand (`az containerapp job start -n
+<baseName>-db-backup -g <resource-group>`) is the quick way to get there
+once the cause is fixed.
+
+### Sending a test alert
+
+The one by-hand way to prove an alert arrives. Platform admins only. It
+sends a clearly labelled TEST email to the same people the real alert goes
+to, and changes no alert's state: it cannot open, close, remind or silence a
+real alert.
+
+1. Sign in to the platform as a platform admin.
+2. In the sidebar: **Admin → Alerts** (`/admin/alerts`). Each alert shows
+   how many people would receive it today.
+3. Press **Send test alert** on the alert you want.
+4. Wait for the scheduler's next pass: up to about 15 minutes. The page
+   only asks; the scheduler job sends.
+5. Every recipient gets one email whose subject begins **TEST, nothing is
+   wrong:** and whose first line is **THIS IS A TEST.** Below it is the real
+   email's wording over example figures.
+
+One test per alert can wait at a time; the button is greyed while one
+waits. A test nobody sent within an hour is dropped (so a test asked for
+while sending was off does not arrive days later). Both steps are audited:
+`alert.test_requested` with who asked, `alert.test_sent` with the count.
+
+**No test email arrived.** Read the scheduler job's log for the lines
+beginning `[bas-reports-scheduler] alerts:` (next entry). The usual reasons:
+alerts are switched off; report email is not on yet (*Turning report email
+on*); nobody holds the right.
+
+### An alert was due and no email arrived
+
+Every pass prints one line per alert, and they say what happened:
+
+```bash
+az containerapp job logs show -n <baseName>-bas-reports-sched -g <resource-group> \
+  --execution <execution-name> --container bas-reports-scheduler
+```
+
+| The line ends with | It means | Do |
+|---|---|---|
+| `nothing to send` | nothing is wrong, or the email for this problem already went and the next is the 24-hour reminder | nothing |
+| `sent a raise email to N recipient(s)` (or `remind`, `recover`) | it was sent | look in Junk; the sender is the BAS mailbox |
+| `SENDING IS DISABLED here (BAS_REPORTS_ALLOW_SEND), so nothing was sent` | the report send gate is shut, or the sender app is not configured on this job | *Turning report email on*. Nothing is remembered: the first pass after the gate opens sends the first email |
+| `NOBODY HOLDS THE RIGHT that receives it` | no active Building Automation module admin (collector), or no active platform admin (backup) | grant the right: Admin → Employees. The next pass sends |
+| `every one of N send(s) failed (...)`; `the next pass tries again` | Graph refused or was unreachable | *A report email did not arrive* - the same sender, the same causes |
+| `Backup missing: not checked - the backup container is not configured here` | the job has no `BACKUP_BLOB_ENDPOINT` / `BACKUP_CONTAINER`: the template deployment after the merge has not run, or `enableDbBackup` is off in the parameters file | *Deploying the alert settings*, below |
+| `the check failed and the pass carried on - The backup container could not be listed: status=403 …` | the job's identity was refused by storage | the identity's Storage Blob Data Contributor assignment on the `dumps` container (`backupBlobWrite` in the template) is missing; a template deployment with `enableDbBackup` on restores it |
+| `switched off (PLATFORM_ALERTS_ENABLED=false)` | the maintenance switch is off | next entry |
+| `abandoned after 180 s without an answer` | the step ran out of time; the scheduler's real work was already done | the next pass runs it again; if every pass says so, storage or Graph is not answering |
+
+No `alerts:` line at all means the job is running an image from before this
+change, or is not running: check the job's image and its execution list.
+
+**The alert step never fails the job.** A failed check is logged and the
+execution still exits 0. An execution that exits 1 failed in the scheduler's
+real work; the alert step ran first all the same.
+
+### Turning the platform alerts off for maintenance
+
+One switch turns both alerts and the test alert off: `platformAlertsEnabled`
+in the parameters file (default `true`), which the template writes to the
+scheduler job as `PLATFORM_ALERTS_ENABLED`.
+
+- **For a planned window of a few hours** (the collector PC is being moved,
+  the backup storage is being changed): by hand, then back.
+
+  ```bash
+  az containerapp job update -n <baseName>-bas-reports-sched -g <resource-group> \
+    --set-env-vars PLATFORM_ALERTS_ENABLED=false
+  # ... the work ...
+  az containerapp job update -n <baseName>-bas-reports-sched -g <resource-group> \
+    --set-env-vars PLATFORM_ALERTS_ENABLED=true
+  ```
+
+  `--set-env-vars`, never `--replace-env-vars`. The next template deployment
+  writes the parameters file's value back whatever was set by hand.
+- **For longer:** `"platformAlertsEnabled": { "value": false }` in the
+  parameters file and the routine deployment (`infra/README.md` → *Deploy*).
+
+While it is off the step prints `switched off`, checks nothing, sends
+nothing and remembers nothing. **When it comes back on, a problem that
+started while it was off is told as a new problem** on the next pass, and a
+problem that was open before and cleared during the window gets its
+"recovered" email then. Leaving it off is silent: nothing reminds you.
+
+### Deploying the alert settings, once, after the merge
+
+The alert step is code in the `bas-reports` image, which the deploy workflow
+rebuilds and gives to the scheduler job on a merge to `main`. Its settings -
+the sender app's ids, the gate, where the dumps are, the switch - are
+template values and reach the job **only through a template deployment**.
+Between the merge and that deployment the step runs and says *SENDING IS
+DISABLED here* and *Backup missing: not checked*.
+
+1. Merge. Wait for the deploy workflow to finish.
+2. Optional: add `"platformAlertsEnabled": { "value": true }` to
+   `infra/main.parameters.json`. It is the default; the line is there to be
+   found on the day it is needed.
+3. Run the routine template deployment, reading every running image first:
+   `infra/README.md` → *Deploy*, `what-if` before `create`. What-if should
+   show ten new `env` entries on `<baseName>-bas-reports-sched` and nothing
+   else from this change: no new resource, no role assignment, no Delete.
+4. Read the next execution's log (above). `Backup missing:` should now say
+   how old the newest dump is.
+5. Admin → Alerts → **Send test alert**, once for each alert.
+
+**The alerts share report email's gate, and it is open in production.**
+Report runs since 2026-11-20 show *1 of 1 sent* from the reports sender (the
+owner's word, 2026-12-09), so the sender app registration, its federated
+credential and the gate are in place. The scheduler's gate is written from
+the same parameter (`basReportsAllowSend`) by the same expression as the
+worker's: one gate for both, by design. To confirm before deploying, check
+that `basReportsAllowSend`, `basMailClientId` and `basMailTenantId` are in
+the parameters file with the values the worker job runs with; a parameters
+file missing them would shut the gate on both jobs. No new IT request: the
+same app, the same mailbox, the same identity.
+
+**What the scheduler can send, and to whom.** Only the alert emails - the
+problem, the reminder, the recovery and the labelled test, all built in
+`lib/alerts/message.ts` - and only to the people `alertRecipients` reads
+from the access model at that moment: active Building Automation module
+admins, or active platform admins. There is one send call in `lib/alerts`.
+No address comes from a request, an audit row, a report's recipient list
+or a setting, and the test-alert route refuses any field but the alert's
+name. `tests/platform-alerts.test.ts` holds each of these.
+
+**No role changed.** The scheduler job runs as the platform's one managed
+identity, which already holds Storage Blob Data Contributor on the `dumps`
+container because the backup job uploads with it. Listing is inside that.
+The alert code only ever sends GET (`lib/alerts/backup.ts`, held by a test).
+
+### Where an alert's "already sent" is kept
+
+In the audit log. Every alert email is one `audit_events` row - action
+`alert.raised`, `alert.reminded` or `alert.recovered`, with `metadata.alert`
+naming which, `metadata.open` listing what the email left open (station ids,
+or `backup`), the recipient count and their employee ids, never an address.
+The newest such row for an alert **is** its state; there is no other table.
+The audit log screen does not list them (it shows account and access events
+only); read them with SQL:
+
+```sql
+SELECT occurred_at, action, metadata->>'alert' AS alert, metadata->'open' AS open,
+       metadata->>'recipients' AS recipients, metadata->>'failed' AS failed
+FROM audit_events
+WHERE action LIKE 'alert.%'
+ORDER BY occurred_at DESC
+LIMIT 40;
+```
+
+Audit rows are never edited or deleted, so there is no way to "reset" an
+alert by hand, and none is needed: fix the problem and it recovers; switch
+alerts off and nothing is sent.

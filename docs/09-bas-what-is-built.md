@@ -1476,6 +1476,50 @@ app does not exist yet. Every Graph behaviour here is from the
 documentation and the fake transport, and CLAUDE.md's rule applies: the
 first real Send to me is the verification (*Turning report email on*).
 
+### Platform alerts — collector silent and backup missing (2026-12-09)
+
+**What exists.** `lib/alerts/`, run as the LAST step of the scheduler job's
+script (`scripts/bas-reports-scheduler.ts` → `alertStep`), in this
+repository only - nothing in `phb-bas`, nothing on the collector PC.
+
+| File | What it is |
+|---|---|
+| `thresholds.ts` | The numbers, each with its reason: 60 minutes, 26 hours, 24 hours, 10 MB, and the hour a test request stays valid |
+| `collector.ts` | One query: every active `direct` station with its building and its newest run finished `ok` or `partial` (`bas_ingest_runs`). Via-parent stations are not read |
+| `backup.ts` | Lists the `dumps` container (Blob REST, GET only, the managed identity's token) and judges the newest `.dump` |
+| `decide.ts` | Pure: what is wrong now + what the last email left open + the clock → raise, remind, recover or nothing |
+| `state.ts` | The alert's memory: the newest `alert.raised` / `alert.reminded` / `alert.recovered` audit row. No table |
+| `recipients.ts` | Read at send time: active BAS module admins (collector); active platform admins (backup) |
+| `message.ts` | The emails, including the labelled test |
+| `pass.ts` | `runAlertPass`: both checks, the sends, the test requests. Never throws |
+| `env.ts` | The four settings; `admin.ts` what Admin → Alerts shows |
+
+Sent through the report mailer (`reports/email/mailer.ts`), one message per
+recipient, from the BAS mailbox, under `BAS_REPORTS_ALLOW_SEND`. Audit
+actions: `alert.raised`, `alert.reminded`, `alert.recovered`,
+`alert.test_requested`, `alert.test_sent`.
+
+**On screen.** *Admin → Alerts* (`/admin/alerts`, platform admins): per
+alert, how many people receive it, whether one is open, the last email, and
+**Send test alert** (`POST /api/admin/alerts/test`, which writes a request
+row; the scheduler sends).
+
+**Template.** The scheduler job gains ten plain values: the report sender's
+six, `PLATFORM_ALERTS_ENABLED` from `platformAlertsEnabled` (default true),
+and `BACKUP_BLOB_ENDPOINT`, `BACKUP_CONTAINER`, `BACKUP_MIN_BYTES` from the
+backup's own parameters (blank while `enableDbBackup` is off, and the backup
+is then not checked). No resource, no role assignment, no secret.
+
+**Which repo.** All of it is `phb-platform`. The collector is not changed
+and does not know it is watched; the only seam is the run rows it already
+writes.
+
+**Not built.** An alert when the scheduler itself stops (Phase 13's Azure
+Monitor rule covers that, once deployed); per-person opt-out; alerts for
+anything else. **Not proven:** the container listing against real storage,
+and an email reaching a real inbox - `runbook.md` → *Sending a test alert*.
+`WHY-ITS-BUILT-THIS-WAY.md` § 108; `tests/platform-alerts.test.ts`.
+
 ## Classification — the office building, in SQL
 
 **This is the section the 8 September version said could not exist yet** —

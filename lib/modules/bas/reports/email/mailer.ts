@@ -14,8 +14,11 @@ import { isExternalAddress } from "../recipients";
 /**
  * The BAS report sender (Reports, Phase 4, the email half - 2026-11-17): the
  * ONE place in the platform that sends a message on its own, and only from
- * the Reports worker job. The web app never imports this file - a Resend or
- * a Send to me writes a delivery row and the worker sends it
+ * the two Reports jobs - the worker, for reports, and since 2026-12-09 the
+ * scheduler's last step, for the two platform alerts (lib/alerts,
+ * WHY-ITS-BUILT-THIS-WAY.md § 108). The web app never imports this file - a
+ * Resend or a Send to me writes a delivery row and the worker sends it; a
+ * test alert writes a request row and the scheduler sends it
  * (tests/bas-reports-email.test.ts walks the imports).
  *
  * CLAUDE.md prohibition 1 - never auto-send - is the change-order system's

@@ -5658,3 +5658,133 @@ failure rule reads it, and the rule would have matched all of them
   run against the live workspace at the same moment for every rule and for
   eight forced variants: thirteen pairs, no disagreement. *What cannot be
   verified before a deployment should look like what the vendor documents.*
+
+---
+
+## 108 · The platform's own two alerts live in the scheduler job, remember in the audit log, and go to whoever holds the right today
+
+**Decision (2026-12-09, the owner's request).** Twice in a quarter
+something stopped and nobody was told: the collector's PC was in standby
+for 47.6 hours from 1 to 3 December, and the nightly backup failed every
+night from 23 November to 4 December. Both were found by a person looking.
+The last step of the BAS Reports scheduler job (`lib/alerts/`, called from
+`scripts/bas-reports-scheduler.ts`) now checks two things on every pass and
+emails: **collector silent** - a station the collector connects to directly
+with no successful pass for more than 60 minutes - to every active Building
+Automation module admin; **backup missing** - the newest dump in storage
+older than 26 hours, under 10 MB, or absent - to every active platform
+admin. Once when the problem starts, once every 24 hours while it lasts,
+once when it clears.
+
+**Why the scheduler job, and not a new one.** The thing that fails is the
+office PC, so nothing may run there; and a new job is a new thing that can
+stop silently, with its own image, identity and rule. The scheduler already
+runs every ten or fifteen minutes around the clock, already holds the
+database connection, and runs as the platform's one managed identity - which
+already holds Storage Blob Data Contributor on the `dumps` container,
+because the backup job uploads with it. So the alert step needed **no new
+resource, no new role assignment and no new secret**: ten plain values on
+an existing job. It is the last step, runs even when the scheduled work
+before it threw, is bounded at three minutes, and cannot change the
+execution's exit code: an alert that fails must never stop a report being
+queued.
+
+**The known limit: if the scheduler stops, neither alert fires.** A watcher
+cannot report its own absence (§ 107 says the same of every job). What
+covers it is outside the platform: the Azure Monitor rule `PHB job silent -
+<baseName>-bas-reports-sched`, one hour, in the Phase 13 template - built,
+and on 2026-12-09 not yet deployed. Until it is, a stopped scheduler is
+found by a person. That is a smaller hole than the one this closes - the
+scheduler has completed an execution at least every twelve minutes for the
+26 days its log was read - but it is a hole, and the runbook says so first.
+
+**Why this beside Phase 13, which watches the same two things.** They
+differ in three ways that matter. *Who is told:* Phase 13 emails one shared
+mailbox; these go to the people who hold the right to act, read from the
+access model at the moment of sending, so the list follows the people
+without anyone editing it. *What is evidence:* Phase 13's backup rule reads
+the job's execution (did one complete in 26 hours); this reads the
+container (is there a dump of real size written in 26 hours) - and thirteen
+nights of executions that "ran" and wrote nothing is why the request said
+the backup itself. *What is watched:* Phase 13's collector check asks
+whether the collector wrote at all; this asks per station, so one JACE
+going quiet while the other writes is told. And they fail differently:
+Phase 13 needs `microsoft.insights` registered and an action group; this
+needs the report sender. Neither replaces the other, and the thresholds are
+held equal by a test (60 minutes, 26 hours, 10 MB) so the two never tell
+different stories about the same night.
+
+**Why the state is the audit log, and nothing else.** "Already sent" needs
+three facts per alert: what the last email left open, when it went, and
+that it went. An audit row for every alert sent was required anyway, and
+that row holds all three - so the newest `alert.raised` / `alert.reminded`
+/ `alert.recovered` row for an alert **is** its state
+(`lib/alerts/state.ts`). No table, no migration, no grant to re-run, and
+the state cannot drift from the record because they are one row. The
+consequence that makes it safe: **nothing is written unless an email was
+accepted**. With the gate shut, nobody holding the right, or every send
+refused, the pass logs it and remembers nothing, so the first pass that can
+send sends the *first* email - not a reminder a day late about a problem
+nobody was told had started.
+
+**Why per station, in one email.** The request is one email listing every
+silent station. Tracking only "is anything silent" would let a long-dead
+JACE hide the PC failing: the alert is already open, so the PC going down
+would wait for tomorrow's reminder. So the open set is station ids, and a
+station that joins it is a problem starting - one email, listing all of
+them, the new one marked. A station going inactive or via-parent is dropped
+without a "recovered" email: it did not recover.
+
+**Why the web app still sends nothing.** *Send test alert* on Admin →
+Alerts writes one audit row (`alert.test_requested`); the scheduler's next
+pass sends the labelled test and answers it (`alert.test_sent`). The same
+division a report's *Send to me* keeps: the route asks, a job sends. The
+two test actions are never read as state, which is what "changes no alert
+state" means in code.
+
+**What this changed that had been a rule.** Until this day the Reports
+worker was the platform's only automatic sender, and three tests and
+CLAUDE.md's prohibition 1 said so. The scheduler is now the second, for
+these two alerts only, through the same sender, mailbox, app registration
+and gate (`BAS_REPORTS_ALLOW_SEND`, written to both jobs from one parameter
+by one expression). The three tests were amended, each with the date and
+the reason, and still refuse a third: the mailer has exactly three
+importers, the template exactly two carriers, and the web app is neither.
+**Prohibition 1 itself is untouched** - nothing sends from
+`changeorder@phb1899.com` but a person. The owner accepted the second
+sender on 2026-12-09 on one condition, which is now pinned by tests: **the
+scheduler can send only the alert emails (problem, reminder, recovery,
+test), only to recipients computed from the access model, and never to an
+address supplied by a request, a row or a setting.** In code that is one
+send call in `lib/alerts` (`sendToAll` in `pass.ts`), whose recipients come
+from `alertRecipients` and nowhere else; `recipients.ts` reads the employees
+table by fixed rules and takes nothing but the alert's kind; the pass's
+options have no recipient field; the alert settings hold no address; a test
+request row is read for its kind and its id only; and the route refuses any
+body field but `alert`. The job script hands the mailer to the pass and
+never calls it.
+
+**What breaks if you undo it.**
+
+- *Move the alerts to the web app or a route:* the web app would import the
+  sender, and an alert would fire only while somebody had a page open.
+- *Record state when nothing was sent:* opening the send gate a week into
+  an outage sends nothing until the next day's reminder.
+- *Judge the backup by the job's exit code:* the exact failure of
+  November - a job that ended, and no dump.
+- *Count a failed or running pass as contact:* the exact failure of 6-19
+  November, when every pass died partway for thirteen days.
+- *Let the step throw:* a storage outage stops reports being queued.
+
+**Not proven.** The List Blobs call has never run against the real
+container - it is the documented REST form over a fake endpoint, and
+CLAUDE.md's rule applies: the first production pass that prints *Backup
+missing: 1 dump(s)…* is the verification. No alert email has reached a real
+inbox; *Send test alert* is how that is checked (`runbook.md` → *Deploying
+the alert settings, once, after the merge*). Report email itself is on in
+production - runs since 2026-11-20 show *1 of 1 sent*, the owner's word of
+2026-12-09 - so the sender, its credential and the gate are not what is
+unproven; this code's use of them is. And two executions overlapping - a by-hand start beside a cron
+tick - could each send the same email once: there is no lock, by decision,
+because the cost is one duplicate email and the alternative is a lock that
+can be left held.

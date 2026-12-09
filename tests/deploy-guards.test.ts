@@ -2481,11 +2481,30 @@ describe("the BAS report email: a send gate set explicitly from a boolean, the w
     expect(reader).toMatch(/allowSend: env\[BAS_REPORTS_ALLOW_SEND_VAR\] === "true"/);
   });
 
-  it("only the worker carries it: the scheduler and the web app never send a report", async () => {
+  it("the two jobs carry it and the web app never does: the worker sends reports, the scheduler sends the platform alerts, under the same gate", async () => {
+    // AMENDED 2026-12-09, by the owner's request for the platform alerts.
+    // Until then: "only the worker carries it", the scheduler's block held
+    // neither name, and each count below was 1. The scheduler now sends the
+    // collector-silent and backup-missing emails through the same sender, so
+    // it carries the same gate - written from the SAME parameter by the SAME
+    // expression, so one job can never be open while the other is shut - and
+    // the same ids. What this still refuses: a third carrier, the web app
+    // above all, and a gate on the scheduler that is anything but the
+    // worker's.
     const code = codeOnly(await readFile("infra/main.bicep"));
-    expect(resourceBlock(code, "basReportsSchedulerJob")).not.toMatch(/BAS_REPORTS_ALLOW_SEND|BAS_MAIL/);
-    expect(code.match(/'BAS_REPORTS_ALLOW_SEND'/g)).toHaveLength(1);
-    expect(code.match(/name: 'BAS_MAIL_CLIENT_ID'/g)).toHaveLength(1);
+    const scheduler = resourceBlock(code, "basReportsSchedulerJob");
+    const worker = resourceBlock(code, "basReportsWorkerJob");
+    const gate = /name: 'BAS_REPORTS_ALLOW_SEND'\s*\n\s*value: basReportsAllowSend \? 'true' : 'false'\n/;
+    expect(scheduler).toMatch(gate);
+    expect(worker).toMatch(gate);
+    expect(scheduler.match(/'BAS_REPORTS_ALLOW_SEND'/g)).toHaveLength(1);
+    expect(scheduler).toMatch(/name: 'BAS_MAIL_CLIENT_ID'\s*\n\s*value: basMailClientId\n/);
+    expect(scheduler).toMatch(/name: 'BAS_MAIL_TENANT_ID'\s*\n\s*value: basMailTenantId\n/);
+    expect(scheduler).toMatch(/name: 'BAS_MAILBOX'\s*\n\s*value: basMailbox\n/);
+    // Two carriers in the whole template, and the web app is not one.
+    expect(code.match(/'BAS_REPORTS_ALLOW_SEND'/g)).toHaveLength(2);
+    expect(code.match(/name: 'BAS_MAIL_CLIENT_ID'/g)).toHaveLength(2);
+    expect(resourceBlock(code, "containerApp")).not.toMatch(/BAS_REPORTS_ALLOW_SEND|BAS_MAIL/);
   });
 
   it("the sender app's ids and mailbox come from parameters with empty defaults, as plain values", async () => {
