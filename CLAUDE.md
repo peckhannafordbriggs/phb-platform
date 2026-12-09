@@ -1451,7 +1451,8 @@ is still 7; the owner's parameters file carries 35), and the dump must fit
 the job's 2 GiB of temporary disk - raise the job's CPU before it does not.
 **First dump written 2026-12-04** (an execution started by hand); the
 scheduled nights of 5, 6 and 7 December ended Succeeded.
-Still true: nothing alerts on a failed night. `runbook.md` → *The nightly
+Still true until the Phase 13 alerts are deployed (below): nothing alerts on
+a failed night. `runbook.md` → *The nightly
 backup failed*, *After a change to the script or the image*, *Restoring from
 a dump*; `WHY-ITS-BUILT-THIS-WAY.md` § 72 amendment.
 
@@ -2413,6 +2414,61 @@ never-collected histories qualify as empty from 2026-12-20.
 `WHY-ITS-BUILT-THIS-WAY.md` § 106; `runbook.md` → *A point was hidden
 automatically and should not have been*; `tests/bas-stopped-points.test.tsx`.
 
+**Phase 13 Parts B and C - the alerts: built 2026-11-02, brought up to
+`main` 2026-12-08, not deployed, no rule has fired.** Part A's schedule
+mechanism was delivered by Part E's E5 (the three shadow jobs); this is the
+alerting beside it, all in `infra/main.bicep` behind `enableAlerts` (default
+false): one action group emailing `alertContactEmails` (**a shared mailbox
+or a group, never a person**; the template refuses an empty list with
+`fail()`), a **failure rule per job** (`PHB job failed - <job>`: the
+execution logged `BackoffLimitExceeded` or `DeadlineExceeded`), a **silence
+rule per scheduled job** (`PHB job silent - <job>`: a query that starts
+from the log table and returns a row only when a `Completed` execution was
+due and absent - counted with a `summarize` that has no `by`, so a job that
+logged nothing still counts 0 - the weekday decided on the start of the
+lookback so a band wrapping midnight still asks about Friday night on a
+Saturday morning), a **scaler rule per event-driven
+job** (`KEDAScalerFailed`: queued work that never starts), and three metric
+rules (`is_db_alive`, `storage_percent`, `Requests` 5xx). **The BAS
+collector's alert is a job**, `<baseName>-bas-collector-check` behind
+`enableBasCollectorCheck`, from the backup image: every half hour
+`infra/db-backup/collector-check.sh` reads the newest `ok`/`partial` row of
+`bas_ingest_runs` and exits non-zero past `basCollectorSilenceMinutes` (60,
+because a change-of-value point rolls off the JACE in about two hours), so
+the job-failure rule is the collector's alert - **and the backup image must
+be rebuilt by hand from a `main` that carries the script before the flag
+goes on**. The job lists are built from the flags that create the jobs,
+every job's name is a variable, and a deploy guard holds every
+`Microsoft.App/jobs` resource to a place in the lists: **a new job without
+a rule fails the build.** That guard sat on the held branch for five weeks
+while `main` gained three jobs with no rule (the Knowledge Base worker, the
+two Reports jobs); they have rules now. **Read back against the live log,
+not guessed** (2026-12-08, every job event the workspace holds): the failure
+rule matches all thirteen failed backups, the Reports worker's overnight
+spin and the feed's failures behind the STOP file; the silence rules,
+replayed every fifteen minutes, read no silence that was not there **once
+the shadow collector's band ended at 06 and not 07** (the 23:00 run leaves
+an eight-hour lookback at 07:00: four false mornings of four as first
+written); `DeadlineExceeded` is still from documentation. **Not verified:
+nothing is deployed, no rule has fired, no email has been seen.** PHASE-13's
+two acceptance tests - a forced failure and a forced silence - are run on
+the collector check job, **never on a shadow job while the Part E window is
+open**, by `runbook.md` → *Testing the alerts*. The address is the Controls
+shared mailbox, **`controlls@phb1899.com`** (two L's; the owner's decision
+of 2026-11-02), read by nothing in the platform; it lives only in the
+gitignored parameters file, which carried neither it nor either flag on
+2026-12-08. No availability test, by decision. With the alerts on, the
+feed's refusal to run past a STOP file in the shadow copy is an email an
+hour until a person clears it, by design. **A flag turned off pauses and
+removes nothing**: a template deployment is incremental, so a job or a rule
+the template stops naming is left as it is, schedule included (what-if,
+2026-12-09: the three shadow jobs read *Ignore* under
+`enableCoShadow=false`); a schedule is paused by parking its cron parameter
+or deleting the job - `runbook.md` → *How to pause a schedule
+deliberately*. `docs/phase-13-verification.md`
+(§ 7 is the read-back); `runbook.md` → *Alerts (Phase 13 Part B)*;
+`WHY-ITS-BUILT-THIS-WAY.md` § 107.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---
@@ -2547,6 +2603,7 @@ either anywhere else — point at them.
 | `docs/phase-12-part-e-plan.md` | **Part E, the plan, approved 2026-10-29:** a read-only reader identity with Read on the live tree, the state snapshot before each laptop run, both halves (the classifier as a scheduled shadow, the intake engine as a post-hoc replay with the Part C instrument), Phase 13's schedule without its alerts, the STOP file, the daily report, exit by path coverage with a floor of four counted weekdays (five until 2026-12-07, ten until 2026-11-30), the cost, what `PHASE-13.md` now gets wrong, the owner's eight decisions (§ 14), the floor amended on 2026-11-30 (§ 14a), § 8 amended on 2026-12-04 (§ 14b), the floor amended again on 2026-12-07 with a deadline for the other exit conditions and the plan for the paths the mail has not brought (§ 14c), and the dates counting the IT grant (§ 15, the forecast of 2026-10-29) |
 | `docs/phase-12-part-e-equivalence.md` | **Part E: what counts as equivalent**, written 2026-09-22 before any comparison ran so the bar cannot be set to fit a disagreement; recovered and re-checked 2026-10-28 |
 | `docs/phase-12-part-e-verification.md` | **Part E's record:** what E1–E6 built and where it is held, the one finding from the real engine on the way, then day one, the weeks, every disagreement, the path coverage table at close, what the window proves and does not |
+| `docs/phase-13-verification.md` | **Phase 13 Parts B and C, the alerts:** what the rules are, the live log facts they rest on (`Completed`, `BackoffLimitExceeded`), the rendered queries run against the workspace, the collector check run for real, what has NOT been verified (no rule has fired), the decisions, where `PHASE-13.md` disagrees with the Part E plan, and § 7 - the read-back of 2026-12-08: what each rule would have done over the jobs' real history, the three jobs that had no rule, and the band it corrected |
 | `docs/BAS Health Report Build Spec.md` | **Jim's spec for the BAS health report** (27 October 2026): the twenty questions with their sections, applies-to and points required, the persistence rules, the Not Applicable / Not Monitored rule and the template every report follows |
 | `docs/bas-reports-tab-plan.md` | **The Reports tab plan:** the decisions from the clarifying round, the data model, the engine's twelve steps, the seven phases and what each is done when |
 | `docs/bas-reports-phase-2-verification.md` | **Reports Phase 2's record:** the office and the lab runs verbatim, the bar item by item, the change-of-value coverage finding, what the tests prove with synthetic series, what the phase does not prove, and the deviations from the plan with their reasons |

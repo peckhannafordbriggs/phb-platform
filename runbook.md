@@ -16765,12 +16765,18 @@ live items changed during today's reads (expected 0), the laptop's
 `run_summary.md` modified time, spec drift, laptop run days seen. Weekly,
 fold the week into the verification record.
 
-**Pausing the shadow is free; nothing live depends on it.** Set
-`enableCoShadow` to `false` and deploy, or stop the two scheduled jobs
-(`az containerapp job stop` ends a running execution; to stop the schedule,
-redeploy with the flag off). After cutover the same flag will govern the
-live schedule, and pausing it then stops the pipeline (`docs/PHASE-14.md`
-3.2).
+**Pausing the shadow is free; nothing live depends on it.**
+`az containerapp job stop` ends a running execution. To stop the schedule,
+park the two crons (`coShadowFeedCron`, `coShadowCollectCron`) and deploy,
+or delete the two jobs - *Alerts (Phase 13 Part B)* → *How to pause a
+schedule deliberately* has both. **`enableCoShadow` set to `false` and a
+deployment stops nothing**: a template deployment leaves a job the template
+no longer names exactly as it is, schedule included (read from a what-if on
+2026-12-09; this paragraph said the opposite until then). After cutover the
+schedule is the live one, and pausing it then stops the pipeline
+(`docs/PHASE-14.md` 3.2). Once `enableAlerts` is on, a paused feed or
+collector is a `PHB job silent` email every six hours until it runs again
+or its rule is disabled, which is the point.
 
 ### Symptom: the feed fails at the snapshot with `403 AccessDenied` - *Could not obtain a WAC access token*
 
@@ -16906,7 +16912,8 @@ before serving it. Both were seen, and they need opposite handling.
 **A tracker's fingerprint changing any other way on a snapshot run, with
 nothing else writing it** - a new version, a new modified time, or the
 tags moving on every read - is what a download cannot cause: stop the
-schedule (the flag off), repeat the hand-run read with the fields
+schedule (*How to pause a schedule deliberately*; the flag off does
+not stop it), repeat the hand-run read with the fields
 recorded, and find the writer before the next run. The read has been a
 download since 2026-11-30 (plan § 2c step 3); there is no other read
 path to switch to.
@@ -17260,6 +17267,559 @@ emails*; *that CO is closed or cancelled in today's tracker*; *that CO Key
 is on no row*; *tracker unreadable*. None is a failure; each is counted in
 the report so a pattern is visible.
 
+## Alerts (Phase 13 Part B): where they go, what each email means, what to do
+
+**What it is.** Azure Monitor alert rules in `infra/main.bicep`, all behind
+`enableAlerts` (off by default), all emailing ONE action group,
+`<baseName>-alerts`, whose addresses are the `alertContactEmails`
+parameter. Two kinds of rule, because a job has two kinds of failure:
+
+| Kind | Rule name (the email subject carries it) | Fires when | Rule in the template |
+|---|---|---|---|
+| Failure | `PHB job failed - <job>` | an execution of that job ended in failure: retries exhausted (`BackoffLimitExceeded`) or the replica timeout (`DeadlineExceeded`) | `jobFailedAlerts`, one per job that exists |
+| Silence | `PHB job silent - <job>` | no execution of that scheduled job **completed** inside its lookback while one was due | `jobSilentAlerts`, one per scheduled job |
+| Silence | `PHB job scaler cannot reach the database - <worker>` | the scaler of an event-driven worker (Cost Intelligence, Knowledge Base, BAS Reports) failed to query the database more than `alertScalerFailuresPer30Min` times in thirty minutes | `jobScalerFailedAlerts`, one per event-driven job |
+| Metric | `PHB database is not alive - <server>` | `is_db_alive` was 0 for five consecutive minutes | `dbAliveAlert` |
+| Metric | `PHB database storage is filling - <server>` | `storage_percent` averaged above `alertDbStoragePercent` for an hour | `dbStorageAlert` |
+| Metric | `PHB web app server errors - <app>` | more than `alertAppServerErrorsPer15Min` HTTP 5xx responses in fifteen minutes | `appServerErrorsAlert` |
+
+The job rules read the environment's own system log,
+`ContainerAppSystemLogs_CL` in the Log Analytics workspace, which is the
+execution history of every job in the environment. What that log says was
+read from the live workspace before the rules were written
+(`docs/phase-13-verification.md`): a finished execution logs `Reason_s`
+**`Completed`** with its `ExecutionName_s` set; an execution that failed logs
+**`BackoffLimitExceeded`** - the two real cip-worker failures of 21 and 22
+October did - or **`DeadlineExceeded`** on the timeout. A retry that
+succeeds is a `Completed` execution and no alert, which is what
+`replicaRetryLimit: 1` on the backup job means.
+
+**Built 2026-11-02 on a branch held for five weeks, brought up to `main`
+on 2026-12-08, not deployed, and no rule has fired.** In those weeks `main`
+gained three jobs with no rule - the Knowledge Base worker and the two BAS
+Reports jobs - and they have rules now; every rule was then read back
+against the jobs' real history, which is where the shadow collector's band
+was found an hour too long (*What silence means per job*, below).
+*Testing the alerts* below is the list of what remains.
+
+### Where the alerts go
+
+`alertContactEmails` in the gitignored parameters file. **In production it is
+`controlls@phb1899.com`** - the Controls shared mailbox the building-automation
+side already uses, with two L's; the owner's decision of 2026-11-02. The
+parameters file carried neither the address nor `enableAlerts` on 2026-12-08;
+they go in together (*Testing the alerts*, step 1). Since 2026-11-17 the
+same mailbox is the one BAS report email is built to send **from**
+(*Turning report email on*); an alert arrives **in** it, from Azure
+Monitor's own no-reply address (documented as `azure-noreply@microsoft.com`;
+not yet seen here), and no code of the platform's sends it. It is a shared
+mailbox,
+not a person's inbox, and nothing in the platform reads it: the one mailbox
+the platform reads is `CO_MAILBOX`, `changeorder@phb1899.com`, and the Graph
+app's ApplicationAccessPolicy denies it every other mailbox (*What to ask IT
+for*). **A shared mailbox or an M365 group, never a person** (`CLAUDE.md`
+prohibition 6; `docs/PHASE-13.md` → *Dependencies*): an alert bound to an
+individual stops being read the day they leave, and nothing says so. The
+address is not in the template or the example parameters, which name no
+organisation, and `tests/deploy-guards.test.ts` holds both to that; the
+parameters file is where it lives, and this paragraph is where it is written
+down. The template refuses a deployment with
+`enableAlerts` true and the list empty, because rules that email nobody are
+worse than none. The budget (`budgetContactEmails`) keeps its own list and no
+action group, on purpose - *The database has no auto-stop, and the budget
+cannot stop anything* - and the two are not merged. Every email uses Azure's
+common alert schema: the rule name in the subject, the rule's description -
+which names the runbook heading below - in the body, and for a log rule a
+link to the query's rows.
+
+### Turning the alerts on, once
+
+1. Decide the address (above). It has to exist and be read.
+2. The log rules are validated against the workspace when they are deployed,
+   so the environment must have written `ContainerAppSystemLogs_CL` at least
+   once - true of production since August 2026, not of a fresh resource
+   group. Turn `enableAlerts` on only after the first real revision has run.
+3. In `infra/main.parameters.json`: `enableAlerts: true`, `alertContactEmails:
+   ["<the group address>"]`. For the BAS collector check, also
+   `enableBasCollectorCheck: true` - it runs the backup image, so **rebuild
+   that first, from a `main` that has this change** (`infra/README.md` → *The
+   backup image is built by hand*; the same build carries both scripts, and
+   an image built before it has no check script at all).
+4. `what-if`, then the routine template deployment (`infra/README.md` →
+   *Deploy*). Expect one action group, three metric rules, and one failure
+   rule per job, one silence rule per scheduled job and one scaler rule per
+   event-driven job that is enabled. **A scheduled job created in the same
+   deployment as its silence rule may email `silent` once**, before its
+   first run has completed: the rule is right, the job is new.
+5. Confirm: `az monitor action-group show -n <baseName>-alerts -g <resource-group>`
+   lists the address; `az monitor scheduled-query list -g <resource-group> -o table`
+   and `az monitor metrics alert list -g <resource-group> -o table` list the
+   rules, every one `enabled`. Where the `scheduled-query` extension will
+   not load, `az resource list -g <resource-group> --resource-type
+   Microsoft.Insights/scheduledQueryRules --query "[].name" -o tsv` lists
+   the same rules by name.
+6. **Make one fire** (*Testing the alerts* below). A rule that has never
+   fired is a hope, not a control.
+
+### A job failed
+
+**Symptom.** An email `PHB job failed - <job>`. The body carries the log row:
+`BackoffLimitExceeded` means the replica exited non-zero and the job's retry
+limit was reached (0 on every job but the backup and the Reports scheduler,
+which retry once);
+`DeadlineExceeded` means the replica was still running at `replicaTimeout`
+and was killed.
+
+**Where the logs are.**
+
+```bash
+# the execution and its status
+az containerapp job execution list -n <job> -g <resource-group> -o table
+# what the script printed (every script in this platform says what failed before it exits)
+az containerapp job logs show -n <job> -g <resource-group> --container <container> --execution <execution>
+# the platform's side: image pull, OOM, the timeout
+az monitor log-analytics query -w <workspace-id> --analytics-query "
+  ContainerAppSystemLogs_CL
+  | where JobName_s == '<job>' and ExecutionName_s == '<execution>'
+  | project TimeGenerated, Reason_s, Log_s | order by TimeGenerated asc"
+```
+
+**What the common causes look like, by job.**
+
+| Job | First place to look | Seen before |
+|---|---|---|
+| `<baseName>-db-backup` | the script's last line and the system log beside it - *Nightly database backup* → *The nightly backup failed* has the table | 2026-11-23 to 2026-12-04, thirteen executions: `OOMKilled` during the upload |
+| `<baseName>-bas-collector-check` | `BAS COLLECTOR SILENT:` in the log is the collector, not the job - *The BAS collector is silent* below. Anything else (`connection refused`, `password authentication failed`) is the database or the secret | - |
+| `<baseName>-cip-worker` | `OOMKilled` in the system log beside the failure: the run needed more than 4Gi (21 and 22 October, both times); or the first lines of the console log naming a missing variable | 2026-10-21, 2026-10-22 |
+| `<baseName>-kb-worker` | the first lines of the console log - *Knowledge Base worker in Azure* | - |
+| `<baseName>-bas-reports-sched`, `-worker` | the first lines of the console log. A missing variable or package at startup fails every execution, and the scaler starts the worker again while work is queued - *Reports: a job execution fails at startup naming a web-app variable*; *Reports: a job execution fails with `Cannot find package`* | 2026-11-11 and 12: the worker, 1,446 executions overnight |
+| `<baseName>-co-shadow-feed`, `-collect` | the script's own last line. Exit 3 with `STOP PRESENT` is the feed refusing to run past a STOP file, hourly, until a person clears it - *The change-order shadow run* → *the feed exits 3* | 2026-12-01 and 02: seventeen feed and five collector executions |
+| any | the execution shows `Failed` and the log is empty: the image could not be pulled (`MANIFEST_UNKNOWN`, or `AcrPull` missing) - `az containerapp job execution show` names it | - |
+
+**How to re-run once, safely.** `az containerapp job start -n <job> -g
+<resource-group>` starts one execution with the job's own configuration.
+Every scheduled job in this platform is safe to run again: the backup writes
+a new dump under a new name, the collector check reads, the shadow jobs are
+idempotent by item id (`docs/phase-12-part-e-plan.md` § 5). Do not start a
+second execution while one is running - `execution list` shows `Running` -
+because `parallelism: 1` bounds one *execution*, not two started by hand.
+
+### A job is silent
+
+**Symptom.** An email `PHB job silent - <job>`: no execution of that job
+**completed** in the last N hours (the rule's `alertXxxSilenceHours`) while one
+was due. It repeats every six hours until something completes. This is the
+alert the pipeline has never had before and the failure it has already
+suffered (`docs/PHASE-13.md` → *Goal*): a job that hangs, never starts, or
+was quietly switched off produces no failure event, and this is what notices
+it.
+
+**What the rule read.** The email links to the query's result: one row,
+with `completedRuns` 0, the hour (UTC) and `lookbackFrom`, the moment since
+which no execution of the job logged `Completed`. The query returns that
+row only when a run was due and none completed, and no row otherwise; to
+see the count on a quiet day, run the rule's query in the workspace without
+its last two lines.
+
+**Tell the three cases apart, in this order.**
+
+1. **The job is paused or gone.** `az containerapp job show -n <job> -g
+   <resource-group> --query "properties.{trigger:configuration.triggerType,
+   cron:configuration.scheduleTriggerConfig.cronExpression,
+   state:provisioningState}"`. *Not found*: the job was deleted by hand. No
+   template deployment removes a job, with its flag on or off, and none
+   removes its rule, so a job deleted on purpose leaves its rule asking
+   after it until the rule is deleted too. *Found, with a cron that is not
+   the template's*: somebody parked it (*How to pause a schedule
+   deliberately*, below). *Found, right cron, no recent execution in
+   `execution list`*: the schedule did not fire - a support ticket, nothing
+   in this platform stops a schedule.
+2. **The job is hung.** `execution list` shows `Running` with a `startTime`
+   older than its `replicaTimeout`: the platform has not yet killed it. Read
+   its log for where it stopped; `az containerapp job stop -n <job> -g
+   <resource-group> --job-execution-name <execution>` ends it, and the next
+   schedule tick runs fresh. A hung feed or collector during the shadow window
+   is a finding for `docs/phase-12-part-e-verification.md`.
+3. **The environment is down.** Every job silent at once, and the web app
+   returning 5xx or nothing: `az containerapp env show -n <env> -g
+   <resource-group> --query properties.provisioningState`, and the Azure
+   status page for the region. Nothing to do from here but wait and then
+   check that the schedules resumed - a tick missed during an outage is not
+   made up.
+
+A fourth case that is not silence: the job ran and **failed** every time in
+the window. Then *A job failed* has already emailed, and this one follows;
+fix the failure.
+
+**What silence means per job.**
+
+| Job | Lookback | When the check is live | What a missed run costs |
+|---|---|---|---|
+| `<baseName>-db-backup` | 26 h (`alertDbBackupSilenceHours`) | always | one night without the off-server copy; the server's own point-in-time restore still covers it (*Restoring from a dump*) |
+| `<baseName>-bas-reports-sched` | 1 h (`alertBasReportsSchedulerSilenceHours`) | always | no report is queued, no stale run is failed, and the automatic point assignment and hiding do not run - nothing is lost, everything is late |
+| `<baseName>-bas-collector-check` | 3 h (`alertBasCollectorCheckSilenceHours`) | always | the collector is **unwatched**, not necessarily stopped - open Collection Health |
+| `<baseName>-co-shadow-feed` | 2 h (`alertCoShadowFeedSilenceHours`) | weekdays, 14:00-23:59 UTC (`alertCoShadowFeedCheckFromHourUtc` / `ToHourUtc`) | a laptop run with no snapshot before it: the items of that run compare as *not comparable* (`docs/phase-12-part-e-plan.md` § 3) |
+| `<baseName>-co-shadow-collect` | 8 h (`alertCoShadowCollectSilenceHours`) | weekdays, 21:00-06:59 UTC, wrapping midnight | no report that day; the laptop's answers are collected by the next run |
+
+The check bands are the crons translated: the feed runs hourly at :45 from
+11:45 UTC, so by 14:00 the 12:45 run is inside a two-hour lookback; the
+collector runs at 16:00, 21:00 and 23:00 UTC, so from 21:00 an eight-hour
+lookback holds the 16:00 run, and until 06:59 the next morning it holds the
+23:00 run. The weekday test is made on the **start** of the lookback, so at
+02:00 on a Monday the rule asks about Sunday, finds no run was due, and stays
+quiet. When the crons move - *The DST decision* below - the bands move in
+the same commit, and the parameter descriptions say which number follows
+which cron.
+
+**The collector's band ended at 07:59 as first written, and that hour was
+wrong.** The 23:00 run completes at about 23:03, so from 07:05 an eight-hour
+lookback no longer holds it, and the rule would have emailed `silent` at
+07:15 UTC on every morning after a weekday: four of four in the jobs' first
+week, replayed from the log on 2026-12-08 before anything was deployed. A
+band's last hour must be one the lookback still reaches the day's last run
+from; `tests/deploy-guards.test.ts` does that arithmetic from the cron for
+both shadow jobs. **Symptom, if it comes back:** a `PHB job silent` email at
+the same minutes every morning while the job's executions all read
+`Succeeded`. **Cause:** a cron or a lookback moved and the band did not.
+**Fix:** the band parameter, in the same commit as the cron.
+
+### The database is not alive
+
+**Symptom.** An email `PHB database is not alive - <server>`, severity 0:
+the server's `is_db_alive` metric read 0 for five consecutive minutes. A
+one-minute maintenance restart does not fire this; five minutes is an
+outage. The BAS collector's writes are failing for the duration, and
+anything past the JACE's buffer is lost (`docs/08-bas-and-niagara.md`).
+
+1. `az postgres flexible-server show -n <server> -g <resource-group> --query
+   "{state:state, ha:highAvailability.state}"`. `Stopped` means a person ran
+   `stop` - start it (`az postgres flexible-server start`) and read *The BAS
+   database must never be stopped* in `HANDOVER.md`. `Updating` is
+   maintenance; `Ready` with the alert still fired is the metric lagging.
+2. Not stopped: the Azure status page, then a support ticket.
+3. Afterwards, Collection Health → the gaps table for what the collector
+   could not write, and `Test-BasRestore.ps1` if the outage was long.
+
+**What this rule cannot see:** a server that was stopped emits no metric at
+all, and a metric rule does not fire on missing data. The collector check
+(*The BAS collector is silent*) and the Cost Intelligence scaler rule both
+try to **connect**, and both fire on a stopped server; that is why there are
+three rules and not one.
+
+### The database storage is filling
+
+**Symptom.** An email `PHB database storage is filling - <server>`:
+`storage_percent` averaged above `alertDbStoragePercent` (85) for an hour.
+13 % on 2026-11-02 against 32 GB. `autoGrow` is `Enabled` in the template
+and should be growing the disk before this fires, so the first question is
+whether it still is: `az postgres flexible-server show ... --query
+storage` reads `autoGrow`. `Disabled` means a template deployment or a
+portal change turned it off - *The server reports the wrong auto-grow
+setting* - and the server will refuse writes at 100 %, which for the
+collector is indistinguishable from the server being down. `Enabled` and
+still climbing: something is growing fast - `bas_readings` is the only table
+that grows on its own, and `database_size_bytes` by day in the portal's
+Metrics shows the slope. Resolves itself when the disk grows.
+
+### The web app is returning server errors
+
+**Symptom.** An email `PHB web app server errors - <app>`: more than
+`alertAppServerErrorsPer15Min` (5) responses the ingress counted as 5xx in
+fifteen minutes; resolves when they stop. Two shapes, told apart by the
+status code in the portal's Metrics (`Requests`, split by `statusCode`):
+
+- **503s, and nobody can sign in.** No healthy replica: the revision failed
+  to start (*A template deployment fails activation*; `az containerapp
+  revision list` shows the newest revision's `healthState`), or every
+  replica is restarting (`ContainerAppSystemLogs_CL` → `ReplicaUnhealthy`,
+  `ContainerStarted` repeating). The 26 October burst - 143 in two hours,
+  all 500s - was a run of revision restarts during the custom-domain binding
+  and sat above this threshold; it is the kind of thing this rule is for.
+- **500s on one route, everything else fine.** An application error.
+  `ContainerAppConsoleLogs_CL` for the app in the window, `Log_s` with
+  `error` - *Production sign-in bounces* has the query shape. A deploy that
+  touched the route is the usual cause; roll the revision back if so
+  (`az containerapp revision activate` the previous one, then `ingress
+  traffic set`).
+
+A routine revision rollout produces one or two 5xx in an hour (2026-10-30)
+and does not fire this. **What this rule cannot see:** the app returning
+nothing at all because the environment is down, or a cold start that times
+out - the ingress metrics do not record a request that never reached a
+replica (*A cold start takes about 30 seconds*). An availability test would,
+and was not added: *Testing the alerts* → *the decisions left open*.
+
+### A worker cannot see its work
+
+**Symptom.** An email `PHB job scaler cannot reach the database - <job>`,
+for the Cost Intelligence worker, the Knowledge Base worker or the BAS
+Reports worker: that job's KEDA scaler, which counts its queued work with a
+query every few seconds, logged `KEDAScalerFailed` more than
+`alertScalerFailuresPer30Min` (4) times in thirty minutes. This is an
+event-driven job's silence: queued work stays queued and no execution ever
+starts - a Cost Intelligence run that stays `queued` (*Runs stay Queued in
+production* under *Cost Intelligence worker in Azure*), an *Index now* that
+never begins, a report that stays *Queued* until the scheduler fails it
+after an hour. All three workers scale through the same `DATABASE-URL`, so
+one cause usually sends all three emails. The log line names the cause -
+`connection refused` is the server down or restarting (2026-10-23, 03:50
+UTC: four events in a minute from the Cost Intelligence worker, then fine;
+2026-11-17, 04:30 UTC: three each from it and the Reports worker - both
+below the threshold); `password authentication failed` is the `DATABASE-URL`
+secret out of step with the server (*A template deployment rotated the
+database administrator password*); a firewall message is the Azure-services
+rule gone from the server. Fix the cause; the scaler recovers on its next
+poll and the queued work starts on its own.
+
+### The BAS collector is silent
+
+**Symptom.** An email `PHB job failed - <baseName>-bas-collector-check`
+whose log reads `BAS COLLECTOR SILENT: the last successful run finished at
+<time> (<age> ago; threshold 01:00:00); the newest run of any status started
+at <time> with status <status>`. The check job
+(`infra/db-backup/collector-check.sh`, every half hour) found no collector
+run with status `ok` or `partial` finished inside `basCollectorSilenceMinutes`
+(60: the collector passes every fifteen minutes, so four missed passes, and a
+change-of-value point can roll its history off the JACE in about two hours -
+*The roll horizon column shows two numbers* - so the alert has to arrive
+before that). It is the alert `HANDOVER.md` → *Collector host offline* never
+had.
+
+**Read the second half of the line first.** The newest run of any status:
+
+| It says | It means | Do |
+|---|---|---|
+| nothing newer than the last successful run, hours old | the collector is not running at all: the office PC is off, asleep, rebooted into a state where the service did not start, or off the network | the PC. `HANDOVER.md` → *Collector host offline*; the collector's own `healthcheck.py` in `phb-bas` once you are on it. Anything past the JACE's buffer is already gone, and Collection Health will show the gap once it resumes |
+| `status failed`, recent | the collector is running and every pass fails | its log on the PC. The station is unreachable, or its stored login no longer decrypts (*Station credentials, and the one secret that lives in two places*), or the database refused it (*The collector's role on the Azure database*) |
+| `status running`, old | a pass hung | restart the collector service on the PC |
+| nothing at all, ever (`no successful collector run is recorded at all`) | a fresh database, or the collector was never repointed at this server | *Moving the BAS data to the Azure database* |
+
+**What it is not.** A `partial` run - a point incomplete or backfilling - is
+a run that happened, and the check accepts it; Collection Health is where a
+partial run is read. One station silent while the other writes is not
+silence either: the check asks whether the **collector** wrote, not whether
+every station did - that is Collection Health's at-risk count. And the check
+itself not running is a different email, `PHB job silent -
+<baseName>-bas-collector-check`, which means the collector is unwatched, not
+stopped.
+
+**The collector keeps the credential it always had.** The check reads
+`bas_ingest_runs` as the server administrator, through the same `DATABASE-URL`
+reference the backup job holds - the collector's own role (`bas_collector`,
+DML on `bas_*` only) is not involved and nothing about the collector changed
+for this.
+
+### How to pause a schedule deliberately
+
+There is no pause switch on a Container Apps schedule, **and turning a
+job's flag off does not pause it.** A template deployment is incremental: a
+resource the template no longer names is left exactly as it is. Read from a
+what-if on 2026-12-09 with `enableCoShadow=false` on the command line: the
+three shadow jobs read *Ignore* - still there, still scheduled, still
+running. The same holds for `enableDbBackup`, `enableBasCollectorCheck`,
+`enableBasReports` and `enableAlerts`: off means *not created and not
+updated by this deployment*, never *removed*. (This section said the
+opposite until 2026-12-09, and nobody had acted on it.)
+
+To stop a scheduled job for a while, one of two:
+
+- **Park its cron.** Every scheduled job's cron is a parameter
+  (`dbBackupCron`, `basCollectorCheckCron`, `basReportsSchedulerCron`,
+  `coShadowFeedCron`, `coShadowCollectCron`). Put a time that is not coming
+  in the parameters file - `0 0 1 1 *`, midnight UTC on 1 January, is the
+  one *Testing the alerts* uses - and run the routine deployment; take the
+  line out and deploy again to resume. The job, its history and its rules
+  stay. A pause that has to last past New Year needs another date, or the
+  job runs once that night.
+- **Delete the job** (`az containerapp job delete -n <job> -g
+  <resource-group>`), with its flag off in the parameters file so that the
+  next deployment does not put it back. The flag on, and a deployment
+  recreates it.
+
+**Either way the job's silence rule keeps asking**, and emails every six
+hours while the pause lasts. That is the right outcome for a pause somebody
+forgot. For one that is meant to last, disable that one rule in the portal
+(*Monitor → Alerts → Alert rules*); the next template deployment enables it
+again, because the template says `enabled: true`. To quiet every alert and
+keep the jobs, disable the rules the same way: `enableAlerts` off and a
+deployment leaves every rule and the action group in place, firing. To
+remove the alerts altogether, delete the rules and the action group by hand
+and leave `enableAlerts` off. To stop one running execution: `az
+containerapp job stop`, which ends that execution and nothing else.
+
+**Pausing the shadow is free; pausing after cutover stops the pipeline.**
+During Phase 12 Part E the shadow jobs run against the copy and the laptop
+runs the real process, so a parked shadow costs nothing but comparison
+days. After Phase 14 the schedule is the live one, and parked means no
+intake and no classifier run until it is back (`docs/PHASE-14.md` 3.2). The
+runbook entry does not change at cutover; what it costs does.
+
+### The DST decision
+
+Container Apps evaluates a cron in UTC and has no time-zone setting, so a
+job's local wall-clock time moves an hour twice a year. **Decided for the
+shadow window** (`docs/phase-12-part-e-plan.md` § 5): the crons are written
+for Eastern **standard** time, which the whole window is under, and the
+alert check bands above are written to the same crons. **March 2027 is a
+commit**: the two shadow crons, the snapshot hours and the four band
+parameters move by an hour together, in one change that says so - not a
+portal edit, which the next template deployment would undo. For the backup
+and the collector check the shift does not matter: a nightly job at 03:30 or
+04:30 is equally nightly, and the check runs every half hour. The decision
+for the live schedule after cutover belongs to Phase 14 (`docs/PHASE-14.md`
+3.5) and inherits this one unless somebody writes a different one.
+
+### What the alerts cost, and where the rules live
+
+List prices, which the first month's bill replaces (the figures are from
+third-party summaries of Azure's pricing page on 2026-11-02, not from the
+page itself):
+
+| | Count with everything on | Basis | About, per month |
+|---|---|---|---|
+| Log rules (`PHB job failed`, `PHB job silent`, the scaler rules) | 9 failure + 5 silence + 3 scaler = 17 | roughly $0.50 a rule at 15-minute evaluation (the silence rules), $1.00 at 5-minute (the rest) | **$10-15** |
+| Metric rules | 3 | $0.10 per monitored time series; the first ten free | **$0** |
+| Emails | a handful | 1,000 a month included | **$0** |
+| The collector check job | 48 runs a day, 0.25 vCPU / 0.5 GiB, seconds each | consumption, inside the environment's free grant | **$0** |
+| The queries | 17 rules reading a small table every 5-15 minutes | query cost is per data scanned; `ContainerAppSystemLogs_CL` is kilobytes a day | **$0** |
+
+About fifteen dollars a month with every job enabled, and the log rules are
+all of it. Where everything lives: the rules and the action group are in
+`infra/main.bicep` under *Alerts (Phase 13 Part B)* and nowhere else -
+nothing was clicked together in the portal, and a template deployment
+replaces whatever a portal edit changed. `az monitor scheduled-query list`,
+`az monitor metrics alert list` and `az monitor action-group list` on the
+resource group show what is deployed; the portal's *Monitor → Alerts* shows
+what has fired.
+
+### Testing the alerts (what has and has not been done)
+
+`docs/PHASE-13.md` is explicit: an alert rule that has never fired is a hope.
+**As of 2026-12-08 no rule has been deployed and none has fired.** What has
+been verified, and how, is in `docs/phase-13-verification.md`: the queries
+were run against the live workspace exactly as the template renders them
+(2026-11-02); the collector check script was run for real against a database
+with no run, a fresh run, a stale run and a failed run; and on 2026-12-08
+every rule was read back against the jobs' real history - the failure rule
+matches every execution that failed, and the silence rules, replayed at
+every fifteen-minute evaluation, read no silence that was not there once the
+collector's band was corrected (§ 7 there).
+
+**The two acceptance tests are run on the collector check job, never on a
+shadow job while the Part E window is open.** A silence forced on the feed
+or the collector is a scheduled execution that did not run, which the
+window's exit condition has to account for one by one
+(`docs/phase-12-part-e-plan.md` § 8), and a feed that does not run before the
+laptop does is a weekday that does not count. A failure forced on one writes
+no STOP file - the collector writes it for a STOP row and the feed for a live
+item that changed while it was read, and neither is an execution exiting
+non-zero - but it leaves a failed execution in the shadow's history for the
+record to explain. The check job is new, reads one table, writes nothing,
+and nothing depends on it; both tests fit in an hour and two template
+deployments, and after the second nothing in Azure differs from what the
+parameters file says.
+
+**In order, once the branch is merged, the Deploy workflow has finished and
+the backup image has been rebuilt** (*Nightly database backup* → *After a
+change to the script or the image*, steps 1 and 3 - the check job's script
+is in that image and nowhere else). Start neither deployment between :40
+and :00 past an hour on a weekday, nor within ten minutes of 16:00, 21:00
+or 23:00 UTC: the shadow's feed runs at :45 and its collector on those
+hours.
+
+1. **Deployment one: the alerts on, the check job created with its schedule
+   parked.** Three lines go into `infra/main.parameters.json`, and stay:
+
+   ```json
+   "enableAlerts": { "value": true },
+   "alertContactEmails": { "value": ["<the shared mailbox>"] },
+   "enableBasCollectorCheck": { "value": true }
+   ```
+
+   The parked schedule is for this one deployment, so it goes on the command
+   line beside the running images and **never into the file**:
+   `basCollectorCheckCron="0 0 1 1 *"`. That cron is midnight on 1 January:
+   a schedule that exists and does not fire today. `what-if` first with the
+   same arguments, then the deployment (`infra/README.md` → *Deploy*).
+   Expect, with every job the
+   production parameters file enables: one action group, three metric rules,
+   nine failure rules, five silence rules, three scaler rules and one new
+   job - and no change under the app or any existing job. **The first mail
+   is Azure's own notice** that the address was added to the action group
+   `<baseName>-alerts`, within minutes of the deployment. If it does not
+   arrive, the address is wrong or the mail filter is holding Azure's
+   sender, and no rule's email will arrive either: fix that before reading
+   anything into steps 2 and 3.
+2. **The silence.** The check job now exists and has completed nothing, so
+   the query of `PHB job silent - <baseName>-bas-collector-check` returns its
+   row at the rule's first evaluation. The email should arrive within about
+   half an hour of the deployment. Record the minutes from the deployment's
+   end to the email,
+   and what the email looks like: subject, the rule's description, the link
+   to the query's rows. Nothing else should arrive: every other scheduled job
+   has completed inside its lookback.
+3. **The forced failure**, while waiting - it does not disturb step 2,
+   because a failed execution is not a completed one. One execution started
+   by hand with the command replaced, for that execution only (the job's own
+   configuration is not changed):
+
+   ```bash
+   az rest --method post \
+     --url "https://management.azure.com/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.App/jobs/<baseName>-bas-collector-check/start?api-version=2024-03-01" \
+     --body '{"containers":[{"name":"bas-collector-check","image":"<registry>.azurecr.io/db-backup:pg17","command":["sh","-c","echo forced failure for the alert test; exit 1"],"resources":{"cpu":0.25,"memory":"0.5Gi"}}]}'
+   ```
+
+   The override replaces the whole container template, so it names the
+   image and the resources again and carries no secret; `sh` exits 1, the
+   retry limit is 0, and the execution logs `BackoffLimitExceeded`.
+   `PHB job failed - <baseName>-bas-collector-check` should arrive within
+   about ten minutes. Record the time it took. (The body shape is the one in
+   Azure's REST reference for *Jobs - Start*; it had not been run against
+   this environment when this was written.)
+4. **Deployment two: the real schedule.** The routine command, without the
+   `basCollectorCheckCron` argument: the template's default is every half
+   hour, and the file never held the parked value, so there is nothing to
+   remember to remove. The next :00 or :30 runs the real check; its log
+   should end
+   `BAS collector ok: the last successful run finished at …`, and from then
+   the silence rule's query returns no row. If that first real
+   execution fails instead, it is a real email and *The BAS collector is
+   silent* above is how to read it.
+5. **Write down what happened** in `docs/phase-13-verification.md` § 4 and
+   tick the two boxes in `docs/PHASE-13.md`: the two times, the two emails,
+   and anything the email did not carry that this section says it would.
+
+**What these two tests do not prove.** That a job which ran and then stopped
+is noticed - the silence query is stateless and asks the same question at
+every evaluation, so a job that has never completed and one that stopped
+three hours ago are the same row, and the replay over the backup's failed
+nights is the evidence for the second; that a timeout (`DeadlineExceeded`)
+is matched, which no job in this environment has yet produced; that the
+scaler rules fire; and the metric rules, which are not forced: a database
+outage is not something to arrange. Their thresholds were read against the
+live values on 2026-11-02 (alive 1, storage 13 %, 5xx 146 in seven days of
+which 143 in one burst) and that is the evidence they would and would not
+have fired.
+
+**The shadow rules** have been replayed against the jobs' first week and
+have not fired in Azure. With the alerts on, watch the first two weekday
+mornings for a `PHB job silent - <baseName>-co-shadow-collect` between 07:00
+and 08:00 UTC: there should be none, and one would mean the band's last hour
+is wrong again (*What silence means per job*, above).
+
+**With the alerts on, a STOP file is an email an hour.** The feed refuses to
+run while `STOP` stands in the shadow copy and exits non-zero, at :45 of
+every hour it is scheduled for, and each is a failed execution: seventeen of
+them on 1 and 2 December 2026. That is the rule doing its work - a stopped
+shadow should not be quiet - and the fix is the one under *The change-order
+shadow run* → *the feed exits 3*, not the alert.
+
+**Decided 2026-11-02:** the address is the Controls shared mailbox,
+`controlls@phb1899.com` (above), and there is **no availability test** on
+the web app - it would keep a scale-to-zero app warm around the clock, and
+the 5xx rule plus the two rules that connect to the database are what watch
+it (`docs/phase-13-verification.md` → *Decisions*).
+
 ## Nightly database backup
 
 **What it is.** A Container Apps Job, `<baseName>-db-backup` (`dbBackupJob` in
@@ -17611,13 +18171,18 @@ down: `az containerapp job show --query "properties.{trigger:configuration.trigg
 A job that exists with the right cron and no execution is worth a support
 ticket; nothing in this platform stops it.
 
-**Nobody is told when it fails, and that is how eleven nights passed.** There
-is no Azure Monitor alert on this job in the template: the budget is the one
-notification contact the template carries. Until an alert exists the check
-under *Did it run last night?* is a person's - weekly at the least, and the
-morning after any change to `infra/db-backup/`. `HANDOVER.md` lists it. Ways
-to have a failed or missing night reach a person were put to the owner with
-the fix of 2026-12-04; none is built.
+**Nobody was told when it failed, and that is how eleven nights passed.** The
+template's alerts on this job are behind `enableAlerts` (Phase 13 Part B,
+built 2026-11-02) and were **not deployed** through those nights, nor as of
+2026-12-08. Once they are, an execution that failed is an email, `PHB job
+failed - <baseName>-db-backup`, and twenty-six hours without a completed one
+is `PHB job silent - <baseName>-db-backup`: *Alerts (Phase 13 Part B)* above
+has what each means. Read back against the log on 2026-12-08, the failure
+rule would have matched every one of the thirteen failed executions
+(`docs/phase-13-verification.md` § 7). Until `az monitor scheduled-query
+list` shows the rules, the check under *Did it run last night?* is a
+person's - weekly at the least, and the morning after any change to
+`infra/db-backup/`. `HANDOVER.md` lists it.
 
 ### Restoring from a dump
 

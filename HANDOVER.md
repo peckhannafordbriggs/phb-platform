@@ -74,10 +74,9 @@ cutover the laptop is the live engine. After it, keep the laptop's setup
 documented as the rollback for at least a month. **Never run both against the
 live folders at once.**
 
-**Two open pull requests are marked HOLD in their titles and must not be merged
+**One open pull request is marked HOLD in its title and must not be merged
 early:** #107, the production engine jobs behind `enableCoLive` (hold until the
-shadow run passes), and #104, the alerts for every job (hold until Phase 12 is
-done). Each says in its description what it waits for.
+shadow run passes). Its description says what it waits for.
 
 ### What nobody will be told
 
@@ -85,9 +84,10 @@ done). Each says in its description what it waits for.
 tells anyone that a deploy failed, the nightly backup failed, sign-in broke,
 a shadow job stopped, the laptop slept through a run, or a model key was
 revoked. The backup failing thirteen nights running, unnoticed, is what that
-looks like. Until the alerts in #104 are merged and deployed, the monitoring
-is a person: § 7 below is the routine, and `ARCHITECTURE.md` § 9 lists what
-to look at and where.
+looks like. The Phase 13 alerts are in the template behind `enableAlerts`;
+until they are deployed (`runbook.md` → *Alerts (Phase 13 Part B)* →
+*Turning the alerts on, once*), the monitoring is a person: § 7 below is the
+routine, and `ARCHITECTURE.md` § 9 lists what to look at and where.
 
 ### What still depends on the person who is leaving
 
@@ -322,7 +322,8 @@ This is the section to keep. Everything here is a known future failure with a kn
 | SSO client secret expires | **13 August 2028** | Local sign-in fails with `AADSTS7000215`. **Production is not affected**: it carries no secret and authenticates the token exchange with the managed identity, matched by a federated identity credential on the SSO app registration — `runbook.md` → *Production sign-in authenticates with the managed identity*. If production ever fails with a secret-shaped error, the fault is that a secret was deployed at all. | Ask IT for a new secret, for developer machines only. `runbook.md` → *What expires, and when* |
 | BAS database stopped | If anyone applies a cost policy that stops it | Silent data destruction at the controller | Restart immediately; check for gaps on the Collection Health screen |
 | Azure spend alert | If misconfigured, or growth | Email at a forecast of 80 % and at 100 % of the $150/month budget, to `msheth@phb1899.com` and `jschwarz@phb1899.com` (`budgetContactEmails` in the gitignored parameters file, both since 2026-11-02) | Expected spend is $60–100. When either person leaves, put a current address in the parameters file and redeploy - `runbook.md` → *Verify the deployment before migrating*, step 1 |
-| Collector host offline | The office PC switched off, rebooted or off the network | Gaps appear on Collection Health | Restart the collector. Anything past ~42 hours is already gone |
+| Collector host offline | The office PC switched off, rebooted or off the network | Gaps appear on Collection Health. Once the Phase 13 alerts are deployed with the collector check (`enableAlerts`, `enableBasCollectorCheck`; built 2 November 2026, not deployed as of 8 December), an email `PHB job failed - <baseName>-bas-collector-check` within about ninety minutes - `runbook.md` → *Alerts* → *The BAS collector is silent* | Restart the collector. Anything past ~42 hours is already gone, and a change-of-value point can roll off in two |
+| A scheduled job stops running, or fails | Any night, any weekday | Nothing, until the Phase 13 alerts are deployed - which is how the nightly backup failed thirteen times running in November 2026 with nobody told. Then `PHB job failed - <job>` or `PHB job silent - <job>` by email, to the shared address in `alertContactEmails` | `runbook.md` → *Alerts (Phase 13 Part B)*, one entry per email. Check the rules are deployed (`az monitor scheduled-query list`) and that the address is still a mailbox somebody reads; *Testing the alerts* there says which rules have been made to fire and which have not |
 | The Anthropic keys stop | **The day Jim leaves the organisation** | BAS Analyze says the key was rejected, and the change-order classifier stops at its next call. Reports use the same BAS key for their written sentences, so those go too | The BAS key and the Change Orders key are personal keys linked to Jim, kept that way by the owner's decision of 29 October 2026 as an accepted risk. Replace them before he leaves, not after. `runbook.md` → *Both Anthropic keys fail at once as `401 authentication_error`* |
 | Node or dependency EOL | Eventually | Build or deploy failures | Routine maintenance |
 
@@ -581,8 +582,12 @@ point-in-time restore keeps 35 days (read 4 December 2026) and is the first choi
 anything inside that window, but it is lost with the server. The nightly dump to blob
 storage, outside the server, was turned on on 23 November 2026 **and failed every night
 until it was fixed on 4 December — thirteen executions, no dump written, nobody told**,
-because nothing alerts on it. So **look, weekly: `runbook.md` → *Nightly database backup*
-→ *Did it run last night?*** The same section has *The nightly backup failed* (how to read
+because nothing alerted on it. The Phase 13 alerts are what tells somebody - `PHB job
+failed - <baseName>-db-backup` for a failed night, `PHB job silent - <baseName>-db-backup`
+for a missing one (`runbook.md` → *Alerts (Phase 13 Part B)*) - and they were built on
+2 November and **not deployed** through those nights, nor as of 8 December. Until
+`az monitor scheduled-query list` shows the rules, **look, weekly: `runbook.md` →
+*Nightly database backup* → *Did it run last night?*** The same section has *The nightly backup failed* (how to read
 the log), *After a change to the script or the image* (the image is rebuilt by hand; a
 merge does not do it), and the restore procedure. Run the restore once before you need
 it — an untested backup isn't a backup. `Test-BasRestore.ps1` in `phb-bas` is the restore

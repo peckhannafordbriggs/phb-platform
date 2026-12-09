@@ -5525,3 +5525,136 @@ in the fixture that must not be hidden is hidden. Remove all three
 "a person decided" guards and a point somebody unhid is taken back from
 them on the next pass - the one failure the whole mechanism cannot be
 allowed to have.
+
+## 107 · Silence is the absence of a completed execution, and the collector's alert is a job that fails
+
+**Decision (2026-11-02, Phase 13 Part B, built on a branch held until
+2026-12-08; numbered 77 there, and 107 here because main had reached 105
+and 106 was taken by an open change).** Every
+Container Apps job in the template has a failure rule, every scheduled
+one a silence rule and every event-driven one a scaler rule, all scheduled
+queries over the environment's system log; the BAS collector - which runs on the office PC and writes a table -
+is watched by a half-hourly job whose failure *is* the alert; all of it
+emails one action group that refuses to exist without an address.
+
+**Why the silence rule counts from a row that always exists.** The
+phase's own note says it: the failure alert is table stakes and the absence
+check is the thing this pipeline has never had. A job that hangs or never
+starts produces no event, so nothing *inside* the job can report it, and a
+metric rule does not fire on missing data - `Executions` with a `state`
+dimension exists on `Microsoft.App/jobs` and is exactly the wrong tool,
+because a job that never ran emits no data point. The query therefore
+starts from the system log, counts the job's completed executions inside
+the lookback with a `summarize` that has no `by` - one row, holding 0, even
+for a job that has logged nothing at all - and keeps that row only when a
+run was due and the count is 0. The rule fires on a row that says *due and
+absent*: it never rests on how Azure reads an empty result, and "nothing
+was due" is decided inside the query instead of being left to look like
+silence. The weekday test is made on the start of the lookback, not on now,
+so a band that wraps midnight still asks about Friday's last run on a
+Saturday morning, and on a Monday morning does not ask about a Sunday run
+that was never due.
+
+**Why the reasons are read from the live log, not the docs.** Microsoft's
+table reference documents a `Reason` column and nothing about its values.
+Sixty days of the production workspace said what a finished execution logs
+(`Completed`, with the execution name set) and what a failed one logs
+(`BackoffLimitExceeded`, for the two real cip-worker failures in October),
+and the failure query rendered from the template returned exactly those two
+executions and no others. `DeadlineExceeded` is the one string taken from
+documentation, because no job here has timed out yet
+(`docs/phase-13-verification.md` § 2). The rule the platform keeps - *verify
+against the live resource, not fixtures* - applies to Azure's log schema as
+much as to Graph.
+
+**Why the collector's alert is a job.** Azure Monitor reads logs and
+metrics. The collector's heartbeat is `bas_ingest_runs`, a table, and the
+honest alternatives were worse: the server's connection logs through a
+diagnostic setting would prove the collector *connected*, not that it
+*succeeded*, and would bill every line the server writes; `tup_inserted` as
+a metric would be masked by a day of admin edits. A job from the backup
+image (which already holds psql) that reads the newest `ok` or `partial`
+run and exits non-zero past the threshold reuses the one mechanism the
+phase builds - job failure and job silence - and the check not running is
+the silence rule's case. The threshold is sixty minutes because a
+change-of-value point can roll its history off the JACE in about two hours
+(§ 48), so the email has to land inside that, not after.
+
+**Why a failure is one email and a silence is four a day.** The rules are
+stateless with muted actions: a stateful rule resolves when the failure row
+leaves the window and sends *Resolved* fifteen minutes later for a thing
+nobody fixed, which teaches a reader to ignore the second mail and then the
+first. The metric rules are stateful because *the database is back* is a
+fact worth sending.
+
+**Why one rule per job and not one rule with a dimension.** PHASE-13 says
+the subject must name the job. A dimension split puts the job in the body.
+A rule per job at about fifty cents a month - nine jobs on 2026-12-08 - is the
+price of a subject that can be read on a phone.
+
+**Why the address is a parameter that refuses to be empty.** Prohibition 6,
+and PHASE-13's dependency line: an alert bound to a person stops being read
+the day they leave and nothing says so. The template cannot tell a group
+from a person, so it does what it can - it refuses silence, with `fail()` on
+an empty list - and the parameter's description says the rest.
+
+**What breaks if you undo it.** Give the silence query's `summarize` a
+`by`, or count completions and alert below one, and a job that never ran
+returns no row at all: the rule then rests on how Azure reads an empty
+result, which its own guidance says a log alert does badly.
+Move the silence rules out from behind the jobs' flags and a deployment
+creates a rule for a job it never created, which emails every six hours
+from its first evaluation. (The flags decide what a deployment creates, and
+nothing else: one turned off later removes neither the job nor its rule -
+`runbook.md` → *How to pause a schedule deliberately*.) Point
+`alertContactEmails` at a
+person and the control expires with their account. Change the collector
+check to count `running` or `failed` as success and a collector that cannot
+reach its station reads as healthy. And the acceptance boxes PHASE-13 cares
+about most - a forced failure and a forced silence, each producing an
+email - are still open: the rules compile, the queries run, and nothing has
+fired, which is the difference between *configured* and *works* that the
+phase exists to close (`docs/phase-13-verification.md` § 4).
+
+**Amended 2026-12-08, when the branch was brought up to a main 171 commits
+on.** The month it was held is the argument for it. The nightly backup was
+turned on and failed thirteen times with nobody told; the Reports worker
+crashed at startup and was started again 1,446 times overnight; the shadow
+feed failed seventeen times in two days behind a STOP file. Every one left
+`BackoffLimitExceeded` in the log with its execution name, exactly as the
+failure rule reads it, and the rule would have matched all of them
+(`docs/phase-13-verification.md` § 7). Four things changed on the way:
+
+- **Three jobs had been added on main with no rule** - the Knowledge Base
+  worker and the two BAS Reports jobs - because the guard that holds every
+  job to the lists was on this branch and not on main. They have rules now,
+  and their names are variables like the rest. *A guard on a held branch
+  guards nothing.*
+- **The scaler rule is one per event-driven job**, not the Cost
+  Intelligence worker's alone: all three workers scale on a PostgreSQL
+  query, and a scaler that cannot reach the database is each one's
+  silence. Thirty days of the log held one half hour with any such event,
+  three each from two workers, under the threshold of four.
+- **The shadow collector's band ended an hour too late.** Written from the
+  cron before any shadow job had run, it expected the 23:00 run until
+  07:59; an eight-hour lookback stops holding that run at 07:00. Replayed
+  against the jobs' first week, the rule read a silence that was not there
+  at 07:15, 07:30 and 07:45 on four mornings of four. The band ends at 06
+  now, a test does the arithmetic from the cron, and the lesson is the
+  platform's usual one: *a band written from a schedule is a guess until it
+  is read against the log.* A rule that cries wolf every morning is ignored
+  by the first Friday.
+- **The silence query starts from its table now.** As first written it was
+  a run of `let` statements ending in `print missed = ...`: one row always,
+  `missed` 1 or 0, read by the rule as a measure. Azure's guidance is that
+  an alert query should start with a table; its documentation says nothing
+  either way about `print`; and ARM's preflight turned out not to read a
+  rule's query at all - a copy of the template with a syntax error in the
+  query validated `Succeeded`. So whether Azure would take that shape could
+  only have been learned from the deployment that needed it, in the week
+  the shadow window closes. The table-first form keeps the one property
+  that mattered - the count exists even when the job logged nothing - and
+  is the failure rule's own shape, rows counted above zero. Both forms were
+  run against the live workspace at the same moment for every rule and for
+  eight forced variants: thirteen pairs, no disagreement. *What cannot be
+  verified before a deployment should look like what the vendor documents.*

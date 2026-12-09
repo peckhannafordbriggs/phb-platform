@@ -325,6 +325,7 @@ Apps cron means. New York is UTC−5 in winter and UTC−4 in summer.
 | `cip-worker` | `enableCipWorker` | Event: rows queued in `cip_runs`. At most three at once, one hour each | Runs a Cost Intelligence skill on a project's bid documents and writes the output to SharePoint | `cip-worker:<sha>`, built by `deploy.yml` | `scripts/cip-worker.ts` |
 | `kb-worker` | `enableKbWorker` | Event: a sync or a source check queued, or the daily check due (from 06:00 New York). Four hours at most | Reads the Knowledge Base library in SharePoint, extracts and chunks documents, writes embeddings | `kb-worker:<sha>`, built by `deploy.yml` | `scripts/kb-worker.ts` |
 | `db-backup` | `enableDbBackup` | Cron `30 8 * * *` (03:30 New York in winter) | `pg_dump` of the whole database to blob storage, verified, kept 90 days | `db-backup:pg17`, **built by hand**; no workflow builds it | `infra/db-backup/backup.sh` |
+| `bas-collector-check` | `enableBasCollectorCheck` | Cron `*/30 * * * *` | Reads the newest successful collector run in `bas_ingest_runs` and exits non-zero when it is over an hour old, so that its failure alert is the collector's alert. In the template; created by the first alerts deployment (section 9) | The backup's image, `db-backup:pg17`, **built by hand** | `infra/db-backup/collector-check.sh` |
 | `co-shadow-feed` | `enableCoShadow` | Cron `45 11-22 * * 1-5` | Part E shadow run: reads the live change-order tree read-only, copies new items to a scratch copy, runs the cloud classifier on the copy | `phb-co-engine:<tag>`, **built by hand** from `phb-co-engine` | `phb-co-engine` → `co_shadow/` |
 | `co-shadow-collect` | `enableCoShadow` | Cron `0 16,21,23 * * 1-5` | Compares what the cloud classifier decided with what the laptop decided, writes the daily report | The same image | `phb-co-engine` → `co_shadow/` |
 | `co-classify` | `enableCoShadow` | Manual | One classifier pass against the copy, started by a person | The same image | `phb-co-engine` → `co_classifier/` |
@@ -334,13 +335,17 @@ on 2026-11-30 while proving the shadow reader's access (suffixes
 `co-readerprobe` and `co-trackerread`). They are in no template, run only when
 someone starts them, and can be deleted once the shadow window has closed.
 
-**Not built yet, and waiting in two open pull requests** marked HOLD:
+**Not built yet, and waiting in an open pull request** marked HOLD:
 
 - *The production change-order jobs* (PR #107, behind `enableCoLive`): the
   intake engine at `0 12,17 * * 1-5` and the classifier at `0 13,18 * * 1-5`,
   the laptop's schedule moved to Azure. They exist only after cutover.
   `docs/PHASE-14.md` is the checklist.
-- *Alerts for every job* (PR #104, behind `enableAlerts`). See section 9.
+
+**A flag turned off does not stop a job.** A template deployment leaves a
+job the template no longer names exactly as it is, schedule included.
+`runbook.md` → *How to pause a schedule deliberately* has the two ways
+that do.
 
 ### What is scheduled and is not a job
 
@@ -423,7 +428,7 @@ that the laptop stays the working system until the cloud copy is proven.
 | 12 C | The engine in a container, reaching SharePoint through Graph as its own identity; eight of eight fixture COs equivalent | Done 2026-10-28. `docs/phase-12-part-c-verification.md` |
 | 12 D | The classifier as tested code with four model judgments | Done 2026-10-29. `docs/phase-12-part-d-verification.md` |
 | 12 E | **Shadow run**: the cloud classifier runs against a copy, beside the laptop, and the two are compared every day | **Running.** Day one was 7 December; the floor ends Thursday 10 December. `docs/phase-12-part-e-verification.md` is the record and the authority |
-| 13 | Alerts and silence rules for every job | Written, on hold in PR #104 |
+| 13 | Alerts and silence rules for every job | In the template behind `enableAlerts`. Deployed only when the parameters file turns it on; section 9 |
 | 14 | **Cutover**: the production jobs take over and the laptop's tasks are disabled | Planned, after Part E passes. `docs/PHASE-14.md` |
 
 Until cutover, **nothing in Azure writes to the live change-order tree.** The
@@ -579,7 +584,8 @@ and nothing else; the template owns everything else and the image too.
 
 Said plainly, because it is the largest gap in the system:
 
-**On `main` today there is one alert: a budget email.** Azure emails the
+**Until the Phase 13 alerts are deployed there is one alert: a budget
+email.** Azure emails the
 addresses in `budgetContactEmails` at a forecast of 80 % and at an actual
 100 % of the monthly budget. It takes no action.
 
@@ -601,10 +607,15 @@ What exists instead, and where to look:
 
 Phase 13 adds an action group and alert rules for every job (failed, and
 silent when it should have run), the database (alive, storage), the web app
-(5xx) and the collector. It is written and waiting in PR #104; nothing in it
-is deployed. `docs/PHASE-13.md`.
+(5xx) and the collector. It is in the template behind `enableAlerts` and
+reaches production only when the parameters file turns it on and a template
+deployment runs: `az monitor scheduled-query list` on the resource group
+shows whether it has. Every alert goes to one shared mailbox, never a
+person. `runbook.md` → *Alerts (Phase 13 Part B)* says what each email
+means and what to do; `docs/PHASE-13.md` is the specification.
 
-Until it is, the weekly routine in `HANDOVER.md` § 7 is the monitoring.
+Until the rules are listed there, the weekly routine in `HANDOVER.md` § 7 is
+the monitoring.
 
 ---
 

@@ -220,6 +220,16 @@
       "value": ""
     },
 
+    "enableAlerts": {
+      "value": false
+    },
+    "alertContactEmails": {
+      "value": []
+    },
+    "enableBasCollectorCheck": {
+      "value": false
+    },
+
     "enableBudget": {
       "value": false
     },

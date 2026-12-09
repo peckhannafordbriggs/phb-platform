@@ -61,10 +61,14 @@ az deployment group create \
 ```
 
 **The `KB` line was added on 2026-12-07 and has not yet been used in a real
-deployment.** Until then this block read three images, while every merge to
-`main` moves four (`deploy.yml` re-points the Knowledge Base worker too), so a
-parameters file carrying `kbWorkerImage` would roll that job back - the
-failure of 2026-11-11 again. Run `what-if` first, as always: it should show no
+deployment.** `deploy.yml` builds and re-points the Knowledge Base worker on
+a merge to `main` **only when the repository variable `AZURE_KB_WORKER_JOB` is
+set, and on 2026-12-09 it was not**: the job was still running the image of
+1 December (`kb-worker:b0258d9...`, 57 commits behind `main`), which is also
+the value the owner's parameters file carried, so nothing had rolled back.
+Reading the image from the job is right in both states; a file that names it
+rolls the job back from the day the variable is set - the failure of
+2026-11-11 again. Run `what-if` first, as always: it should show no
 change to that job's image. The change-order engine's image (`coEngineImage`)
 is different on purpose: no workflow moves it, so it lives in the parameters
 file and changes only when a person builds a new one (`runbook.md` → *The
@@ -303,18 +307,36 @@ failure modes.
   key, by reference, and the collector does not. Nine plain values name the two apps, the tenant, the drive, the
   copy's root and the two live tracker workbooks - the workbook paths are
   configuration here and spelled nowhere in code
+- Optionally the alerts (`enableAlerts`, off by default; built 2026-11-02,
+  brought up to `main` 2026-12-08, not deployed as of that day; see
+  `runbook.md`, "Alerts (Phase 13 Part B)"):
+  one action group emailing `alertContactEmails` (a shared mailbox or M365
+  group, never a person - the deployment fails if the flag is on and the list
+  is empty), a failure rule for every job that exists, a silence rule for every
+  scheduled job, a scaler rule for every event-driven job, and three metric
+  rules on the database (alive, storage) and the web app (5xx). A job added to
+  the template without a place in those lists fails
+  `tests/deploy-guards.test.ts`. Every threshold and
+  window is a parameter with a default and a reason
+- Optionally the BAS collector check (`enableBasCollectorCheck`, off by
+  default): a half-hourly Container Apps Job from the same `db-backup` image
+  that reads the collector's newest successful run and fails past
+  `basCollectorSilenceMinutes`, so the job-failure alert is the collector's
+  alert. Needs the backup image, like `enableDbBackup`
 
 ## The backup image is built by hand
 
 The backup job runs `infra/db-backup/Dockerfile`: the official `postgres:17-alpine`
-image plus `curl`, `openssl` and `infra/db-backup/backup.sh`. No application code
-is in it and **no workflow builds it**: a merge to `main` that changes
-`infra/db-backup/` reaches the job only when a person rebuilds the image, and it
-is rebuilt for nothing else but a change of PostgreSQL major. The tag is the
-major, and the template names the image as `db-backup:pg${postgresVersion}`, so
-the `pg_dump` client and the server are one number
-(`tests/db-backup-script.test.ts` holds the Dockerfile's default to the
-template's).
+image plus `curl`, `openssl`, `infra/db-backup/backup.sh` and - since Phase 13
+Part B - `infra/db-backup/collector-check.sh`, the BAS collector check, which the
+check job runs from the same image by its own path (it needs only psql and the
+backup script's URL parser, which it sources). No application code is in it and
+**no workflow builds it**: a merge to `main` that changes `infra/db-backup/`
+reaches either job only when a person rebuilds the image, and it is rebuilt for
+nothing else but a change of PostgreSQL major. The tag is the major, and the
+template names the image as `db-backup:pg${postgresVersion}`, so the `pg_dump`
+client and the server are one number (`tests/db-backup-script.test.ts` holds the
+Dockerfile's default to the template's).
 
 ```bash
 az acr build --registry <registry-name> --image db-backup:pg17 infra/db-backup
@@ -323,6 +345,11 @@ az acr build --registry <registry-name> --image db-backup:pg17 infra/db-backup
 The job pulls the tag at the start of every execution, so a rebuilt image needs
 no deployment: the next run uses it. `runbook.md` → *Nightly database backup* →
 *After a change to the script or the image* has the steps and the check.
+`enableBasCollectorCheck` runs the same image and **needs it rebuilt from a
+`main` that carries `collector-check.sh` before the flag is turned on**: an image
+built before Phase 13 Part B merged has no such path, every execution of the
+check would fail on its first line, and with the alerts on each failure is an
+email.
 
 For the first time only: `enableDbBackup: true` in the parameters file and a
 template deployment after the build. The job references the image, so a

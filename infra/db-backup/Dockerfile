@@ -1,8 +1,11 @@
 # The nightly database backup image: pg_dump of the server's own major
-# version, curl for the blob upload, and backup.sh - nothing else. Built BY
-# HAND into the platform's registry; no workflow builds it, so a merge to
-# main does not change what the job runs. Rebuild it, from a checkout of
-# main, whenever this directory changes or the PostgreSQL major does:
+# version, curl for the blob upload, backup.sh, and - since Phase 13 Part B -
+# collector-check.sh, the BAS collector check, which a second job runs from
+# this image by its own path (it needs only psql, which the base image has,
+# and the backup script's URL parser). Nothing else. Built BY HAND into the
+# platform's registry; no workflow builds it, so a merge to main does not
+# change what either job runs. Rebuild it, from a checkout of main, whenever
+# this directory changes or the PostgreSQL major does:
 #
 #   az acr build --registry <registry> --image db-backup:pg17 infra/db-backup
 #
@@ -26,6 +29,13 @@ RUN apk add --no-cache bash curl openssl
 
 COPY backup.sh /usr/local/bin/phb-db-backup
 RUN chmod 0555 /usr/local/bin/phb-db-backup
+
+# The BAS collector check (Phase 13 Part B): the same image, because the
+# check is one psql query and the backup script's URL parser, which it
+# sources. A second scheduled job in the template runs this path instead
+# of the entrypoint; both read DATABASE-URL by reference.
+COPY collector-check.sh /usr/local/bin/phb-bas-collector-check
+RUN chmod 0555 /usr/local/bin/phb-bas-collector-check
 
 # Not root. The base image's unprivileged user; /tmp is where the dump lives
 # for the seconds between pg_dump and the upload.
