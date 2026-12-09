@@ -4993,6 +4993,27 @@ double click merges a removed point, or a dismissed pair is merged anyway.
 Write a second gap and every gap total counts the office's loss twice.
 Delete trend summaries and the Usage page under-reports what was spent.
 
+**Amended 2026-12-09: "first seen after the last reading" allows 30 minutes.**
+The rule compared `first_seen_at`, stamped by the database, with the old
+point's last reading, stamped by the station, as if they were one clock.
+While a renamed history waited days for a hand-run `discover` that never
+mattered. Since the collector registers a new name within one pass (phb-bas,
+2026-12-04), a station clock running ahead by more than those few minutes -
+the office's measured 22 - put the old point's last reading after the moment
+the new one was first seen, and the pair was refused for good. The new point
+may now have been first seen up to two collector passes before it
+(`RENAME_CLOCK_TOLERANCE_MS`). Two passes, because the collection interval is
+the only unit the rule can reason in: it covers a clock up to half an hour
+ahead wherever in the pass the rename fell, and a point first seen earlier
+than that was collected beside the old one pass after pass, which is the
+case the rule exists to refuse. **If you undo it**, every rename on a station
+whose clock is ahead goes back to being unmergeable from the screen. **If you
+widen it** far past a pass or two, a point added shortly before another was
+removed starts being offered as its rename; a person still has to confirm,
+but the list stops being trustworthy. The station's measured
+`clock_offset_s` was not used: it is the offset now, not at the rename, and
+a fixed allowance can be tested on both sides.
+
 ## 103 · One coverage rule for the reports, the point page and the trend summary: no value is carried across a hole, and a point nobody can judge is "not judged", never 100%
 
 **The decision (2026-12-04).** Where a point's value is known, what a hole

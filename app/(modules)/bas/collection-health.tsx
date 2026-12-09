@@ -1669,6 +1669,18 @@ function RunTable({ health }: { health: CollectionHealthData }) {
                         {run.errorCount === 1 ? "" : "s"}
                       </span>
                     )}
+                    {/* The collector's own note of what it did (2026-12-09):
+                        said, in the muted ink, and never as an error. */}
+                    {run.noteCount > 0 && (
+                      <span
+                        className="ml-2 text-xs text-[var(--muted)]"
+                        data-testid="bas-run-notes"
+                        title="What the collector did on this pass: a history it added, collected again or marked no longer reported. Not a fault."
+                      >
+                        {formatCount(run.noteCount)} note
+                        {run.noteCount === 1 ? "" : "s"}
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">
                     {formatCount(run.pointsSucceeded)}/

@@ -1428,8 +1428,8 @@ PostgreSQL 17 and a fake of both Azure endpoints (`npm run
 db:backup:verify`, 26 checks); `tests/deploy-guards.test.ts` and
 `tests/db-backup-script.test.ts` pin it. **Found on the way: the server's
 point-in-time retention is 7 days on live, not 35**, and the template said
-`7` as a literal; it is `postgresBackupRetentionDays` now (default 7), read
-live before a deployment like `containerImage`. `runbook.md` → *Nightly
+`7` as a literal; it is `postgresBackupRetentionDays` now (default 7 until
+2026-12-09, 35 since), read live before a deployment like `containerImage`. `runbook.md` → *Nightly
 database backup* has turning it on, the nightly check, the restore steps
 and the cost; `WHY-ITS-BUILT-THIS-WAY.md` § 72.
 
@@ -1451,7 +1451,8 @@ pgvector); it now uses `pgvector/pgvector:pg17`, **holds the backup container
 to less memory than the dump**, restores the uploaded bytes with the
 runbook's command, and runs in CI (job `db-backup-image`). Live on
 2026-12-04: point-in-time retention reads **35 days** (the template default
-is still 7; the owner's parameters file carries 35), and the dump must fit
+was 7 until 2026-12-09 and is 35 since; the owner's parameters file carries
+35), and the dump must fit
 the job's 2 GiB of temporary disk - raise the job's CPU before it does not.
 **First dump written 2026-12-04** (an execution started by hand); the
 scheduled nights of 5, 6 and 7 December ended Succeeded.
@@ -2310,6 +2311,25 @@ break the drawn line, and are not missing. No threshold in
 `analysis/thresholds.ts`, no fingerprint, no schema changed; stored reports
 render as before; `TREND_SUMMARY_VERSION` 3 → 4. `WHY-ITS-BUILT-THIS-WAY.md`
 § 103; `runbook.md` → *How trend coverage is decided*.
+
+**The collector finds new and renamed histories itself (phb-bas, 2026-12-04).**
+Every `sync` pass lists each station first (one request): a history with no
+point is registered and collected in that pass; a collected point the listing
+lacks is marked `no_longer_reported` only after three listings in a row and
+only if the station has stopped answering for it. The count rides in
+`bas_ingest_runs.errors` as an entry with `"stage": "discovery"` - no schema
+change - and **that entry is a note, not an error**: since 2026-12-09
+Collection Health counts it apart and shows *N notes* in grey beside the run
+(until then it read *1 error* in red on a healthy pass), and only a discovery
+entry carrying an `error` key is an error. `AUTO_DISCOVER=0` switches it off.
+Same day, for the same reason: `couldBeRenamed` lets the new point be first
+seen up to **30 minutes** (two collector passes, `RENAME_CLOCK_TOLERANCE_MS`)
+before the old point's last reading, because the two times are read off
+different clocks and a new name is now registered within minutes of the
+rename - a station clock running ahead (the office's measured 22 minutes) hid
+the pair for good. phb-bas `RUNBOOK.md` → *A history was added or renamed on
+the station*; `runbook.md` → *A collector run reads "1 note"*, *A renamed
+pair that is never offered*.
 
 **The BAS and Change Orders screens state facts, reports have one Run now,
 and a saved report is activated from the top (2026-12-07).** Interface only,

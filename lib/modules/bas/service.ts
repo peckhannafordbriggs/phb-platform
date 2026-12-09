@@ -40,6 +40,7 @@ import {
 } from "./range";
 import {
   AT_RISK_ROLL_RISKS,
+  COLLECTOR_DISCOVERY_STAGE,
   STOPPED_ROLL_RISKS,
   atRiskCount,
   historyUnknownCount,
@@ -702,6 +703,7 @@ interface RunRow {
   records_written: number;
   collector_host: string | null;
   error_count: number;
+  note_count: number;
   /** Which station the run was for; null for a refused pass that reached none. */
   station_name: string | null;
 }
@@ -1001,11 +1003,26 @@ export async function getCollectionHealth(
         ir.records_written,
         ir.collector_host,
         COALESCE(st.display_name, st.niagara_station_name) AS station_name,
-        jsonb_array_length(
-          CASE WHEN jsonb_typeof(ir.errors) = 'array'
-               THEN ir.errors ELSE '[]'::jsonb END
-        )::int AS error_count
+        -- A NOTE IS NOT AN ERROR (2026-12-09). The collector's discovery step
+        -- writes what it did on a pass into this column as one entry with
+        -- stage 'discovery', and gives it an 'error' key only when something
+        -- went wrong (phb-bas collector/sync.py, discovery_entry). Counting
+        -- every entry put "1 error" in red beside a healthy run that had
+        -- registered a renamed history. Everything that is not such a note
+        -- is still an error, whatever its shape.
+        (jsonb_array_length(en.entries) - en.notes)::int AS error_count,
+        en.notes::int AS note_count
       FROM bas_ingest_runs ir
+      CROSS JOIN LATERAL (
+        SELECT e.entries,
+               (SELECT count(*)
+                  FROM jsonb_array_elements(e.entries) AS x(entry)
+                 WHERE jsonb_typeof(x.entry) = 'object'
+                   AND x.entry ->> 'stage' = ${COLLECTOR_DISCOVERY_STAGE}
+                   AND x.entry ->> 'error' IS NULL) AS notes
+          FROM (SELECT CASE WHEN jsonb_typeof(ir.errors) = 'array'
+                            THEN ir.errors ELSE '[]'::jsonb END AS entries) e
+      ) en
       LEFT JOIN bas_stations st USING (station_id)
       WHERE ir.started_at >= now() - make_interval(days => ${windowDays}::int)
         AND (${stationSites} OR st.site_id IS NULL)
@@ -1756,6 +1773,7 @@ function toIngestRunRow(row: RunRow): IngestRunRow {
     recordsWritten: row.records_written,
     collectorHost: row.collector_host,
     errorCount: row.error_count,
+    noteCount: row.note_count,
     stationName: row.station_name,
   };
 }

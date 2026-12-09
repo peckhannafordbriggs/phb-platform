@@ -1,6 +1,7 @@
 import path from "node:path";
 import { config as loadEnv } from "dotenv";
 import { TEST_ALLOWED_DOMAIN, TEST_MAILBOX, TEST_TENANT_ID } from "./constants";
+import { loopbackLiteral } from "./loopback";
 
 /**
  * Runs before every test file.
@@ -33,7 +34,11 @@ if (devUrl !== undefined && testUrl === devUrl) {
 
 // Application code reads DATABASE_URL. Redirecting it here means the tests
 // exercise the real client against the test database, not a mock.
-process.env.DATABASE_URL = testUrl;
+//
+// `localhost` is handed on as 127.0.0.1 (tests/loopback.ts, 2026-12-09): the
+// tests that start `psql` read this variable, and on Windows every new
+// connection to `localhost` waits two seconds first.
+process.env.DATABASE_URL = loopbackLiteral(testUrl);
 
 // Vitest already sets NODE_ENV to "test", but the type is read-only, so assert
 // rather than assign - the value matters to lib/env.ts and to the ZZTEST guard

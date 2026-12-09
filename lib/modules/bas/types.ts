@@ -510,6 +510,13 @@ export interface StoppedPoint {
   since: string | null;
 }
 
+/**
+ * The `stage` of the entry the collector's discovery step leaves in
+ * `bas_ingest_runs.errors` (phb-bas collector/sync.py, DISCOVERY_STAGE). With
+ * no `error` key beside it, the entry is a note of what the pass did.
+ */
+export const COLLECTOR_DISCOVERY_STAGE = "discovery";
+
 export interface IngestRunRow {
   runId: string;
   startedAt: string;
@@ -519,8 +526,24 @@ export interface IngestRunRow {
   pointsAttempted: number;
   recordsWritten: number;
   collectorHost: string | null;
-  /** How many errors the run recorded. The payloads themselves stay in the row. */
+  /**
+   * How many errors the run recorded. The payloads themselves stay in the row.
+   * A discovery note (noteCount) is not one of them.
+   */
   errorCount: number;
+  /**
+   * How many NOTES the run carries (2026-12-09): entries of
+   * `bas_ingest_runs.errors` that say what the collector did, not what went
+   * wrong. Since the collector update of 2026-12-04 a pass that registers a
+   * new history, re-activates one or marks one no longer reported writes one
+   * entry with `"stage": "discovery"` into that column - the column is the
+   * only place a pass can leave itself a memory without a schema change. The
+   * collector gives such an entry an `error` key only when something did go
+   * wrong (the listing was refused, the step stopped partway), and that is
+   * the test here too: stage `discovery` with no `error` is a note. Counted
+   * apart so a healthy run does not read "1 error" in red.
+   */
+  noteCount: number;
   /**
    * The station the run was for (2026-11-20: a via-parent station has runs of
    * its own), or null for a pass refused before it reached any station.
