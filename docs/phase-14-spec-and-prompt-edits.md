@@ -42,7 +42,7 @@ drift check (if the shadow is still running that day) stays quiet.
 **Drafted, and not applied to the repository mirror**:
 `_live-scheduled-tasks/co-response-classifier/SKILL.md` in `phb-co-engine`
 stays a verbatim capture of the laptop's task, as its README requires.
-Whether to paste this at all was disagreement 7 in `docs/PHASE-14.md`,
+Whether to paste this at all was disagreement 8 in `docs/PHASE-14.md`,
 **decided on 2026-11-02: no.** After cutover the task is disabled and runs
 only as rollback, and item 4.2 says rollback runs the laptop's rules, so the
 laptop stays exactly as it ran through the window. The draft is kept here so
@@ -84,7 +84,7 @@ the timestamps), none of which is in the prompt.
 ## Related
 
 - `docs/PHASE-14.md` items 2.1–2.4, § 8 (the prep status for each), § 9
-  step 7, and disagreements 6 and 7
+  step 7, and disagreements 7 and 8
 - `docs/phase-12-part-e-equivalence.md` → *Named divergences* — the two
   owner's decisions of 2026-10-29 these edits record
 - `phb-co-engine` → `Change Order Step 2/CO_Response_Agent_SKILL.md` (the

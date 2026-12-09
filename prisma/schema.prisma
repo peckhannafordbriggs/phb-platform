@@ -66,18 +66,39 @@ model Employee {
 
   draftLocks DraftLock[]
 
+  coReviewNotesSetAside CoReviewNoteState[]  @relation("CoReviewNoteSetAsideBy")
+  coReviewReplyDrafts   CoReviewReplyDraft[] @relation("CoReviewReplyDraftCreatedBy")
+
   basCredentialsUpdated BasStationCredential[] @relation("BasCredentialUpdatedBy")
 
-  syncsTriggered CipSkillSync[]
-  workflowsCreated CipWorkflow[]
+  syncsTriggered        CipSkillSync[]
+  workflowsCreated      CipWorkflow[]
   projectSyncsTriggered CipProjectSync[]
-  runsStarted      CipRun[]
-  checkpointsAnswered CipRunCheckpoint[]
+  runsStarted           CipRun[]
+  checkpointsAnswered   CipRunCheckpoint[]
 
   fpProjectsCreated   FpProject[]   @relation("FpProjectCreatedBy")
   fpProjectsCompleted FpProject[]   @relation("FpProjectCompletedBy")
   fpProjectsReviewed  FpProject[]   @relation("FpProjectReviewedBy")
   fpEquipmentUpdated  FpEquipment[] @relation("FpEquipmentUpdatedBy")
+
+  kbConversations  KbConversation[] @relation("KbConversations")
+  kbSyncsTriggered KbSyncRun[]      @relation("KbSyncTriggeredBy")
+  kbReportsFiled   KbAnswerReport[] @relation("KbAnswerReportsFiled")
+  kbReportsResolved KbAnswerReport[] @relation("KbAnswerReportsResolved")
+  basReportsOwned          BasReportDefinition[] @relation("BasReportOwner")
+  basLibraryQuestionsAdded BasLibraryQuestion[]  @relation("BasLibraryQuestionAddedBy")
+  basPersonalQuestions     BasPersonalQuestion[] @relation("BasPersonalQuestionOwner")
+  basRecipientsAdded       BasReportRecipient[]  @relation("BasRecipientAddedBy")
+  basRecipientsConfirmed   BasReportRecipient[]  @relation("BasRecipientConfirmedBy")
+  basReportRunsStarted     BasReportRun[]        @relation("BasReportRunStartedBy")
+  basReportRunsDeleted     BasReportRun[]        @relation("BasReportRunDeletedBy")
+  basReportsDeleted        BasReportDefinition[] @relation("BasReportDeletedBy")
+  basReportSettingsUpdated BasReportSettings[]   @relation("BasReportSettingsUpdatedBy")
+  basReportDeliveriesAsked BasReportDelivery[]   @relation("BasReportDeliveryRequestedBy")
+  basTrendSummariesAsked   BasTrendSummary[]     @relation("BasTrendSummaryRequestedBy")
+  basAnalyzeChats          BasAnalyzeChat[]      @relation("BasAnalyzeChatOwner")
+  aiUsageEvents            AiUsageEvent[]        @relation("AiUsageEventEmployee")
 
   @@index([status])
   @@index([departmentId])
@@ -160,6 +181,56 @@ model DraftLock {
   @@map("draft_locks")
 }
 
+/// Needs Review (2026-12-01): a note a person took out of the main list -
+/// trashed, marked done, or replied to - keyed by the note's SharePoint drive
+/// item id. PLATFORM STATE ONLY: the note in `_needs_review` is never written,
+/// moved or deleted, and this row holds no note text and no subject - an id,
+/// a reason, who and when.
+///
+/// Two shapes, held apart by a CHECK. In Trash: `reason`, `set_aside_at` set,
+/// `purged_at` null. Purged, fifteen days after `set_aside_at`: `reason`,
+/// `set_aside_at` and `set_aside_by_id` cleared and `purged_at` set - the
+/// entry is gone and cannot be restored, and the row that remains keeps the
+/// note out of the list for good. A restore deletes the row.
+model CoReviewNoteState {
+  noteId String @id @map("note_id")
+
+  /// `trashed`, `done` or `replied` while in Trash; null once purged.
+  reason     String?
+  setAsideAt DateTime? @map("set_aside_at") @db.Timestamptz(3)
+
+  setAsideById String?   @map("set_aside_by_id") @db.Uuid
+  setAsideBy   Employee? @relation("CoReviewNoteSetAsideBy", fields: [setAsideById], references: [id], onDelete: SetNull)
+
+  purgedAt DateTime? @map("purged_at") @db.Timestamptz(3)
+
+  @@index([setAsideAt])
+  @@map("co_review_note_states")
+}
+
+/// A reply or reply-all draft created from a Needs Review note (2026-12-01),
+/// so that when that draft is SENT - from the note, or later from the
+/// Mailbox tab - the send route moves the note to Trash as `replied`. The
+/// draft's Exchange id and the note's SharePoint id, and nothing else of
+/// either. Consumed by the send; one never sent is deleted 30 days on.
+model CoReviewReplyDraft {
+  draftMessageId String @id @map("draft_message_id")
+  noteId         String @map("note_id")
+  /// The respond mode. Only the modes in MODES_THAT_MARK_REPLIED are recorded
+  /// (today `reply` and `replyAll`); the CHECK admits `forward` too, so that
+  /// decision is a code change and not a migration.
+  mode           String
+
+  createdById String   @map("created_by_id") @db.Uuid
+  createdBy   Employee @relation("CoReviewReplyDraftCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([noteId])
+  @@index([createdAt])
+  @@map("co_review_reply_drafts")
+}
+
 /// Append-only record of who did what, enforced by a database trigger.
 model AuditEvent {
   id String @id @default(uuid()) @db.Uuid
@@ -226,10 +297,10 @@ model BasPointRole {
 
 /// The customer or business unit that owns a set of buildings.
 model BasOrg {
-  orgId     BigInt    @id @default(autoincrement()) @map("org_id")
-  name      String    @unique
+  orgId     BigInt   @id @default(autoincrement()) @map("org_id")
+  name      String   @unique
   notes     String?
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   projects BasProject[]
   sites    BasSite[]
@@ -249,6 +320,7 @@ model BasProject {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   sites BasSite[]
+  analyzeChats BasAnalyzeChat[]
 
   @@unique([orgId, name])
   @@index([orgId])
@@ -280,6 +352,10 @@ model BasSite {
   stations  BasStation[]
   equipment BasEquipment[]
 
+  reportDefinitions BasReportDefinition[]
+  occupancy         BasSiteOccupancy[]
+  analyzeChats      BasAnalyzeChat[]
+
   @@unique([projectId, name])
   @@index([projectId])
   @@map("bas_sites")
@@ -298,7 +374,7 @@ model BasStation {
 
   connectionMode String @default("via_parent") @map("connection_mode")
 
-  baseUrl        String? @map("base_url")
+  baseUrl String? @map("base_url")
 
   tlsSha256 String? @map("tls_sha256")
 
@@ -317,6 +393,14 @@ model BasStation {
   notes       String?
   firstSeenAt DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz()
   lastSeenAt  DateTime? @map("last_seen_at") @db.Timestamptz()
+
+  /// The history capacity assumed for any point on this station whose own
+  /// capacity nobody has entered (2026-11-20). 500 is Niagara's default and
+  /// fits nearly every point (Nathan). Used by the roll horizon in
+  /// bas_v_collection_health and by the collector's roll guard, always
+  /// labelled "assumed"; an entered bas_points.capacity always wins. CHECK in
+  /// 20261120120000_bas_assumed_capacity_and_measured_interval.
+  assumedCapacity Int @default(500) @map("assumed_capacity")
 
   points     BasPoint[]
   ingestRuns BasIngestRun[]
@@ -370,6 +454,8 @@ model BasEquipment {
 
   points BasPoint[]
 
+  reportFindings BasReportFinding[]
+
   @@unique([siteId, name])
   @@index([siteId])
   @@index([equipType])
@@ -406,6 +492,14 @@ model BasPoint {
 
   collectionIntervalS Int? @map("collection_interval_s")
 
+  /// The typical spacing between this point's readings, measured by the
+  /// platform from the last seven days (the median gap), written by the
+  /// scheduler pass. NULL when the spacing is uneven - a change-of-value
+  /// trend has no interval - or nothing has been measured yet. Never written
+  /// to collection_interval_s: that column is what Workbench says, this is
+  /// what the readings show. 2026-11-20.
+  measuredIntervalS Int? @map("measured_interval_s")
+
   capacity Int?
 
   fullPolicy String? @map("full_policy")
@@ -415,16 +509,52 @@ model BasPoint {
   tags  Json    @default("{}")
   notes String?
 
-  isActive    Boolean   @default(true) @map("is_active")
+  isActive Boolean @default(true) @map("is_active")
 
   inactiveReason String? @map("inactive_reason")
+
+  /// Who decided this point's role and equipment: 'auto' (the scheduler's
+  /// assignment pass, or "Run assignment now"), 'manual' (a person, through
+  /// any Settings control), or NULL (nobody yet). The automatic pass never
+  /// writes a 'manual' point. CHECK and backfill in
+  /// 20261119120000_bas_point_assignment_source.
+  assignmentSource String? @map("assignment_source")
+
+  /// Who last decided this point's is_visible (2026-11-23): 'auto' (the
+  /// duplicate-copy step of the scheduler's point pass, or "Run assignment
+  /// now"), 'manual' (a person, through Settings), or NULL (nobody yet; the
+  /// point is shown by default). The automatic step never writes a 'manual'
+  /// point. CHECK and backfill in 20261123120000_bas_auto_hide_duplicate_copies.
+  hiddenSource String? @map("hidden_source")
+
+  /// Why the platform hid this point: 'duplicate_copy' (it reads one value
+  /// while the same measurement varies on another station of the building),
+  /// 'stopped_at_station' (its history stopped on the station long ago and
+  /// the station still answers for it), 'empty_at_station' (the station has
+  /// listed the history for over 30 days and holds no record), or NULL. Only
+  /// ever set while hidden_source is 'auto' and the point is hidden; a
+  /// person's show or hide clears it. lib/modules/bas/stopped-points.ts.
+  hiddenReason String? @map("hidden_reason")
+
+  /// The newest reading the point held when the platform hid it as
+  /// 'stopped_at_station' (2026-12-07): the date its history stopped. Set
+  /// only with that reason (a CHECK holds the pair). A reading newer than
+  /// this is what shows the point again.
+  stoppedSince DateTime? @map("stopped_since") @db.Timestamptz()
+
+  /// The live point this one is a dead copy of, while hidden_reason is
+  /// 'duplicate_copy'. SET NULL if that point is ever deleted.
+  duplicateOfId BigInt?    @map("duplicate_of")
+  duplicateOf   BasPoint?  @relation("BasPointDuplicateOf", fields: [duplicateOfId], references: [pointId], onDelete: SetNull)
+  duplicates    BasPoint[] @relation("BasPointDuplicateOf")
 
   firstSeenAt DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz()
   lastSeenAt  DateTime? @map("last_seen_at") @db.Timestamptz()
 
-  readings   BasReading[]
-  checkpoint BasSyncCheckpoint?
-  gaps       BasDataGap[]
+  readings       BasReading[]
+  checkpoint     BasSyncCheckpoint?
+  gaps           BasDataGap[]
+  trendSummaries BasTrendSummary[]
   linksFrom  BasPointLink[]     @relation("BasLinkFrom")
   linksTo    BasPointLink[]     @relation("BasLinkTo")
 
@@ -433,6 +563,7 @@ model BasPoint {
   @@index([equipmentId])
   @@index([pointRole])
   @@index([isActive])
+  @@index([duplicateOfId])
   @@map("bas_points")
 }
 
@@ -553,6 +684,476 @@ model BasDataGap {
   @@map("bas_data_gaps")
 }
 
+/// A configured BAS health report (Reports, Phase 1): which building, which questions, how often, and who receives it.
+model BasReportDefinition {
+  reportId BigInt @id @default(autoincrement()) @map("report_id")
+
+  ownerEmployeeId String   @map("owner_employee_id") @db.Uuid
+  owner           Employee @relation("BasReportOwner", fields: [ownerEmployeeId], references: [id], onDelete: Restrict)
+
+  name        String
+  description String?
+
+  siteId BigInt  @map("site_id")
+  site   BasSite @relation(fields: [siteId], references: [siteId], onDelete: Restrict)
+
+  /// Empty means every station on the building. Prisma lists cannot be NULL, so the empty list is the "all" spelling.
+  stationIds BigInt[] @default([]) @map("station_ids")
+
+  presetKey String? @map("preset_key")
+
+  /// Not `window`: that word is reserved in PostgreSQL.
+  analysisWindow String @default("7d") @map("analysis_window")
+
+  scheduleKind   String @map("schedule_kind")
+  scheduleParams Json   @default("{}") @map("schedule_params")
+  /// Local wall-clock time in the building's zone, as HH:MM.
+  timeOfDay      String @map("time_of_day")
+
+  nextRunAt DateTime? @map("next_run_at") @db.Timestamptz()
+
+  state String @default("draft")
+
+  /// Why the scheduler paused it: set with state paused_owner_disabled, cleared when an admin transfers the owner.
+  pausedReason String? @map("paused_reason")
+
+  /// "Keep generated runs for" (2026-11-20): 3, 6 or 12 months, or NULL for never (the default). The scheduler moves a finished run older than this to Recently deleted, as a person's Delete would; a run a person restored is never taken again.
+  runRetentionMonths Int? @map("run_retention_months")
+
+  /// When the report was deleted (2026-11-20): it never runs again and is on no Scheduled list, for anyone; its generated runs stay on the Reports list, labelled "(schedule deleted)". A report with no runs at all is removed outright instead.
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz()
+  deletedByEmployeeId String?   @map("deleted_by_employee_id") @db.Uuid
+  deletedByEmployee   Employee? @relation("BasReportDeletedBy", fields: [deletedByEmployeeId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  questions  BasReportQuestion[]
+  recipients BasReportRecipient[]
+  runs       BasReportRun[]
+
+  // A person does not get two LIVE reports with one name: the unique index is
+  // bas_report_definitions_owner_name_live_key, on (owner_employee_id, name)
+  // WHERE deleted_at IS NULL, written by hand in
+  // 20261120160000_bas_report_run_deletion because Prisma cannot express a
+  // partial index. Prisma 7.10's diff leaves it alone; should a later version
+  // propose dropping it, delete that line (tests/bas-reports-run-deletion.test.tsx
+  // fails on it). The service also refuses a case-insensitive clash.
+  @@index([siteId])
+  @@index([state, nextRunAt])
+  @@map("bas_report_definitions")
+}
+
+/// One question on a report, in order. Exactly one of the three sources is set, decided by kind.
+model BasReportQuestion {
+  questionId BigInt @id @default(autoincrement()) @map("question_id")
+
+  reportId BigInt              @map("report_id")
+  report   BasReportDefinition @relation(fields: [reportId], references: [reportId], onDelete: Cascade)
+
+  position Int
+  kind     String
+
+  libraryQuestionId BigInt?             @map("library_question_id")
+  libraryQuestion   BasLibraryQuestion? @relation(fields: [libraryQuestionId], references: [libraryQuestionId], onDelete: Restrict)
+
+  personalQuestionId BigInt?              @map("personal_question_id")
+  personalQuestion   BasPersonalQuestion? @relation(fields: [personalQuestionId], references: [personalQuestionId], onDelete: Restrict)
+
+  inlineText String? @map("inline_text")
+
+  @@index([reportId, position])
+  @@index([libraryQuestionId])
+  @@index([personalQuestionId])
+  @@map("bas_report_questions")
+}
+
+/// The shared question library: the twenty computed questions of the build spec, plus planner-kind questions added later.
+model BasLibraryQuestion {
+  libraryQuestionId BigInt @id @default(autoincrement()) @map("library_question_id")
+
+  key      String @unique
+  section  String
+  /// Order within the standard report; the two presets expand in this order.
+  position Int
+  text     String
+  kind     String
+
+  analysisFn String? @map("analysis_fn")
+
+  /// The spec's own "Applies to" wording, e.g. "VAV with reheat" - shown beside the keys below.
+  appliesToLabel     String   @map("applies_to_label")
+  /// Equipment type keys (bas_equipment_types). Empty means every equipment type, or the whole building.
+  appliesToEquipment String[] @default([]) @map("applies_to_equipment")
+  /// Point role keys (bas_point_roles) the question needs, as requirement groups. See lib/modules/bas/reports/library.ts.
+  requiredRoles      Json     @default("[]") @map("required_roles")
+  minCoverage        Decimal  @default(0.8) @map("min_coverage") @db.Decimal(4, 3)
+
+  enabled Boolean @default(true)
+
+  addedById String?   @map("added_by_id") @db.Uuid
+  addedBy   Employee? @relation("BasLibraryQuestionAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  usedBy BasReportQuestion[]
+
+  @@index([section, position])
+  @@map("bas_library_questions")
+}
+
+/// A question an employee wrote and saved for reuse. Theirs alone; nobody else's reports can see it.
+model BasPersonalQuestion {
+  personalQuestionId BigInt @id @default(autoincrement()) @map("personal_question_id")
+
+  employeeId String   @map("employee_id") @db.Uuid
+  employee   Employee @relation("BasPersonalQuestionOwner", fields: [employeeId], references: [id], onDelete: Restrict)
+
+  text String
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  usedBy BasReportQuestion[]
+
+  @@index([employeeId])
+  @@map("bas_personal_questions")
+}
+
+/// An ADDITIONAL recipient of a report. The owner is never a row here: the sender adds the owner's address at send time.
+model BasReportRecipient {
+  recipientId BigInt @id @default(autoincrement()) @map("recipient_id")
+
+  reportId BigInt              @map("report_id")
+  report   BasReportDefinition @relation(fields: [reportId], references: [reportId], onDelete: Cascade)
+
+  /// Stored lower-cased; the unique key below is on this column.
+  email      String
+  /// Anything that is not a company address. An external row must carry a confirmation.
+  isExternal Boolean @map("is_external")
+
+  confirmedById String?   @map("confirmed_by_id") @db.Uuid
+  confirmedBy   Employee? @relation("BasRecipientConfirmedBy", fields: [confirmedById], references: [id], onDelete: SetNull)
+  confirmedAt   DateTime? @map("confirmed_at") @db.Timestamptz()
+
+  addedById String?   @map("added_by_id") @db.Uuid
+  addedBy   Employee? @relation("BasRecipientAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@unique([reportId, email])
+  @@map("bas_report_recipients")
+}
+
+/// Manual occupied hours for a building, one range per weekday (ISO 1 = Monday), in minutes from local midnight.
+/// The occupancy fallback for a station that trends no occupancy point. Nothing writes it in Phase 1.
+model BasSiteOccupancy {
+  siteId BigInt  @map("site_id")
+  site   BasSite @relation(fields: [siteId], references: [siteId], onDelete: Cascade)
+
+  weekday     Int
+  startMinute Int @map("start_minute")
+  endMinute   Int @map("end_minute")
+
+  @@id([siteId, weekday])
+  @@map("bas_site_occupancy")
+}
+
+/// One execution of a report (Reports, Phase 2): the period it covered, what it cost, and the result it produced.
+model BasReportRun {
+  runId BigInt @id @default(autoincrement()) @map("run_id")
+
+  reportId BigInt              @map("report_id")
+  report   BasReportDefinition @relation(fields: [reportId], references: [reportId], onDelete: Restrict)
+
+  status  String @default("queued")
+  trigger String
+
+  periodStart DateTime @map("period_start") @db.Timestamptz()
+  periodEnd   DateTime @map("period_end") @db.Timestamptz()
+  /// The building's zone at run time, so the report's local times are reproducible after a zone change.
+  timezone    String
+
+  startedById String?   @map("started_by_id") @db.Uuid
+  startedBy   Employee? @relation("BasReportRunStartedBy", fields: [startedById], references: [id], onDelete: SetNull)
+
+  /// The module's safety ceiling in dollars as it stood when the run executed (stamped at queue time, re-read when the worker claims it). Not a per-report setting since 2026-11-12.
+  budgetUsd    Decimal @map("budget_usd") @db.Decimal(8, 2)
+  costUsd      Decimal @default(0) @map("cost_usd") @db.Decimal(10, 6)
+  inputTokens  Int     @default(0) @map("input_tokens")
+  outputTokens Int     @default(0) @map("output_tokens")
+
+  /// Planner questions (Reports, Phase 6) sent to the Analyze planner in this run - the ones that cost. Each is then answered or unanswered.
+  plannerAsked      Int     @default(0) @map("planner_asked")
+  /// Planner questions the planner answered from rows.
+  plannerAnswered   Int     @default(0) @map("planner_answered")
+  /// Planner questions with no answer and a reason: no data, declined, a clarification no one could give, not monitored or not applicable, or not configured.
+  plannerUnanswered Int     @default(0) @map("planner_unanswered")
+  /// Planner questions never sent because the run reached a half of the safety ceiling.
+  plannerSkipped    Int     @default(0) @map("planner_skipped")
+  /// What the planner calls cost, part of cost_usd; with planner_asked, the history the next run's per-question estimate is drawn from.
+  plannerCostUsd    Decimal @default(0) @map("planner_cost_usd") @db.Decimal(10, 6)
+
+  startedAt   DateTime? @map("started_at") @db.Timestamptz()
+  heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz()
+  finishedAt  DateTime? @map("finished_at") @db.Timestamptz()
+  /// How many times a worker has claimed it (Phase 3): 1 normally, 2 after a stall was reclaimed. A second stall fails it.
+  attempts    Int       @default(0)
+
+  error         String?
+  /// Why a run finished partial: the budget, a missing key, a declined call. Required when status is partial.
+  partialReason String? @map("partial_reason")
+
+  reportJson Json?   @map("report_json")
+  reportHtml String? @map("report_html")
+
+  /// The report as a PDF (Phase 4, 2026-11-13): report_html printed by the worker with headless Chromium, Letter, with the report name and period in the header and page numbers in the footer. Omitted from every read by the client's global `omit` (lib/db/client.ts); a reader selects it by name.
+  pdf           Bytes?
+  /// none (no PDF and none asked for: a run from before this column, or one not finished), queued (a render is waiting for a worker; the scaler counts it), ready (pdf holds it), failed (pdf_error says why; Retry PDF queues it again). A failed render never fails the run.
+  pdfStatus     String    @default("none") @map("pdf_status")
+  /// Why the last render failed, or that one is in progress and has not finished; set exactly when pdf_status is failed.
+  pdfError      String?   @map("pdf_error")
+  /// octet_length(pdf), stored so the list never reads the bytea; set exactly when ready.
+  pdfBytes      Int?      @map("pdf_bytes")
+  /// When the render was asked for; set exactly while queued. The scheduler fails a render queued for more than an hour and never picked up.
+  pdfQueuedAt   DateTime? @map("pdf_queued_at") @db.Timestamptz()
+  /// When the PDF was produced; set exactly when ready.
+  pdfRenderedAt DateTime? @map("pdf_rendered_at") @db.Timestamptz()
+
+  previousRunId BigInt?        @map("previous_run_id")
+  previousRun   BasReportRun?  @relation("BasReportRunPrevious", fields: [previousRunId], references: [runId], onDelete: SetNull)
+  nextRuns      BasReportRun[] @relation("BasReportRunPrevious")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  /// When the run was moved to Recently deleted (2026-11-20); NULL for a run on the list. A deleted run keeps its findings, page and PDF until the scheduler purges it RECYCLE_DAYS (15) later; until then Restore brings it back whole.
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz()
+  /// Who moved it: 'person' (deleted_by_employee_id says who) or 'retention' (the report's "Keep generated runs for"). Set exactly when deleted_at is.
+  deletedBy           String?   @map("deleted_by")
+  deletedByEmployeeId String?   @map("deleted_by_employee_id") @db.Uuid
+  deletedByEmployee   Employee? @relation("BasReportRunDeletedBy", fields: [deletedByEmployeeId], references: [id], onDelete: SetNull)
+  /// When a person last restored it from Recently deleted. Retention never deletes a restored run again: the restore is the person's decision to keep it.
+  restoredAt          DateTime? @map("restored_at") @db.Timestamptz()
+
+  findings          BasReportFinding[]
+  firstSeenFindings BasReportFinding[]  @relation("BasReportFindingFirstSeen")
+  deliveries        BasReportDelivery[]
+
+  @@index([reportId, createdAt(sort: Desc)])
+  @@index([status])
+  @@index([pdfStatus])
+  @@index([deletedAt])
+  @@map("bas_report_runs")
+}
+
+/// One email of one run to one address (Reports, Phase 4, the email half - 2026-11-17). The owner's row is written from the employee record when the run's PDF is ready, never from a recipient row; one row per address per run, so a worker retry cannot send twice from the queue.
+model BasReportDelivery {
+  deliveryId BigInt @id @default(autoincrement()) @map("delivery_id")
+
+  runId BigInt       @map("run_id")
+  run   BasReportRun @relation(fields: [runId], references: [runId], onDelete: Cascade)
+
+  /// Lower-cased, the spelling a recipient row stores.
+  email    String
+  /// owner (from the employee record), recipient (a bas_report_recipients row), requested (Send to me).
+  source   String
+  /// The order the worker sends in: the owner 0, the recipient rows after it in the order they were added.
+  position Int
+
+  /// pending (waiting for the worker, or for its next attempt), sent, failed (attempts used up, or a failure retrying cannot fix; Resend queues it again), not_sent (the send gate was closed: nothing left the platform).
+  status         String    @default("pending")
+  /// Attempts made, at most three. A claim counts as an attempt before the call is made.
+  attempts       Int       @default(0)
+  /// When the worker may next take it: now when queued, later after a failed attempt (the backoff), and a lease while an attempt is in flight.
+  nextAttemptAt  DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz()
+  /// Why the last attempt failed, or that one started and has not finished, or why nothing was sent. Never the message body.
+  lastError      String?   @map("last_error")
+  /// Graph's request-id for the sendMail call it accepted: sendMail answers 202 with no body, so there is no message id to keep. What Microsoft support asks for.
+  graphRequestId String?   @map("graph_request_id")
+  sentAt         DateTime? @map("sent_at") @db.Timestamptz()
+
+  /// Who asked for this address with Send to me, or who last asked for a Resend of it; null for a delivery the worker queued on its own.
+  requestedById String?   @map("requested_by_id") @db.Uuid
+  requestedBy   Employee? @relation("BasReportDeliveryRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@unique([runId, email])
+  @@index([status, nextAttemptAt])
+  @@map("bas_report_deliveries")
+}
+
+/// One trend summary written on demand from Point Explorer (2026-11-20):
+/// the numbers code computed for one point over one range, the 3-5
+/// sentences the model wrote from them, and what the call cost. Every call
+/// is a row - the cache reads the newest row for (point, range, newest
+/// reading) and the Usage page sums them all. Platform-side, like the
+/// report tables: withheld from the model, the collector and the data
+/// dictionary.
+model BasTrendSummary {
+  summaryId BigInt @id @default(autoincrement()) @map("summary_id")
+
+  pointId BigInt   @map("point_id")
+  point   BasPoint @relation(fields: [pointId], references: [pointId], onDelete: Cascade)
+
+  /// "days:7" for a preset, "dates:2026-11-01..2026-11-07" for a custom range.
+  rangeKey   String   @map("range_key")
+  rangeFrom  DateTime @map("range_from") @db.Timestamptz()
+  rangeTo    DateTime @map("range_to") @db.Timestamptz()
+  /// The newest reading in the range when the stats were computed; null when the range held none.
+  newestReadingAt DateTime? @map("newest_reading_at") @db.Timestamptz()
+
+  /// The model's sentences; null when the call failed or the reply was withheld.
+  summary String?
+  /// Why there is no summary, in words, when there is none.
+  declined String?
+  /// The numbers the model was given, as sent.
+  stats Json
+
+  model            String
+  inputTokens      Int     @default(0) @map("input_tokens")
+  outputTokens     Int     @default(0) @map("output_tokens")
+  cacheReadTokens  Int     @default(0) @map("cache_read_tokens")
+  cacheWriteTokens Int     @default(0) @map("cache_write_tokens")
+  costUsd          Decimal @default(0) @map("cost_usd") @db.Decimal(10, 4)
+
+  requestedById String?   @map("requested_by_id") @db.Uuid
+  requestedBy   Employee? @relation("BasTrendSummaryRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([pointId, rangeKey, newestReadingAt])
+  @@index([createdAt])
+  @@map("bas_trend_summaries")
+}
+
+/// One saved Analyze chat (2026-12-07). PRIVATE to its owner: every read in
+/// lib/modules/bas/analyze/chats.ts names the employee, and there is no
+/// admin path. Platform data, not building data - excluded from
+/// bas_v_data_dictionary and withheld from bas_analyze and bas_collector.
+model BasAnalyzeChat {
+  chatId BigInt @id @default(autoincrement()) @map("chat_id")
+
+  employeeId String   @map("employee_id") @db.Uuid
+  employee   Employee @relation("BasAnalyzeChatOwner", fields: [employeeId], references: [id], onDelete: Cascade)
+
+  /// The first words of the first question until the owner renames it.
+  title String
+
+  /// The building or project the chat's first located answer covered, read
+  /// from the points the platform resolved for it. Both null until then.
+  siteId    BigInt?     @map("site_id")
+  site      BasSite?    @relation(fields: [siteId], references: [siteId], onDelete: SetNull)
+  projectId BigInt?     @map("project_id")
+  project   BasProject? @relation(fields: [projectId], references: [projectId], onDelete: SetNull)
+
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  /// When the newest question was asked. Always written by the application
+  /// in whole milliseconds: the list pages on it.
+  lastAskedAt DateTime @default(now()) @map("last_asked_at") @db.Timestamptz()
+
+  messages BasAnalyzeMessage[]
+
+  @@index([employeeId, lastAskedAt(sort: Desc), chatId(sort: Desc)])
+  @@map("bas_analyze_chats")
+}
+
+/// One turn of a saved Analyze chat: the question, and what the screen
+/// showed for it. `answer` and `querySql` are what a later follow-up in the
+/// same chat is given; `shown` is the whole result as displayed, rows
+/// included, and is never sent to the model again.
+model BasAnalyzeMessage {
+  messageId BigInt @id @default(autoincrement()) @map("message_id")
+
+  chatId BigInt         @map("chat_id")
+  chat   BasAnalyzeChat @relation(fields: [chatId], references: [chatId], onDelete: Cascade)
+
+  /// 1-based order within the chat.
+  position Int
+  question String
+  /// answered | no_data | clarify | cannot_answer | from_prior
+  kind     String
+  /// The answer text as shown, whatever the kind.
+  answer   String?
+  /// The query that ran, or the last one tried.
+  querySql String? @map("query_sql")
+  /// The result as the screen showed it, with its rows capped for storage.
+  shown    Json
+
+  /// Rows the screen showed, and rows kept in `shown`. Null for a result with no table.
+  rowsShown  Int? @map("rows_shown")
+  rowsStored Int? @map("rows_stored")
+
+  /// Earlier turns of the chat the planner was given for this question, and
+  /// earlier turns it was not (the window dropped them).
+  priorTurnsSent    Int @default(0) @map("prior_turns_sent")
+  priorTurnsOmitted Int @default(0) @map("prior_turns_omitted")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@unique([chatId, position])
+  @@map("bas_analyze_messages")
+}
+
+/// The Reports module's one safety ceiling (2026-11-12): the most a single run may spend and the longest it may take. One row, edited by BAS module admins from the Usage page; the engine reads it for every run.
+model BasReportSettings {
+  /// Always 1: the table holds one row, held to it by a CHECK.
+  settingsId Int @id @default(1) @map("settings_id") @db.SmallInt
+
+  /// Dollars per run. A run that would pass it stops asking the model for narrative and finishes partial, saying so.
+  ceilingUsd     Decimal @default(10) @map("ceiling_usd") @db.Decimal(8, 2)
+  /// Minutes per run, 1 to 25. Past it the engine skips what is still waiting and finishes partial, saying so.
+  ceilingMinutes Int     @default(25) @map("ceiling_minutes")
+
+  updatedById String?   @map("updated_by_id") @db.Uuid
+  updatedBy   Employee? @relation("BasReportSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@map("bas_report_settings")
+}
+
+/// One structured finding of a run (Reports, Phase 2). The numbers live here; the model only words them.
+model BasReportFinding {
+  findingId BigInt @id @default(autoincrement()) @map("finding_id")
+
+  runId BigInt       @map("run_id")
+  run   BasReportRun @relation(fields: [runId], references: [runId], onDelete: Cascade)
+
+  position    Int
+  questionKey String @map("question_key")
+  section     String
+
+  /// `equipment:<id>` or `point:<id>`: what the finding is about, as the fingerprint keys it.
+  subjectKey  String @map("subject_key")
+  /// The exact name at run time, kept after a rename or a delete.
+  subjectName String @map("subject_name")
+
+  equipmentId BigInt?       @map("equipment_id")
+  equipment   BasEquipment? @relation(fields: [equipmentId], references: [equipmentId], onDelete: SetNull)
+
+  issueCode String @map("issue_code")
+  priority  String
+  evidence  Json
+
+  likelyCause       String? @map("likely_cause")
+  recommendedAction String? @map("recommended_action")
+
+  /// sha256 of question_key | subject_key | issue_code, hex.
+  fingerprint String
+  state       String
+
+  firstSeenRunId BigInt?       @map("first_seen_run_id")
+  firstSeenRun   BasReportRun? @relation("BasReportFindingFirstSeen", fields: [firstSeenRunId], references: [runId], onDelete: SetNull)
+  /// When the item was first seen, stored on the row (2026-11-20) so "since 10/14" survives the purge of the run that first saw it: first_seen_run_id goes NULL with that run.
+  firstSeenAt    DateTime?     @map("first_seen_at") @db.Timestamptz()
+
+  @@index([runId, position])
+  @@index([fingerprint])
+  @@index([equipmentId])
+  @@map("bas_report_findings")
+}
+
 /// A record of all claude skills for the cost intelligence platform
 model CipSkill {
   id           BigInt   @id @default(autoincrement())
@@ -657,30 +1258,30 @@ model CipProjectSync {
 
 /// One execution of a workflow against a project. Also the job queue: the worker claims `queued` runs
 model CipRun {
-  id            BigInt       @id @default(autoincrement())
-  workflowId    BigInt?      @map("workflow_id")
-  workflow      CipWorkflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
-  workflowName  String       @map("workflow_name")
-  projectId     BigInt       @map("project_id")
-  project       CipProject   @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  steps         Json
-  status        String       @default("queued")
-  currentStep   Int          @default(0) @map("current_step")
-  sessionId     String?      @map("session_id")
+  id           BigInt       @id @default(autoincrement())
+  workflowId   BigInt?      @map("workflow_id")
+  workflow     CipWorkflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  workflowName String       @map("workflow_name")
+  projectId    BigInt       @map("project_id")
+  project      CipProject   @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  steps        Json
+  status       String       @default("queued")
+  currentStep  Int          @default(0) @map("current_step")
+  sessionId    String?      @map("session_id")
   /// Set by Continue: what the worker resumes the session with, once
-  resumePrompt  String?      @map("resume_prompt")
-  model         String
-  budgetUsd     Decimal      @map("budget_usd") @db.Decimal(10, 2)
-  costUsd       Decimal      @default(0) @map("cost_usd") @db.Decimal(12, 6)
-  inputTokens   BigInt       @default(0) @map("input_tokens")
-  outputTokens  BigInt       @default(0) @map("output_tokens")
-  error         String?
-  startedById   String?      @map("started_by_id") @db.Uuid
-  startedBy     Employee?    @relation(fields: [startedById], references: [id], onDelete: SetNull)
-  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  startedAt     DateTime?    @map("started_at") @db.Timestamptz(3)
-  heartbeatAt   DateTime?    @map("heartbeat_at") @db.Timestamptz(3)
-  finishedAt    DateTime?    @map("finished_at") @db.Timestamptz(3)
+  resumePrompt String?      @map("resume_prompt")
+  model        String
+  budgetUsd    Decimal      @map("budget_usd") @db.Decimal(10, 2)
+  costUsd      Decimal      @default(0) @map("cost_usd") @db.Decimal(12, 6)
+  inputTokens  BigInt       @default(0) @map("input_tokens")
+  outputTokens BigInt       @default(0) @map("output_tokens")
+  error        String?
+  startedById  String?      @map("started_by_id") @db.Uuid
+  startedBy    Employee?    @relation(fields: [startedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt    DateTime?    @map("started_at") @db.Timestamptz(3)
+  heartbeatAt  DateTime?    @map("heartbeat_at") @db.Timestamptz(3)
+  finishedAt   DateTime?    @map("finished_at") @db.Timestamptz(3)
 
   events      CipRunEvent[]
   checkpoints CipRunCheckpoint[]
@@ -726,11 +1327,11 @@ model CipRunCheckpoint {
 
 /// The Agent SDK session transcript, mirrored here so a paused run can resume in a fresh container
 model CipRunTranscript {
-  id        BigInt @id @default(autoincrement())
-  runId     BigInt @map("run_id")
-  run       CipRun @relation(fields: [runId], references: [id], onDelete: Cascade)
-  sessionId String @map("session_id")
-  subpath   String @default("")
+  id        BigInt  @id @default(autoincrement())
+  runId     BigInt  @map("run_id")
+  run       CipRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  sessionId String  @map("session_id")
+  subpath   String  @default("")
   entryUuid String? @map("entry_uuid")
   entry     Json
 
@@ -805,6 +1406,11 @@ model FpEquipment {
   documentedDate        DateTime? @map("documented_date") @db.Date
   documentedMethod      String?   @map("documented_method")
   notes                 String?
+  /// The schedule import's reading: likely | unlikely. A hint beside step 3, never the answer
+  exposureSuggestion    String?   @map("exposure_suggestion")
+  exposureEvidence      String?   @map("exposure_evidence")
+  /// Where an imported unit came from, e.g. "M-701-R · FAN SCHEDULE". Null when added by hand
+  source                String?
   updatedById           String?   @map("updated_by_id") @db.Uuid
   updatedBy             Employee? @relation("FpEquipmentUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -812,4 +1418,403 @@ model FpEquipment {
 
   @@index([projectId])
   @@map("fp_equipment")
+}
+
+// ---------------------------------------------------------------------------
+// Knowledge Base (module 4) - Phase 1 schema, 2026-10-27
+//
+// Two kinds of table, with different owners, and the difference matters:
+//
+//   THE INDEX (kb_projects, kb_documents, kb_chunks, kb_sync_runs) is DERIVED
+//   from the SharePoint legacy projects folder. SharePoint is the source of
+//   truth; these can be truncated and rebuilt by re-running the sync with no
+//   loss (docs/05-database-and-sources.md). Never store an original file.
+//
+//   THE HISTORY (kb_conversations, kb_questions, kb_question_sources,
+//   kb_answer_reports) is the PLATFORM's own record of what it told an
+//   employee, kept centrally and indefinitely. It survives a rebuild
+//   of the index: each question keeps a snapshot of the answer and its
+//   sources, and its links into the index go NULL rather than vanish.
+//
+// Half of this is invisible to Prisma, like the BAS views and CHECKs: the
+// pgvector column, the HNSW index, the tsvector trigger, the partial unique
+// index and every CHECK live only in the migration SQL. Prisma cannot express
+// HNSW, so the next `prisma migrate dev` will try to DROP it; delete that line.
+// tests/kb-schema.test.ts fails on it. docs/KB-P0-P1.md.
+// ---------------------------------------------------------------------------
+
+/// `local` is a developer's synced copy of the folder (KB_LOCAL_SOURCE_DIR);
+/// production only ever holds `sharepoint` rows.
+enum KbSourceKind {
+  sharepoint
+  local
+}
+
+/// `pending` seen, not yet processed; `indexed` has its chunks; `skipped`
+/// deliberately left out (see `skip_reason`); `failed` attempted (see `error`).
+enum KbDocumentStatus {
+  pending
+  indexed
+  skipped
+  failed
+}
+
+enum KbSyncRunStatus {
+  /// Asked for (the admin's Index button), waiting for the worker job.
+  queued
+  running
+  ok
+  partial
+  failed
+}
+
+/// One project folder under the legacy projects root.
+model KbProject {
+  id String @id @default(uuid()) @db.Uuid
+
+  sourceKind KbSourceKind @map("source_kind")
+  /// Graph driveItem id for `sharepoint`, folder name for `local`.
+  sourceId String @map("source_id")
+
+  /// The folder as named, e.g. `221457_MAGNODE`.
+  folderName String @map("folder_name")
+  /// Six-digit job number from `[JOB]_[NAME]`, null when the folder does not
+  /// follow the template.
+  projectNumber String? @map("project_number")
+  /// Readable name from the folder, e.g. `Magnode`. Display only.
+  name   String
+  webUrl String? @map("web_url")
+
+  /// Only legacy projects are searchable. Set by the sync from the legacy rule
+  /// (still to be confirmed, docs/KB-P0-P1.md); a project that stops being
+  /// legacy keeps its rows but drops out of search.
+  isLegacy Boolean @default(false) @map("is_legacy")
+
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  documents KbDocument[]
+
+  @@unique([sourceKind, sourceId])
+  @@index([projectNumber])
+  @@map("kb_projects")
+}
+
+/// One file in a project folder, indexed or not. Skipped files get a row too,
+/// so "why can't search find X" is a query rather than a guess.
+model KbDocument {
+  id String @id @default(uuid()) @db.Uuid
+
+  projectId String    @map("project_id") @db.Uuid
+  project   KbProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  sourceKind KbSourceKind @map("source_kind")
+  /// Graph driveItem id for `sharepoint` (survives renames), path for `local`.
+  sourceId String @map("source_id")
+
+  /// Path below the project folder, e.g. `11 - SUBMITTALS/221457_SUB_Fans_Approved_20220120.pdf`.
+  path     String
+  fileName String @map("file_name")
+  /// Lower-case extension without the dot. Chooses the extractor.
+  fileType String @map("file_type")
+
+  /// The link a citation opens. SharePoint applies the reader's OWN
+  /// permissions on click; the platform never serves the file.
+  webUrl String? @map("web_url")
+
+  etag             String?
+  contentSha256    String?   @map("content_sha256")
+  sizeBytes        BigInt?   @map("size_bytes")
+  sourceModifiedAt DateTime? @map("source_modified_at") @db.Timestamptz(3)
+
+  /// The template folder code the file sits under: `11`, `2B`, `5C`.
+  folderCode String? @map("folder_code")
+
+  /// Versions of one document share a family: same project, folder and
+  /// description, differing only in the `_vNN` or `_YYYYMMDD` suffix. Answers
+  /// prefer `is_latest` and surface older ones only to explain a change.
+  familyKey    String  @map("family_key")
+  versionLabel String? @map("version_label")
+  isLatest     Boolean @default(true) @map("is_latest")
+  /// An `ARCHIVE_` file: superseded or rejected. Indexed, so an answer can
+  /// explain a change, but never the latest (CHECK).
+  isArchived   Boolean @default(false) @map("is_archived")
+
+  status KbDocumentStatus @default(pending)
+  /// CHECK: one of KB_SKIP_REASONS (scope.ts); present exactly when skipped.
+  skipReason String? @map("skip_reason")
+  /// Present exactly when failed (CHECK).
+  error      String?
+  chunkCount Int     @default(0) @map("chunk_count")
+
+  /// The model that embedded this document's chunks. A different configured
+  /// model means every vector must be rebuilt.
+  embeddingModel String?   @map("embedding_model")
+  indexedAt      DateTime? @map("indexed_at") @db.Timestamptz(3)
+
+  /// Stamped by every sync that sees the file. A completed sync that did not
+  /// see it means it was deleted or moved out.
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  chunks          KbChunk[]
+  questionSources KbQuestionSource[]
+
+  @@unique([sourceKind, sourceId])
+  @@index([projectId, familyKey])
+  @@index([status])
+  @@map("kb_documents")
+}
+
+/// A passage: the unit that is embedded, searched and cited. Written with raw
+/// SQL, because Prisma cannot write `embedding` or `content_tsv`.
+model KbChunk {
+  id String @id @default(uuid()) @db.Uuid
+
+  documentId String     @map("document_id") @db.Uuid
+  document   KbDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  /// 0-based within the document; a re-index replaces rather than appends.
+  ordinal Int
+  content String
+
+  /// The most precise location the format gave, and never more. Any of these
+  /// may be null; the screen says "location not available" rather than guess.
+  /// PDF: page range. Word/Markdown: section. Excel: sheet and cell range.
+  pageStart Int?    @map("page_start")
+  pageEnd   Int?    @map("page_end")
+  section   String?
+  sheet     String?
+  /// A1-style range on `sheet`, e.g. `B4:F12`.
+  cellRange String? @map("cell_range")
+
+  tokenCount Int? @map("token_count")
+
+  /// vector(1536). NULL between extraction and embedding, so a sync can resume.
+  embedding      Unsupported("vector(1536)")?
+  embeddingModel String?                      @map("embedding_model")
+
+  /// Kept by the kb_chunks_tsv trigger from section, sheet and content.
+  contentTsv Unsupported("tsvector")? @map("content_tsv")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  questionSources KbQuestionSource[]
+
+  @@unique([documentId, ordinal])
+  @@index([contentTsv], type: Gin)
+  @@map("kb_chunks")
+}
+
+/// One sync, run by a person (`npm run kb:sync`) or, from Phase 7, by the
+/// scheduled job. At most one runs at a time (partial unique index).
+model KbSyncRun {
+  id String @id @default(uuid()) @db.Uuid
+
+  sourceKind KbSourceKind    @map("source_kind")
+  status     KbSyncRunStatus @default(running)
+
+  /// CHECK: 'manual' or 'scheduled'.
+  trigger       String
+  triggeredById String?   @map("triggered_by_id") @db.Uuid
+  triggeredBy   Employee? @relation("KbSyncTriggeredBy", fields: [triggeredById], references: [id], onDelete: SetNull)
+
+  startedAt  DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+  /// Last sign of life from a running sync; silent for ten minutes is abandoned.
+  heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz(3)
+
+  embeddingModel String? @map("embedding_model")
+
+  projectsSeen   Int @default(0) @map("projects_seen")
+  filesSeen      Int @default(0) @map("files_seen")
+  filesIndexed   Int @default(0) @map("files_indexed")
+  filesUnchanged Int @default(0) @map("files_unchanged")
+  filesSkipped   Int @default(0) @map("files_skipped")
+  filesFailed    Int @default(0) @map("files_failed")
+  filesRemoved   Int @default(0) @map("files_removed")
+  chunksWritten  Int @default(0) @map("chunks_written")
+  /// Passages this sync gave a vector to, and the tokens Azure counted for them.
+  chunksEmbedded  Int @default(0) @map("chunks_embedded")
+  embeddingTokens Int @default(0) @map("embedding_tokens")
+
+  error String?
+
+  @@index([startedAt(sort: Desc)])
+  @@map("kb_sync_runs")
+}
+
+/// The daily SharePoint change check (2026-11-30): files added, changed or removed in the indexed project folders since the index last saw them, and project folders new in the library. Lists only; reads no file. The latest finished one lights the marker beside "Admin" until a sync starts after it. One queued or running at a time (kb_source_checks_one_active_key); whether one is due is the SQL function kb_source_check_due().
+model KbSourceCheck {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// CHECK: 'manual' (Check now) or 'scheduled' (the daily one).
+  trigger String
+  /// CHECK: 'queued', 'running', 'ok', 'partial' (some project folders unreadable), 'failed'.
+  status  String
+
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt  DateTime? @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  filesSeen    Int @default(0) @map("files_seen")
+  filesAdded   Int @default(0) @map("files_added")
+  filesChanged Int @default(0) @map("files_changed")
+  filesRemoved Int @default(0) @map("files_removed")
+  /// Project folders new at the top of the library and not indexed: counted, never walked.
+  newProjects  Int @default(0) @map("new_projects")
+  /// Every project with a change and its totals: [{ project, added, changed, removed, newFolder }].
+  projects Json @default("[]")
+  /// The first KB_CHECK_LISTED changed files: [{ kind, project, path }].
+  changes Json @default("[]")
+
+  error String?
+
+  @@index([createdAt(sort: Desc)])
+  @@map("kb_source_checks")
+}
+
+/// A thread of questions and follow-ups by one employee. History is compact:
+/// questions and final answers, never a transcript.
+model KbConversation {
+  id String @id @default(uuid()) @db.Uuid
+
+  employeeId String   @map("employee_id") @db.Uuid
+  employee   Employee @relation("KbConversations", fields: [employeeId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// The last question's time; the history list sorts on it.
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  questions KbQuestion[]
+
+  @@index([employeeId, updatedAt(sort: Desc)])
+  /// The shared history: everyone's conversations, newest activity first.
+  @@index([updatedAt(sort: Desc), id(sort: Desc)])
+  @@map("kb_conversations")
+}
+
+/// One question and its final answer.
+model KbQuestion {
+  id String @id @default(uuid()) @db.Uuid
+
+  conversationId String         @map("conversation_id") @db.Uuid
+  conversation   KbConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  /// 0 for the first question, 1.. for follow-ups. Unique per conversation.
+  ordinal  Int
+  question String
+
+  /// The projects searched, and how they were chosen. CHECK on scope_how:
+  /// 'all', 'chosen', 'from_question', 'follow_up'. Ids of kb_projects at the
+  /// time; a rebuilt index may no longer hold them, which is why the answer
+  /// snapshot carries names too.
+  scopeProjectIds String[] @map("scope_project_ids") @db.Uuid
+  scopeHow        String   @map("scope_how")
+
+  /// CHECK: 'answered' or 'no_evidence'.
+  answerKind String @map("answer_kind")
+  /// The answer exactly as shown, sources included: the platform's record of
+  /// what it said, readable after the index has been rebuilt.
+  answer     Json
+
+  /// Which Claude model wrote it, and how long the whole question took.
+  model      String?
+  durationMs Int?    @map("duration_ms")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  sources KbQuestionSource[]
+  reports KbAnswerReport[]
+
+  @@unique([conversationId, ordinal])
+  @@map("kb_questions")
+}
+
+/// One numbered citation in an answer, linked back into the index so an
+/// admin can ask "which answers cited this document". The links go NULL when
+/// the index is rebuilt; the answer snapshot on kb_questions stays complete.
+model KbQuestionSource {
+  questionId String     @map("question_id") @db.Uuid
+  question   KbQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  /// The citation number as shown, 1-based.
+  n Int
+
+  documentId String?     @map("document_id") @db.Uuid
+  document   KbDocument? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  chunkId    String?     @map("chunk_id") @db.Uuid
+  chunk      KbChunk?    @relation(fields: [chunkId], references: [id], onDelete: SetNull)
+
+  @@id([questionId, n])
+  @@index([documentId])
+  @@map("kb_question_sources")
+}
+
+/// An employee's report that an answer is wrong. The platform admin works the
+/// queue: each report is open until someone resolves or dismisses it, with a
+/// note saying what was found. One open report per person per question.
+model KbAnswerReport {
+  id String @id @default(uuid()) @db.Uuid
+
+  questionId String     @map("question_id") @db.Uuid
+  question   KbQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  reportedById String?   @map("reported_by_id") @db.Uuid
+  reportedBy   Employee? @relation("KbAnswerReportsFiled", fields: [reportedById], references: [id], onDelete: SetNull)
+
+  /// CHECK: one of KB_REPORT_REASONS (lib/modules/knowledge-base/types.ts).
+  reason String
+  /// The citation number the report is about, when it is about one.
+  citationN Int?    @map("citation_n")
+  /// In the reporter's words. Up to 2,000 characters (CHECK).
+  comment   String?
+
+  /// CHECK: 'open', 'resolved' or 'dismissed'. Resolver, note and time are
+  /// present exactly when it is no longer open.
+  status         String    @default("open")
+  resolvedById   String?   @map("resolved_by_id") @db.Uuid
+  resolvedBy     Employee? @relation("KbAnswerReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolutionNote String?   @map("resolution_note")
+  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([questionId])
+  @@map("kb_answer_reports")
+}
+
+/// One model call a module made (2026-12-01): module, feature, model, tokens as the API reported them, and cost at lib/usage/pricing.ts prices. Several modules share one Anthropic key, so the platform records spend itself. Written by lib/usage/record.ts; read by Admin -> Usage.
+model AiUsageEvent {
+  id String @id @default(uuid()) @db.Uuid
+
+  moduleKey String @map("module_key")
+  /// e.g. kb.answer, kb.rerank, kb.followup, kb.embed_index, fp.schedule_import
+  feature   String
+  model     String
+
+  inputTokens      Int @default(0) @map("input_tokens")
+  outputTokens     Int @default(0) @map("output_tokens")
+  cacheReadTokens  Int @default(0) @map("cache_read_tokens")
+  cacheWriteTokens Int @default(0) @map("cache_write_tokens")
+  /// NULL when the model has no price in lib/usage/pricing.ts.
+  costUsd          Decimal? @map("cost_usd") @db.Decimal(12, 6)
+
+  employeeId String?   @map("employee_id") @db.Uuid
+  employee   Employee? @relation("AiUsageEventEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+  /// The project as people read it; NULL when none.
+  project    String?
+  /// What the call belonged to (a question id, a sync id), for tracing.
+  ref        String?
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([moduleKey, createdAt(sort: Desc)])
+  @@index([employeeId])
+  @@map("ai_usage_events")
 }

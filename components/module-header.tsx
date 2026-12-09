@@ -22,26 +22,72 @@ export function ModuleHeader({
   moduleKey,
   title,
   blurb,
+  accent,
   children,
+  compact,
 }: {
   moduleKey: string;
   title: string;
   /** One line. Longer than that belongs on the screen, not in its header. */
   blurb?: string;
+  /**
+   * A platform screen's own colour, in place of the module lookup (2026-11-13).
+   * Admin is not a module and has no key in lib/module-accent.ts; it wears the
+   * chrome purple by name. Used as fill and ink both, so only a value that
+   * clears AA as text belongs here - purple does, at 8.65.
+   */
+  accent?: string;
   /** Tabs, or anything else that belongs to the header rather than the page. */
   children?: React.ReactNode;
+  /**
+   * The blurb on the title's own row, one line, cut with an ellipsis and
+   * whole on hover, and the tabs closer under the hairline (2026-12-01).
+   * For a screen whose content needs the height - Change Orders' reading
+   * panes, where the three-line description cost the email body ~90 px at a
+   * laptop window. Off by default: every other module renders as before.
+   */
+  compact?: boolean;
 }) {
+  const style =
+    accent !== undefined
+      ? ({ "--module-accent": accent, "--module-accent-ink": accent } as React.CSSProperties)
+      : moduleAccentStyle(moduleKey);
+  const hasBlurb = blurb !== undefined && blurb.length > 0;
+  // Compact adds classes and never changes the default's: every header drawn
+  // without it renders byte for byte as before (tests/module-header.test.tsx).
+  const isCompact = compact === true;
+
   return (
-    <header className="shrink-0" style={moduleAccentStyle(moduleKey)}>
-      <div className="flex items-center gap-2.5">
+    <header className="shrink-0" style={style}>
+      <div className={isCompact ? "flex min-w-0 items-center gap-2.5" : "flex items-center gap-2.5"}>
         <span
           className="diamond diamond--filled"
           style={{ color: "var(--module-accent)" }}
           aria-hidden="true"
         />
-        <h1 className="font-display text-[1.0625rem] font-semibold uppercase tracking-[0.06em]">
+        {/* Compact keeps the title whole and lets the blurb beside it give way. */}
+        <h1
+          className={
+            (isCompact ? "shrink-0 " : "") +
+            "font-display text-[1.0625rem] font-semibold uppercase tracking-[0.06em]"
+          }
+        >
           {title}
         </h1>
+        {/*
+          The cut is visual only: the whole sentence is in the markup, so a
+          screen reader reads all of it, and the title attribute shows it on
+          hover.
+        */}
+        {isCompact && hasBlurb && (
+          <p
+            data-testid="module-blurb"
+            className="ml-1 min-w-0 truncate border-l border-[var(--border)] pl-3 text-sm text-[var(--muted)]"
+            title={blurb}
+          >
+            {blurb}
+          </p>
+        )}
       </div>
 
       {/*
@@ -51,13 +97,13 @@ export function ModuleHeader({
         across the top of a dense screen is filling an area.
       */}
       <div
-        className="mt-2 h-px w-full"
+        className={(isCompact ? "mt-1.5" : "mt-2") + " h-px w-full"}
         style={{ background: "var(--module-accent)" }}
         aria-hidden="true"
       />
 
       {/* An empty blurb renders nothing rather than an empty paragraph's margin. */}
-      {blurb !== undefined && blurb.length > 0 && (
+      {!isCompact && hasBlurb && (
         <p className="mt-3 max-w-3xl text-sm text-[var(--muted)]">{blurb}</p>
       )}
 

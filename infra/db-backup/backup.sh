@@ -25,20 +25,34 @@
 #      UTC date and time.
 #   3. pg_restore --list on the file. A dump nobody has read back is a file,
 #      not a backup; this catches a truncated or empty archive, and it checks
-#      the platform's own marker table is in it.
+#      the platform's own marker table is in it. Then the size floor: a dump
+#      under BACKUP_MIN_BYTES is too small to be this database and is not
+#      uploaded.
 #   4. A token for blob storage from the Container Apps identity endpoint, as
 #      the user-assigned identity (AZURE_CLIENT_ID). No key, no secret: the
 #      role assignment in the template is the only credential.
-#   5. PUT the file as a block blob with Content-MD5, which the storage
-#      service verifies before it accepts the blob - a corrupted upload is a
-#      400, not a silent bad copy. Then a HEAD to confirm the blob is there at
-#      the size that was sent.
+#   5. PUT the file as a block blob, STREAMED from disk, with Content-MD5,
+#      which the storage service verifies before it accepts the blob - a
+#      corrupted upload is a 400, not a silent bad copy. Then a HEAD to
+#      confirm the blob is there at the size that was sent.
+#
+# NOTHING HERE MAY HOLD THE DUMP IN MEMORY (2026-12-04)
+#
+#   The job has 1 GiB and the dump is most of that and growing. From the day
+#   the job was created (2026-11-23) every execution was OOM-killed at step 5,
+#   because the upload was `curl --data-binary @file`, which reads the whole
+#   file into memory and then copies it: 1,025 MiB resident for the 510 MiB
+#   dump of that first night, measured in this image. `--upload-file` streams
+#   and stays near 5 MiB whatever the size. A kill from outside prints no
+#   FAILED line - the log simply stops - which is why every step now says it
+#   is starting. runbook.md -> "The nightly backup failed".
 #
 # Every header that carries a credential - the identity header, the bearer
 # token - is passed to curl through a config file on STDIN (`-K -`), never as
 # a `-H` argument. tests/db-backup-script.test.ts holds this file to that;
 # `npm run db:backup:verify` runs the built image against a throwaway
-# database and a fake of the two Azure endpoints.
+# database and a fake of the two Azure endpoints, inside a memory limit
+# smaller than the dump.
 #
 # Nothing here is specific to PH+B: the endpoint, the container and the
 # identity are environment variables the template sets.
@@ -122,6 +136,18 @@ main() {
     [ -n "${!v:-}" ] || fail "$v is not set"
   done
 
+  # The smallest dump worth keeping, in bytes. An empty, freshly migrated
+  # platform database dumps to 0.4 MB (384,095 bytes, measured 2026-12-04) and
+  # no production dump has been under 534 MB, so the default sits a factor of
+  # twenty-five above "this is not the production database" and a factor of
+  # fifty below the real thing. It is deliberately not tight: a refused dump
+  # is a night with no backup, so the floor only catches a dump that cannot
+  # be this database. The template passes its own value (dbBackupMinBytes);
+  # the default here is what an image run without one uses, and
+  # tests/db-backup-script.test.ts holds the two to each other.
+  local floor="${BACKUP_MIN_BYTES:-10000000}"
+  if [[ ! "$floor" =~ ^[0-9]+$ ]]; then fail "BACKUP_MIN_BYTES is not a whole number of bytes"; fi
+
   parse_database_url "$DATABASE_URL"
   unset DATABASE_URL
   export PGCONNECT_TIMEOUT=30
@@ -171,9 +197,17 @@ main() {
   fi
   log "archive readable: ${tables} tables with data"
 
+  # Readable, the right database, and still too small to be it: an empty
+  # database that has only been migrated passes both checks above. Nothing is
+  # uploaded, and the execution is Failed so that somebody looks.
+  if [ "$bytes" -lt "$floor" ]; then
+    fail "the dump is ${bytes} bytes, under the floor of ${floor} (BACKUP_MIN_BYTES): too small to be this database, so it was not uploaded"
+  fi
+
   # --- 4. A token for blob storage, as the job's identity ------------------------
   # The Container Apps identity endpoint. The identity header goes to curl on
   # stdin, never as an argument.
+  log "asking the identity endpoint for a blob storage token"
   local token
   token="$(
     printf 'header = "X-IDENTITY-HEADER: %s"\n' "$IDENTITY_HEADER" |
@@ -190,19 +224,22 @@ main() {
   md5="$(openssl dgst -md5 -binary "$file" | base64 | tr -d '\n')"
   url="${BACKUP_BLOB_ENDPOINT%/}/${BACKUP_CONTAINER}/${name}"
   # One PUT. Put Blob takes a block blob of up to 5000 MiB in a single request
-  # (x-ms-version 2019-12-12 and later); a dump of this database is megabytes.
+  # (x-ms-version 2019-12-12 and later).
   if [ "$bytes" -gt 4000000000 ]; then
     fail "${bytes} bytes is past the single-request limit; this script needs block upload before it can back a database this size up"
   fi
+  # --upload-file, never --data-binary: it is a PUT either way, but this one
+  # reads the file as it sends it. The other reads all of it first, twice
+  # over, and that is what killed every run before 2026-12-04 (header).
+  log "uploading ${bytes} bytes to ${BACKUP_CONTAINER}/${name}"
   status="$(
     printf 'header = "Authorization: Bearer %s"\n' "$token" |
-      curl --silent --show-error --config - --connect-timeout 20 --max-time 1200 --request PUT --output "$out" --write-out '%{http_code}' \
+      curl --silent --show-error --config - --connect-timeout 20 --max-time 1200 --upload-file "$file" --output "$out" --write-out '%{http_code}' \
         --header "x-ms-version: 2023-11-03" \
         --header "x-ms-blob-type: BlockBlob" \
         --header "Content-Type: application/octet-stream" \
         --header "Content-MD5: ${md5}" \
         --header "x-ms-blob-content-md5: ${md5}" \
-        --data-binary @"$file" \
         "$url"
   )" || fail "the upload request did not complete"
   if [ "$status" != "201" ]; then
@@ -220,7 +257,8 @@ main() {
   length="$(tr -d '\r' < "$head" | awk 'tolower($1)=="content-length:" {print $2}' | tail -n 1)"
   if [ "$length" != "$bytes" ]; then fail "the blob is ${length:-?} bytes, the dump was ${bytes}"; fi
 
-  log "OK: ${BACKUP_CONTAINER}/${name}, ${bytes} bytes, ${tables} tables, md5 ${md5}"
+  # The one line that says a backup exists: what was written, where, how big.
+  log "OK: wrote ${BACKUP_CONTAINER}/${name}, ${bytes} bytes ($(( bytes / 1048576 )) MiB), ${tables} tables with data, md5 ${md5}"
 }
 
 # Sourced by the test to reach parse_database_url; run as a program otherwise.

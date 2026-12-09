@@ -20,7 +20,9 @@ PHB Platform
 ├── Home              (personal launcher)
 ├── Change Orders     (module 1)
 ├── BAS               (module 2 - building automation)
-├── Cost Intelligence (module 3 - in progress)
+├── Cost Intelligence (module 3)
+├── Knowledge Base    (module 4)
+├── Freeze Protection (module 5)
 └── Admin
 ```
 
@@ -30,7 +32,7 @@ grants, never a hardcoded list.
 ## Module architecture
 
 Change Orders is a module, not the platform, and so is every module after it. Keep the
-boundary clean without building a plugin framework. Three modules in, the shape has not
+boundary clean without building a plugin framework. Five modules in, the shape has not
 needed one — which is the evidence that it should stay this way.
 
 ```

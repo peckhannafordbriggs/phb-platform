@@ -185,13 +185,15 @@ describe("the palette keeps its measured values", () => {
     expect(css).toMatch(/--phb-red-btn:/);
   });
 
-  it("keeps a focus gold distinct from the fill gold", async () => {
+  it("keeps the focus ring off the bright gold", async () => {
     const css = await declarations();
 
     // The bright gold is 1.17 on a light surface and fails WCAG 2.2's 3:1 for
-    // focus indicators.
+    // focus indicators. Since 2026-11-05 the ring is purple rather than the
+    // darker gold, which read as a stray yellow box on every clicked field.
     expect(css).toMatch(/--phb-gold-ring:/);
-    expect(css).toMatch(/--focus:\s*var\(--phb-gold-ring\)/);
+    expect(css).toMatch(/--focus:\s*var\(--phb-purple\)/);
+    expect(css).not.toMatch(/--focus:\s*var\(--phb-gold\)/);
   });
 });
 
@@ -217,6 +219,46 @@ describe("the dashboard ground stays readable", () => {
      * edge in one corner of the page and loses it in another.
      */
     expect(css).toMatch(/\.dashboard-ground\s+\.card\s*\{/);
+  });
+
+  it("covers the whole document: the ground on each shell's outermost element, sized by main, never by the first viewport", async () => {
+    const css = await declarations();
+    const ground = /\.dashboard-ground\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    // 100% of main, with the ground's own padding on top of it (2026-11-12).
+    expect(ground).toMatch(/box-sizing:\s*content-box/);
+    expect(ground).toMatch(/min-height:\s*100%/);
+    expect(ground).not.toMatch(/100vh|100dvh|100svh/);
+    // main is at least the window tall and grows with the page.
+    const appShell = await readFile("components/app-shell.tsx", "utf8");
+    expect(appShell).toMatch(/<div className="flex min-h-screen">/);
+    expect(appShell).toMatch(/<main className="min-w-0 flex-1 px-8 py-8">/);
+    // Every ground element bleeds into that padding and sets no height of its own.
+    const shells = [
+      "app/(modules)/cost-intelligence/cip-shell.tsx",
+      "app/(platform)/page.tsx",
+      "components/module-placeholder.tsx",
+    ];
+    for (const file of shells) {
+      const source = await readFile(file, "utf8");
+      const line = /className="dashboard-ground[^"]*"/.exec(source)?.[0] ?? "";
+      expect(line, file).toContain("-mx-8 -my-8");
+      expect(line, file).not.toMatch(/min-h-screen|min-h-\[|\b100vh\b/);
+      expect(source, file).not.toMatch(/minHeight:\s*"100vh"/);
+    }
+    // Since 2026-12-01 two shells draw the ground through the kit's PageFrame:
+    // they hand it the class, and the frame's outer element does the bleed.
+    for (const file of ["app/(modules)/bas/bas-shell.tsx", "app/(modules)/freeze-protection/fp-shell.tsx"]) {
+      const source = await readFile(file, "utf8");
+      expect(source, file).toMatch(/<PageFrame[^>]*className="dashboard-ground[^"]*"/);
+      expect(source, file).not.toMatch(/min-h-screen|min-h-\[|\b100vh\b|minHeight:\s*"100vh"/);
+    }
+    const frame = await readFile("components/ui/PageFrame.tsx", "utf8");
+    const outers = [...frame.matchAll(/outer\("([^"]*)"\)/g)].map((m) => m[1]!);
+    expect(outers).toHaveLength(2);
+    for (const outer of outers) {
+      expect(outer).toContain("-mx-8 -my-8");
+      expect(outer).not.toMatch(/min-h-screen|min-h-\[|\b100vh\b/);
+    }
   });
 
   it("draws the washes from the quadrant colours and nothing else", async () => {

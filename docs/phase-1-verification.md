@@ -30,7 +30,7 @@ path is the real one.
 
 ## Manual — authentication
 
-The six criteria in `PHASE-1.md` under **Authentication**.
+The six criteria in `docs/PHASE-1.md` under **Authentication**.
 
 ### 1. A `@phb1899.com` account signs in successfully — PASS
 

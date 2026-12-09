@@ -1,6 +1,6 @@
+import type { AskOutcome } from "@/lib/modules/bas/analyze/ask";
 import type {
   AnalyzeResult,
-  PriorTurn,
   Provenance,
   ResultTable,
 } from "@/lib/modules/bas/analyze/types";
@@ -52,36 +52,26 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
-export async function fetchAnalyzeStatus(signal?: AbortSignal): Promise<AnalyzeStatus> {
-  throwIfAborted(signal);
-  let response: Response;
-  try {
-    response = await fetch(BASE, { signal, cache: "no-store" });
-  } catch (error) {
-    if (isAbortError(error)) throw error;
-    throw new ApiError("network", "Could not reach the server.");
-  }
-  return unwrap<AnalyzeStatus>(response);
-}
-
 /**
- * One question, and for a follow-up the earlier turns it may refer to.
- * `priorTurns` is OMITTED from the body when empty, not sent as `[]`: the
- * first question of a day, or the first after "New conversation", is then
- * the same request the tab sent before follow-ups existed, byte for byte.
+ * One request to the Analyze API, unwrapped. `path` is relative to the
+ * module's analyze route ("" for the route itself, "/chats", "/chats/12").
+ * Shared with analyze-chats-client.ts so every Analyze request fails the
+ * same way: a cancelled one as an AbortError, an unreachable server as
+ * `network`, anything else with the server's own code and sentence.
  */
-export async function askQuestion(
-  question: string,
+export async function analyzeRequest<T>(
+  path: string,
+  init: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
   signal?: AbortSignal,
-  priorTurns: PriorTurn[] = [],
-): Promise<AnalyzeResult> {
+): Promise<T> {
   throwIfAborted(signal);
   let response: Response;
   try {
-    response = await fetch(BASE, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(priorTurns.length === 0 ? { question } : { question, priorTurns }),
+    response = await fetch(`${BASE}${path}`, {
+      method: init.method ?? "GET",
+      ...(init.body === undefined
+        ? {}
+        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(init.body) }),
       signal,
       cache: "no-store",
     });
@@ -89,7 +79,30 @@ export async function askQuestion(
     if (isAbortError(error)) throw error;
     throw new ApiError("network", "Could not reach the server.");
   }
-  return unwrap<AnalyzeResult>(response);
+  return unwrap<T>(response);
+}
+
+export async function fetchAnalyzeStatus(signal?: AbortSignal): Promise<AnalyzeStatus> {
+  return analyzeRequest<AnalyzeStatus>("", {}, signal);
+}
+
+/**
+ * One question. For a follow-up the body names the chat it belongs to and
+ * NOTHING ELSE about what came before (2026-12-07): the earlier turns are
+ * the server's, read from its own stored chat for the signed-in person. The
+ * browser has no way to send a turn, so it has no way to send a wrong one.
+ * `chatId` is omitted for the question that starts a chat.
+ */
+export async function askInChat(
+  question: string,
+  chatId: string | null,
+  signal?: AbortSignal,
+): Promise<AskOutcome> {
+  return analyzeRequest<AskOutcome>(
+    "",
+    { method: "POST", body: chatId === null ? { question } : { question, chatId } },
+    signal,
+  );
 }
 
 async function unwrap<T>(response: Response): Promise<T> {
@@ -123,7 +136,7 @@ export function resultHeading(result: AnalyzeResult): string {
     case "answered":
       return "Answer";
     case "from_prior":
-      return "Answer, read from an earlier result";
+      return "Answer, read from an earlier answer";
     case "clarify":
       return "One question first";
     case "cannot_answer":
@@ -153,34 +166,28 @@ export function resultTone(result: AnalyzeResult): Tone {
 
 /**
  * Which earlier question a from-memory answer was read from, for the
- * provenance panel. The ordinal is the turn's place in today's thread when
- * the screen can find it; the question is always quoted, so the source is
- * named even when the thread has since been cleared.
+ * provenance panel. The ordinal is the turn's place in the chat when the
+ * screen can find it; the question is always quoted, so the source is named
+ * either way.
  */
 export function describeSource(
   source: Extract<AnalyzeResult, { kind: "from_prior" }>["source"],
   ordinal: number | null,
 ): string {
-  const which = ordinal === null ? "an earlier question" : `question ${ordinal} of today's thread`;
-  return `Read from the results of ${which}: “${source.question}”.`;
+  const which = ordinal === null ? "an earlier question" : `question ${ordinal} of this chat`;
+  return `Read from the answer to ${which}: “${source.question}”.`;
 }
 
-/** The rows the model had for a from-memory answer, said plainly - and in amber when they were a sample. */
-export function describeSourceRows(
-  source: Extract<AnalyzeResult, { kind: "from_prior" }>["source"],
-): { text: string; tone: "neutral" | "warn" } {
-  if (source.rowCount === null) {
-    return { text: "That question returned no rows; the model read its answer text only.", tone: "warn" };
-  }
-  if (source.rowsWerePartial) {
-    return {
-      text: `Only a sample of that question's ${source.rowCount} rows was available to the model. Ask the question afresh for a figure over all of them.`,
-      tone: "warn",
-    };
-  }
+/**
+ * What a from-memory answer rests on, said plainly and always in amber. Since
+ * 2026-12-07 the model is given an earlier turn's question, answer text and
+ * query and never its rows, so there is one case, not three: the answer was
+ * written from words, and no figure in it was computed afresh.
+ */
+export function describeSourceRows(): { text: string; tone: "warn" } {
   return {
-    text: `All ${source.rowCount} row${source.rowCount === 1 ? "" : "s"} of that question's result were available to the model.`,
-    tone: "neutral",
+    text: "Not read again. This was written from that answer's words; the rows behind it were not available, so no new figure was worked out. Ask the question afresh for one.",
+    tone: "warn",
   };
 }
 
@@ -239,6 +246,25 @@ export function describeScope(provenance: Provenance): string {
     case "declared":
       return `${provenance.points.length} point${provenance.points.length === 1 ? "" : "s"} in scope, as declared by the plan and confirmed to exist.`;
   }
+}
+
+/**
+ * The plan named a point a person hid in Settings (2026-11-20). Hidden points
+ * are left out of the catalogue and the planner is told to leave them out, so
+ * this is a question that named one - or a plan that ignored the rule - and
+ * either way the answer rests on a point that is not building data. Only for
+ * a declared scope: a widened one holds every point by construction.
+ */
+export function describeHiddenInScope(provenance: Provenance): string {
+  if (provenance.scope !== "declared") return "";
+  const hidden = provenance.points.filter((p) => p.hidden === true);
+  if (hidden.length === 0) return "";
+  const one = hidden.length === 1;
+  const names = hidden.slice(0, 5).map((p) => p.name).join(", ");
+  return (
+    `This answer read ${hidden.length} point${one ? "" : "s"} hidden in Settings (${names}${hidden.length > 5 ? ", ..." : ""}). ` +
+    `Hidden points are collected but are not building data - usually a controller's copy of a history kept on another station.`
+  );
 }
 
 export function describeUnclassified(provenance: Provenance): string {

@@ -44,34 +44,50 @@ Azure.
 
 Provide `.env.example` with every variable named and no real values.
 
-Variables in use today:
+**`.env.example` is the list of variables**, each with a comment saying what
+reads it and where its production value comes from. It is not repeated here,
+because a second list goes stale. The names themselves are constants in
+`lib/env-names.ts`, so a reader, the template and a test can be held to one
+spelling.
+
+The core, which every environment has:
 
 ```
 DATABASE_URL
 AUTH_SECRET
 AUTH_URL
 AUTH_MICROSOFT_ENTRA_ID_ID
-AUTH_MICROSOFT_ENTRA_ID_SECRET        # local dev only
+AUTH_MICROSOFT_ENTRA_ID_SECRET        # local dev only; production refuses to boot with it
 AUTH_MICROSOFT_ENTRA_ID_TENANT_ID
 ALLOWED_EMAIL_DOMAINS                 # comma-separated
 BOOTSTRAP_ADMIN_EMAIL                 # comma-separated
-PHB_ALLOW_SEND=false                  # enforced in the mail service, must stay false
-
-GRAPH_CLIENT_ID                       # Graph app registration, separate from SSO
-GRAPH_CLIENT_SECRET                   # local dev only; refused in production
-GRAPH_TENANT_ID
-GRAPH_MANAGED_IDENTITY_CLIENT_ID      # Azure only, optional
-CO_MAILBOX                            # the only mailbox the platform may touch
+PHB_ALLOW_SEND                        # the send gate, enforced in the mail service.
+                                      # false in development, always. true in
+                                      # production since 2026-10-14 (CLAUDE.md,
+                                      # Development safety)
 ```
 
-The `GRAPH_*` and `CO_MAILBOX` variables are **not** validated at boot. The platform
-must start and serve every other screen with no Graph credential configured, so they
-are checked lazily when the mail service is first used.
+Two rules for anything beyond the core:
+
+- **Only the core is validated at boot** (`lib/env.ts`). Every module's own
+  variables are read **lazily**, the first time the feature is used, and a
+  missing one makes that feature say "not configured" and nothing else. The
+  platform must start and serve every other screen with no Graph credential
+  and no model key.
+- **A job never imports `lib/env.ts`**: it would fail on the web app's
+  variables, which a job does not have. A job reads its own few through a
+  small reader and takes the names from `lib/env-names.ts`.
+
+`docs/14-adding-a-feature.md` § 7 is the procedure for adding a variable or a
+secret, including the deploy-guard tests that will fail if a step is missed.
 
 ## Environments
 
-Local, staging, production do not share configuration. Never hardcode URLs, database
-locations, tenant configuration, credentials, or callback URLs.
+There are two: a developer's machine and production. **There is no staging
+environment** and no test mailbox; the guards in `CLAUDE.md` → *Development
+safety* are what stand in for one. Local and production share no
+configuration. Never hardcode URLs, database locations, tenant configuration,
+credentials, or callback URLs.
 
 ## Code
 
@@ -84,6 +100,35 @@ constants, hidden side effects, hardcoded environment assumptions.
 Do not introduce microservices, event buses, Kubernetes, custom auth, custom email
 infrastructure, workflow engines, or plugin frameworks. If a task seems to require one,
 stop and ask.
+
+## UI
+
+Every screen is drawn with the shared kit in `components/ui/`: buttons, cards,
+pills, the switch, the segmented control, the tab bar, tables (with an
+optional column template and an expanded-row panel), dropdowns, form fields,
+the empty state and the callout. **For new UI the kit is the rule, not a
+suggestion.**
+A module does not write its own button. If the kit lacks a piece, add it to the
+kit, with the two properties the rest of it has:
+
+- **No behaviour.** A component takes values and callbacks; handlers and data
+  live in the view that renders it.
+- **No colour of its own.** It reads the platform tokens in `app/globals.css` and
+  the module header's `--module-accent`, so the same button is red in Change
+  Orders and teal in Cost Intelligence without either module telling it so. The
+  three fills a button may take and the five tones a state may take are
+  platform decisions recorded in the kit; a tone is a state (ok, warn, bad,
+  draft, muted), never decoration.
+
+What the kit decides is the *physical* style: the control radius, the card
+surface and its shadow, the 36px button, the pill, through the `--radius-*` and
+`--shadow-*` tokens. What a module decides is its palette and its own
+components (a funnel, a chart, a folder tree). A module-local `ui/` directory,
+where one still exists, only re-exports the kit at the path the module's views
+import from; it holds no styles.
+
+Promoted from the Cost Intelligence kit on 2026-11-10. `WHY-ITS-BUILT-THIS-WAY.md`
+§ 78 has the reasoning; `tests/ui-kit.test.tsx` holds the kit to these rules.
 
 ## Definition of done
 
@@ -110,4 +155,6 @@ Assume the reader has never seen this codebase.
 
 Never assume a scheduled job runs exactly once. Where duplication is dangerous —
 duplicate drafts, repeated flow triggers, double sends — design for it explicitly.
-Relevant once the platform can send mail and run scheduled jobs.
+The platform does both now: every job claims its work with a row lock, and the BAS
+report sender writes one delivery row per run and address, unique, before any send
+(`ARCHITECTURE.md` § 5).

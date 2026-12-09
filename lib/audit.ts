@@ -114,6 +114,87 @@ export type AuditAction =
   | "bas.equipment_updated"
   | "bas.equipment_deleted"
   /**
+   * The two name-derived actions on Settings -> Points (2026-11-19), one
+   * summary row each beside the per-item rows, like `fp.schedule_imported`.
+   *
+   * `bas.equipment_from_names`: "Create N pieces of equipment from name
+   * prefixes", confirmed. Carries the station, `created` and `matched` (name,
+   * id, points attached each), and the point totals. Each new piece of
+   * equipment is also a `bas.equipment_created` row with
+   * `source: "name_prefixes"`, and each point a `bas.point_equipment_changed`.
+   *
+   * `bas.suggestions_applied`: "Apply all high-confidence suggestions",
+   * confirmed. Carries the station, the level, the selection size, the
+   * counts, `byRole` and the names of any equipment created. Each point's
+   * change is its own row with `source: "suggestions"`.
+   */
+  | "bas.equipment_from_names"
+  | "bas.suggestions_applied"
+  /**
+   * The automatic assignment pass (2026-11-19, lib/modules/bas/auto-assign.ts).
+   *
+   * `bas.point_auto_assigned`: one row per point the pass wrote, carrying
+   * the half or halves it filled and WHY - the suggestion's pattern, level
+   * and sentence for a role, the prefix rule's sentence for equipment, and
+   * whether the equipment was created in the same pass. `trigger` is
+   * "scheduler" (actor null: the platform) or "run_now" (actor: the module
+   * admin who pressed "Run assignment now"). Never written for a point a
+   * person classified: the pass does not touch those.
+   *
+   * `bas.auto_assignment_ran`: one row per station per pass that wrote
+   * anything, and one for every "Run assignment now" press whether or not it
+   * did, with the counts and the names of any equipment created. Equipment
+   * the pass creates is also a `bas.equipment_created` row with
+   * `source: "auto"`.
+   */
+  | "bas.point_auto_assigned"
+  | "bas.auto_assignment_ran"
+  /**
+   * Dead duplicate copies (2026-11-23, lib/modules/bas/auto-hide.ts).
+   *
+   * `bas.point_auto_hidden`: the platform hid a point as a dead copy of a live
+   * one on another station of the building - both named (the copy at the top
+   * level, the live point under `duplicateOf`), the rule that paired them
+   * (`prefix` / `exact`), the seven days' numbers for each half, and `swap`
+   * when the copy used to be the live half. `trigger` and actor as for
+   * `bas.point_auto_assigned`. Never written for a point a person showed or
+   * hid.
+   *
+   * `bas.point_auto_shown`: the platform showed a former copy again -
+   * `reason` "readings_vary" (it varies now) or "swap" (it varies and the
+   * point it copied is now the flat one, which is hidden in its place).
+   *
+   * Since 2026-12-07 the same two actions record a history that stopped, or
+   * is empty, at the station (lib/modules/bas/auto-hide-stopped.ts), told
+   * apart by `reason`: hidden with "stopped_at_station" (`newestReadingAt`,
+   * `silentDays`, `measuredHorizonHours`, `horizonMultiple`) or
+   * "empty_at_station" (`firstSeenAt`, `listedDays`), each with the
+   * `thresholds` it was judged by and, under `station`, what the collector
+   * had recorded for the point and its station; shown with "new_reading" and
+   * the `previousReason`.
+   */
+  | "bas.point_auto_hidden"
+  | "bas.point_auto_shown"
+  /**
+   * Renamed histories (2026-12-02, lib/modules/bas/point-merge.ts).
+   *
+   * `bas.point_rename_merged`: a person merged a point the station had
+   * renamed into the point it used to be, from the station's row in
+   * Settings. The
+   * surviving point is the target (`pointId`, its new `niagaraHistoryName`,
+   * the `previousName`), with the merged point's id (`mergedPointId`, now
+   * gone), the two dates either side of the rename, the readings moved and
+   * duplicates dropped, what was done about the gap, where the role and
+   * equipment came from, and what else moved. The one record of a merge:
+   * the readings themselves carry no trace of it.
+   *
+   * `bas.point_rename_dismissed`: "Not the same point" - the pair is never
+   * proposed again. The old point (`pointId`) and the one it is not
+   * (`notPointId`, `notName`).
+   */
+  | "bas.point_rename_merged"
+  | "bas.point_rename_dismissed"
+  /**
    * A question typed into the Analyze tab (B5). One row per question,
    * whatever the outcome, carrying the question, the SQL that ran (or was
    * tried), the row count, the duration and the outcome kind.
@@ -126,6 +207,87 @@ export type AuditAction =
    * secret, and the question is the person's own words.
    */
   | "bas.question_asked"
+  /**
+   * Reports, Phase 1. Every write to a report definition, its questions,
+   * its recipients, and an employee's personal library. Metadata always
+   * carries `reportId` (a string) and `name` where a report is the subject,
+   * because the row it describes may since have been renamed or deleted.
+   *
+   * `bas.report_recipient_added` carries `email`, `isExternal` and
+   * `confirmed`: the plan asks for the external decision to be on the audit
+   * row, so that "who sent this building's report outside the company" is
+   * answerable from the log alone. The owner is never a recipient row and
+   * so never appears here as one.
+   *
+   * `bas.report_state_changed` carries `from` and `to`; one action for
+   * activate, pause and resume, because the sentence is the transition.
+   */
+  | "bas.report_created"
+  | "bas.report_updated"
+  | "bas.report_deleted"
+  | "bas.report_state_changed"
+  | "bas.report_questions_changed"
+  | "bas.report_recipient_added"
+  | "bas.report_recipient_removed"
+  | "bas.personal_question_created"
+  | "bas.personal_question_updated"
+  | "bas.personal_question_deleted"
+  /**
+   * Reports, Phase 6. A BAS module admin promoted one of their own saved
+   * questions to the shared library as a planner-kind question, with the
+   * section, applies-to and required roles it was given. The metadata
+   * carries the personal question's id and text and the new library row's
+   * id and key, so the row can be traced back to who wrote it.
+   */
+  | "bas.library_question_promoted"
+  /**
+   * Reports, Phase 2. A run is started (by the dev script, or by the worker
+   * from Phase 3) and finished - succeeded, partial with the reason, or
+   * failed with the error - with its cost in tokens and dollars on the
+   * finished row. The actor is the person who asked for a manual run, or
+   * null for a scheduled one: the platform acted.
+   *
+   * `bas.building_occupancy_updated` is the Settings tab's occupied-hours
+   * field: the fallback occupancy source a report uses when no occupancy
+   * point is trended, so the previous and new hours are both recorded.
+   */
+  | "bas.report_run_started"
+  | "bas.report_run_finished"
+  /**
+   * A run was queued for the worker (Phase 3): by a person from Run now
+   * (trigger manual, the actor) or by the scheduler when next_run_at passed
+   * (trigger scheduled, actor null). Carries the run id and its period.
+   */
+  | "bas.report_run_requested"
+  /** A module admin gave a report a new owner; `resumed` says whether that un-paused it. */
+  | "bas.report_owner_transferred"
+  /**
+   * A module admin changed the Reports safety ceiling (2026-11-12): the
+   * most a run may spend and the longest it may take, one row for the
+   * module. Carries `from` and `to`, each `{ usd, minutes }`.
+   */
+  | "bas.report_ceiling_changed"
+  /**
+   * A person asked for a run's PDF to be rendered again (Phase 4), after a
+   * failed render. Carries the run id, the report's name and the error the
+   * failed render had left. The render itself is the worker's and is on the
+   * run's own columns, not here.
+   */
+  | "bas.report_pdf_retry_requested"
+  /**
+   * A person asked for a run's FAILED email deliveries to be tried again
+   * (Phase 4, the email half, 2026-11-17). Carries the run, the report's
+   * name, the addresses and how many rows were queued. The sending is the
+   * worker's; each row's outcome is on bas_report_deliveries.
+   */
+  | "bas.report_resend_requested"
+  /**
+   * A person asked for a copy of a run to be emailed to their own address
+   * (2026-11-17). Carries the run, the report's name, the address and the
+   * state the row for that address had before, or null when it had none.
+   */
+  | "bas.report_send_to_me_requested"
+  | "bas.building_occupancy_updated"
   /**
    * The Cost Intelligence skill catalog was synced from the skills folder.
    * Carries the sync id, trigger and counts. One row per completed sync; a
@@ -167,6 +329,31 @@ export type AuditAction =
   | "cip.workflow_steps_changed"
   | "cip.workflow_deleted"
   /**
+   * Knowledge Base syncs (lib/modules/knowledge-base/sync.ts). A completed
+   * sync carries the sync id, trigger, source kind, status and the project
+   * and file counts; a failed one carries the error. A null actor is the
+   * platform (a scheduled sync).
+   */
+  | "kb.synced"
+  | "kb.sync_failed"
+  /**
+   * A module admin emptied the index (lib/modules/knowledge-base/clear.ts).
+   * Metadata carries the project, document and passage counts removed. The
+   * question history is not touched.
+   */
+  | "kb.index_cleared"
+  /**
+   * An employee reported a Knowledge Base answer as wrong, or updated their
+   * open report (lib/modules/knowledge-base/reports.ts). Metadata: reportId,
+   * questionId, reason, citationN, updated.
+   */
+  | "kb.answer_reported"
+  /**
+   * A module admin closed a report as resolved or dismissed. Metadata:
+   * reportId, questionId, status, note.
+   */
+  | "kb.answer_report_closed"
+  /**
    * Freeze Protection. Every write in lib/modules/freeze-protection/ writes one
    * of these in the same transaction. Metadata always carries `projectId` and
    * `jobNumber`, because the job number is what a person searches for. Updates
@@ -196,6 +383,20 @@ export type AuditAction =
   | "fp.verification_signed"
   | "fp.verification_unsigned"
   | "fp.result_updated"
+  /**
+   * The equipment schedule import (2026-11-03): one summary row per import
+   * (fileName, created, skipped names), beside one `fp.equipment_created` per
+   * unit carrying `source: "import"`, so each unit's history starts there.
+   */
+  | "fp.schedule_imported"
+  /**
+   * The verification form import (2026-11-10): one summary row per form
+   * (fileName, created, filled, differences). New units get
+   * `fp.equipment_created` with `source: "form"`; answers it filled are
+   * `fp.equipment_updated` / `fp.result_updated` rows carrying the same source,
+   * so history and the review rules see them like a person's own saves.
+   */
+  | "fp.form_imported"
   | "position.created"
   | "position.updated"
   | "department.created"
@@ -241,7 +442,41 @@ export type AuditAction =
   | "mail.draft_created"
   /** Attachment metadata only - the name and size, never the content. */
   | "mail.attachment_added"
-  | "mail.attachment_removed";
+  | "mail.attachment_removed"
+  /**
+   * Needs Review (2026-12-01). A note left the tab's main list for Trash -
+   * `reason` is `trashed`, `done` or `replied` - or came back out of it. One
+   * row per note, with `viaBulk` and `selectionSize` for a selection. The
+   * metadata names the note by its SharePoint drive item id and the
+   * automation's item id, never by its text. Platform state only: no row here
+   * means anything was written to SharePoint, because nothing ever is. The
+   * fifteen-day purge is logged and not audited, as a report run's is.
+   */
+  | "review.note_set_aside"
+  | "review.note_restored"
+  /**
+   * Platform alerts (2026-12-09): the collector-silent and backup-missing
+   * emails the scheduler job sends (lib/alerts/). One row per email EVENT,
+   * not per recipient, written only after at least one recipient's message
+   * was accepted, with the platform as the actor (no `actorEmployeeId`).
+   *
+   * `alert.raised`, `alert.reminded` and `alert.recovered` are also THE
+   * ALERT'S MEMORY: the newest of the three for an alert says what is open
+   * (`metadata.open`) and when somebody was last told, and that is all the
+   * "already sent" state there is - no table of its own. `metadata.alert` is
+   * which alert; `recipients` is how many messages were accepted and
+   * `recipientEmployeeIds` whose - ids, never addresses.
+   *
+   * `alert.test_requested` is a platform admin pressing Send test alert on
+   * Admin -> Alerts; `alert.test_sent` is the scheduler answering it, naming
+   * the request rows it answered. Neither is read as state, so a test can
+   * never open, close or silence a real alert.
+   */
+  | "alert.raised"
+  | "alert.reminded"
+  | "alert.recovered"
+  | "alert.test_requested"
+  | "alert.test_sent";
 
 export interface AuditEventInput {
   action: AuditAction;
@@ -251,6 +486,13 @@ export interface AuditEventInput {
   targetEmployeeId?: string | null;
   moduleKey?: string | null;
   metadata?: Record<string, unknown> | null;
+  /**
+   * When it happened, for the one writer whose clock is handed to it: the
+   * platform alerts read their own rows back to decide whether a reminder is
+   * due, and a test moves that clock. Omitted everywhere else, and the
+   * database's now() stamps the row as it always has.
+   */
+  occurredAt?: Date;
 }
 
 /**
@@ -260,20 +502,38 @@ export interface AuditEventInput {
  */
 type AuditWriter = Pick<PrismaClient, "auditEvent">;
 
+function auditRow(event: AuditEventInput) {
+  return {
+    action: event.action,
+    actorEmployeeId: event.actorEmployeeId ?? null,
+    targetEmployeeId: event.targetEmployeeId ?? null,
+    moduleKey: event.moduleKey ?? null,
+    metadata:
+      event.metadata === undefined || event.metadata === null
+        ? undefined
+        : (event.metadata as Prisma.InputJsonValue),
+    ...(event.occurredAt === undefined ? {} : { occurredAt: event.occurredAt }),
+  };
+}
+
 export async function writeAuditEvent(
   db: AuditWriter,
   event: AuditEventInput,
 ): Promise<void> {
-  await db.auditEvent.create({
-    data: {
-      action: event.action,
-      actorEmployeeId: event.actorEmployeeId ?? null,
-      targetEmployeeId: event.targetEmployeeId ?? null,
-      moduleKey: event.moduleKey ?? null,
-      metadata:
-        event.metadata === undefined || event.metadata === null
-          ? undefined
-          : (event.metadata as Prisma.InputJsonValue),
-    },
-  });
+  await db.auditEvent.create({ data: auditRow(event) });
+}
+
+/**
+ * Several rows in one INSERT, same shape and same rules as writeAuditEvent
+ * (2026-11-19). For an action that writes one row per item over hundreds of
+ * items - the automatic assignment pass on a 334-point station - where a row
+ * per round trip is most of the transaction's time. Same transaction rule:
+ * pass the transaction client, so the rows commit with the change.
+ */
+export async function writeAuditEvents(
+  db: AuditWriter,
+  events: readonly AuditEventInput[],
+): Promise<void> {
+  if (events.length === 0) return;
+  await db.auditEvent.createMany({ data: events.map(auditRow) });
 }

@@ -1,9 +1,7 @@
 import { notFound } from "next/navigation";
 import { hasModuleAdmin, requireModuleAccess } from "@/lib/authz";
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
-import { Analyze } from "../analyze";
-import { BasShell } from "../bas-shell";
-import { basTab } from "../tabs";
+import { AnalyzeTab } from "../analyze-tab";
 
 export const dynamic = "force-dynamic";
 
@@ -17,18 +15,24 @@ export const dynamic = "force-dynamic";
  * the URL directly is the case that matters, and the tab bar is not involved.
  *
  * No layout wraps this, and none may. See settings/page.tsx.
+ *
+ * The shell is drawn by the screen (analyze-tab.tsx, 2026-12-07), inside
+ * this guarded page as before: its header controls act on the screen's own
+ * state. `?chat=<id>` names a saved chat to reopen. It is only a hint for
+ * the screen - the chat is read through the API, which answers for the
+ * signed-in person's own chats and for nobody else's - so nothing here
+ * looks it up, and a made-up id shows a notice and a new chat.
  */
-export default async function BasAnalyzePage() {
+export default async function BasAnalyzePage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const access = await requireModuleAccess(BAS_MODULE_KEY);
   if (!access.ok) notFound();
 
   const canAdminister = await hasModuleAdmin(access.viewer.id, BAS_MODULE_KEY);
+  const { chat } = await searchParams;
 
-  return (
-    <BasShell blurb={basTab("/bas/analyze").blurb} canAdminister={canAdminister}>
-      {/* The employee id keys the day's thread in the browser, so two
-          people on one machine never see each other's questions. */}
-      <Analyze employeeId={access.viewer.id} />
-    </BasShell>
-  );
+  return <AnalyzeTab canAdminister={canAdminister} initialChatId={typeof chat === "string" ? chat : null} />;
 }

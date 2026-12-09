@@ -4,13 +4,16 @@ Background for anyone building a module on the PH+B internal platform. It descri
 the platform already provides, the contract a new module has to satisfy, and the
 decisions a module has to make for itself.
 
-Two modules exist: **Change Orders** (a company-owned interface to the
-`changeorder@phb1899.com` mailbox) and **BAS** (building-automation sensor data).
-**Cost Intelligence** is the third, in progress. The platform itself is complete,
-deployed and tested.
+Five modules exist (December 2026): **Change Orders** (a company-owned interface to
+the `changeorder@phb1899.com` mailbox), **BAS** (building-automation sensor data),
+**Cost Intelligence**, **Knowledge Base** and **Freeze Protection**. The platform itself
+is complete, deployed and tested.
 
 This document is the *design* half. `DEVELOPER-SETUP.md` is the *setup* half — read
-that first if you have not run the app yet. Neither repeats the other.
+that first if you have not run the app yet. Neither repeats the other. When the design
+is settled, `docs/10-adding-a-module.md` is the steps for a module and
+`docs/14-adding-a-feature.md` the steps for a route, a table or a screen inside one;
+`ARCHITECTURE.md` is the picture of how the pieces fit.
 
 ---
 
@@ -26,7 +29,9 @@ PHB Platform
 ├── Home
 ├── Change Orders     (module 1)
 ├── BAS               (module 2)
-├── Cost Intelligence (module 3 - in progress)
+├── Cost Intelligence (module 3)
+├── Knowledge Base    (module 4)
+├── Freeze Protection (module 5)
 └── Admin
 ```
 
@@ -162,6 +167,7 @@ page, and a test will check the route resolves.
 | Admin screen and grant toggles | Its own audit action strings |
 | Sidebar rendering | Its own credentials, separate from other modules |
 | Audit log infrastructure | |
+| The UI kit, `components/ui/` (`docs/07-conventions.md` → *UI*) | Its own components, built from the kit |
 
 Credentials are per-module deliberately. A future module must not be able to reach
 another module's external system.
@@ -225,9 +231,19 @@ flat grant — anyone with access sees everything. If your module needs finer co
 site or per project, that is the module's own concern layered on top of the platform
 grant, not a change to the platform's authorization model.
 
-**6. Does anything need to run on a schedule?** The platform has no background job
-system yet. If yours needs one, build it as shared infrastructure rather than
-module-specific, since the other modules will eventually need it too.
+**6. Does anything need to run on a schedule, or for longer than a request?** The
+platform has one pattern for this, used by Cost Intelligence, Knowledge Base and BAS
+Reports, and a new module should use it rather than invent a second: the web app
+writes a **queue row** in PostgreSQL, and an **Azure Container Apps Job** claims it
+(`FOR UPDATE SKIP LOCKED`), heartbeats, and writes the result back. A job is a script
+under `scripts/`, its own Dockerfile, a block in `infra/main.bicep` behind an
+`enable…` flag that defaults to false, and a build-and-update step in
+`.github/workflows/deploy.yml`. There is no message queue and no Redis, by decision.
+`ARCHITECTURE.md` § 5 lists every job and its schedule. One rule bites everybody
+once: **a job script must never import `lib/env.ts`**, which validates the web app's
+whole environment on import; a job reads its few variables through its own reader
+(`lib/modules/bas/reports/job-env.ts` is the model, and
+`tests/bas-reports-jobs-env.test.ts` is the guard to copy).
 
 **7. What is the existing route to this information, and does it stay?** See principle 2
 above. Whatever people use today should keep working.
@@ -258,12 +274,17 @@ open a PR, and delete the branch on merge. The prefix says what the change is �
 `fix/`, `refactor/`, `chore/` or `release/`, with documentation under `chore/`; the full
 list is in `DEVELOPER-SETUP.md`. Nothing goes straight to `main`: the platform is running
 change orders and building-automation collection now, so changes get a second pair of
-eyes. The platform owner reviews and merges.
+eyes. The platform owner reviews and merges; `HANDOVER.md` § 9 says who that is today.
 
-**CI deploys the whole application.** There is one pipeline and one container. Your
-module ships when the platform ships, and a broken test in your module blocks everyone's
-deploy — including a deploy that has nothing to do with your work. The suite runs
-against a real PostgreSQL instance on every push.
+**A merge to `main` deploys the whole application.** There is one web container, and
+your module ships when the platform ships. Two workflows run, and they are separate:
+`ci.yml` (typecheck, lint, the whole suite against a real PostgreSQL, the image
+builds, the template build) runs on every pull request and on every push to `main`;
+`deploy.yml` runs on every push to `main` and **does not wait for CI**. So the check
+that protects production is the green tick on the pull request before it is merged,
+not anything after. A failed migration stops the deploy before the new image goes
+out — for every module, including ones the change did not touch. `ARCHITECTURE.md`
+§ 8 has the steps in order.
 
 **You probably do not need Azure access.** Deployment is CI's job, and the production
 environment is already provisioned. Ask only if you find a reason.

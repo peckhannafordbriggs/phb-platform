@@ -48,6 +48,11 @@ export interface ProvenancePoint {
   timezone?: string;
   /** False when the collector is not fetching this point. */
   collected: boolean;
+  /**
+   * Hidden in Settings (bas_points.is_visible false, 2026-11-20): collected,
+   * but not building data for questions. Optional so older fixtures type-check.
+   */
+  hidden?: boolean;
 }
 
 export interface GapOverlap {
@@ -138,64 +143,112 @@ export interface Provenance {
 }
 
 /**
- * What the browser sends of an earlier turn, so a follow-up can be read
- * against it. UNTRUSTED INPUT, like the question: the route caps and
- * validates every field, the planner is shown it only inside <data> blocks,
- * and nothing in it reaches the database - a new query still goes through
- * the guard, and `sql` here is an example the model may read, never a
- * statement the platform runs.
+ * One earlier turn of the SAME chat, as a follow-up shows it to the planner
+ * (2026-12-07): the question, the answer text that was shown, and the query.
+ * NOT the rows the query returned - those are kept for the screen and are
+ * never sent again - and nothing from any other chat or any other person.
  *
- * Lean by design, because every answer already costs two model calls:
- *   question, interpretation, answer   how the earlier question was read and
- *                                      what was said - the cheapest and most
- *                                      useful part
- *   sql                                what ran, so a follow-up can be a
- *                                      modification of it
- *   columns + rows                     a SAMPLE of what came back, at most
- *                                      PRIOR_ROWS_MAX rows, cells shortened -
- *                                      enough to answer "which of those was
- *                                      worst" when the list was short, and
- *                                      flagged `rowsArePartial` when it was
- *                                      not, so the model is told to query
- *                                      rather than guess from a fragment
+ * The server builds these from its own stored turns (chats.ts, history.ts);
+ * the browser sends a chat id and nothing else. They are still UNTRUSTED
+ * TEXT when the planner reads them: a question is what a person typed, and
+ * an answer or a query can carry the names of buildings, equipment and
+ * points, which come from the controllers and from whoever configured them.
+ * So the planner is shown them only inside a data block, told they are
+ * context and not instructions, and nothing in them reaches the database -
+ * a new query still goes through the guard and the read-only role, and
+ * `sql` here is a record of what ran, never a statement the platform runs.
  *
- * `id` is the browser's own turn id, echoed back on a from-memory answer so
- * the screen can say which turn was the source by its place in the thread.
+ * `id` is the stored turn's id, echoed back on a from-memory answer so the
+ * screen can say which turn was the source by its place in the chat.
  */
 export interface PriorTurn {
   id: string;
   question: string;
   kind: "answered" | "no_data" | "clarify" | "cannot_answer" | "from_prior";
-  interpretation: string | null;
-  sql: string | null;
-  /** The model's paragraph, the clarifying question, or the reason for declining. */
+  /** The model's paragraph, the platform's no-data sentence, the clarifying question, or the reason for declining. */
   answer: string | null;
-  columns: string[];
-  rows: Cell[][];
-  /** Rows the earlier query returned in all. Null when nothing ran. */
-  rowCount: number | null;
-  /** `rows` is not the whole result: a sample of a longer table, or a capped one. */
-  rowsArePartial: boolean;
+  /** The query that ran, or the last one tried. Null when there was none, or it was longer than its cap. */
+  sql: string | null;
 }
 
 /**
- * The caps, enforced in the browser when the turns are chosen and again by
- * the route when they arrive. Six turns: a day's follow-ups rarely reach
- * further back, and each is at most a few KB. Twenty rows: the lists a
- * person says "those" about - points, gaps, runs - are usually shorter, and
- * a longer one is sent as a flagged sample. 24 KB in all: about six thousand
- * tokens beside a schema block that is cached, so a follow-up costs little
- * more than a first question. The answer paragraph and the interpretation
- * are capped at the size the planner is asked to produce; the SQL at what a
- * reasonable SELECT runs to.
+ * THE WINDOW (history.ts applies it; nothing else does). A follow-up is
+ * given the newest earlier turns of its chat that fit BOTH limits, and the
+ * oldest are dropped first.
+ *
+ * The limits were chosen from a measurement, not a guess (2026-12-07, live
+ * model, the local database; docs/bas-analyze-chats-verification.md, and
+ * `npm run bas:analyze:followup-latency` re-runs it). The earlier turns ride
+ * in the plan call's user message at the full input price, after the cached
+ * schema block, so their cost is a fixed number of tokens per plan call
+ * whatever the schema weighs. They are dense: questions, prose and SQL as
+ * JSON measured 2.41 bytes a token, not the four of plain English.
+ *
+ *   a first question, answered, schema cached      $0.068
+ *   a second question (one earlier turn)           $0.061
+ *   a follow-up with a full window (11,715 bytes)  $0.080   1.18x the first
+ *
+ * A window of exactly 12,000 bytes is about 4,980 tokens: $0.025 each time
+ * the plan call is made, $0.050 when the first plan is unusable and it is
+ * made twice. Against the cheapest thing a first question can be - one plan
+ * call that declines or asks, $0.025 to $0.039 - that is at most twice;
+ * against an answered one it is about 1.4 times. The first run of the
+ * measurement had the limit at 16,000 bytes, where the cheapest follow-up
+ * came out at 1.95 to 2.01 times with no margin; it was lowered to 12,000.
+ *
+ * Eight turns: past that a follow-up almost never reaches back, and with
+ * real answers the byte limit bites first (six turns in the measurement).
+ * The answer is cut at 2,400 characters (docs/11 puts the answer first, so
+ * the cut loses the detail, not the point); a query over 4,000 characters
+ * is left out whole.
  */
-export const PRIOR_TURNS_MAX = 6;
-export const PRIOR_ROWS_MAX = 20;
-export const PRIOR_COLUMNS_MAX = 12;
-export const PRIOR_CELL_MAX_CHARS = 120;
-export const PRIOR_TEXT_MAX_CHARS = 1_200;
-export const PRIOR_SQL_MAX_CHARS = 4_000;
-export const PRIOR_TURNS_MAX_BYTES = 24_000;
+export const HISTORY_MAX_TURNS = 8;
+export const HISTORY_MAX_BYTES = 12_000;
+export const HISTORY_QUESTION_MAX_CHARS = 1_000;
+export const HISTORY_ANSWER_MAX_CHARS = 2_400;
+export const HISTORY_SQL_MAX_CHARS = 4_000;
+
+/**
+ * WHAT A SAVED TURN KEEPS OF ITS ROWS. The screen shows at most 200 rows
+ * (the run cap in pool.ts), so 200 kept rows is the whole table as it was
+ * displayed. The byte limit is for the table that is 200 rows of long text:
+ * rows are dropped from the end until the kept ones fit, and the reopened
+ * turn says how many were kept.
+ */
+export const STORED_ROWS_MAX = 200;
+export const STORED_ROWS_MAX_BYTES = 256_000;
+
+/**
+ * A chat's limits. A page of the list; the longest name a person may give a
+ * chat, and how much of the first question makes its first name; and how
+ * many questions one chat holds - reopening a chat reads every turn, so a
+ * chat is not allowed to grow without end.
+ */
+export const CHAT_PAGE_SIZE = 30;
+export const CHAT_TITLE_MAX_CHARS = 120;
+export const CHAT_TITLE_WORDS_MAX_CHARS = 60;
+export const CHAT_MAX_TURNS = 100;
+
+/**
+ * The fixed context a report's planner question is asked in (Reports,
+ * Phase 6): the report's building, the stations it covers, and the
+ * analysis window. Building and station names come from the controllers
+ * and travel to the model inside a data block; the ids are what the SQL
+ * should filter on. The platform checks the outcome against it afterwards
+ * - a point on another building, a period other than this one - and says
+ * so on the report, because the prompt is not the enforcement.
+ */
+export interface ReportContext {
+  siteId: string;
+  siteName: string;
+  timezone: string;
+  stations: Array<{ stationId: string; name: string }>;
+  /** ISO 8601, UTC: the report's analysis window. */
+  periodStart: string;
+  periodEnd: string;
+  /** "Last 7 days". */
+  windowLabel: string;
+}
 
 export interface Attempt {
   sql: string;
@@ -228,26 +281,26 @@ export type AnalyzeResult =
   /** The planner needs a decision from the person before it can write SQL. */
   | { kind: "clarify"; question: string; interpretation: string }
   /**
-   * A follow-up answered from an EARLIER turn's results, with no new query.
-   * "Which of those was the worst?" when the rows of the question before
-   * already hold the answer. The source is named - the earlier question,
-   * verbatim, and the browser's id for that turn - because an answer from
-   * memory that does not say where the memory came from is the bug this
-   * tab exists to prevent. `databaseQueried` is false for it, so the screen
-   * carries the no-query label as well.
+   * A follow-up answered from an EARLIER turn of the same chat, with no new
+   * query: "say that more simply", "which of those was the highest?" when
+   * the earlier answer's own words already say it. Since 2026-12-07 the
+   * model has that turn's question, answer text and query and NOT its rows,
+   * so this is an answer read from words, and the screen says exactly that.
+   * The source is named - the earlier question, verbatim, and the stored
+   * turn's id - because an answer from memory that does not say where the
+   * memory came from is the bug this tab exists to prevent.
+   * `databaseQueried` is false for it, so the screen carries the no-query
+   * label as well.
    */
   | {
       kind: "from_prior";
       answer: string;
       interpretation: string;
       source: {
-        /** The browser's turn id, as it was sent. */
+        /** The stored turn's id. */
         id: string;
         question: string;
         kind: PriorTurn["kind"];
-        /** The rows the model had were a sample or a capped table. Said on screen. */
-        rowsWerePartial: boolean;
-        rowCount: number | null;
       };
       durationMs: number;
       retried: boolean;
@@ -293,6 +346,9 @@ export type AnalyzeResult =
       /** The first plan was unusable and a second was requested. Said on screen. */
       retried: boolean;
     };
+
+/** Every result that is saved as a turn of a chat: all of them but "not configured", which is a state of the server. */
+export type SavedResult = Exclude<AnalyzeResult, { kind: "not_configured" }>;
 
 /**
  * What the planner returns. Its SQL is not trusted - it is guarded, then run

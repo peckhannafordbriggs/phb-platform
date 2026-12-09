@@ -2,9 +2,15 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BasDashboard, DashboardProject } from "@/lib/modules/bas/types";
-import { basFigure } from "@/lib/home/bas-figure";
-import { ApiError, fetchDashboard } from "./health-client";
+import type { DashboardCard, DashboardPayload } from "@/lib/modules/bas/types";
+import { basFigure, newestReadingStatus } from "@/lib/home/bas-figure";
+import {
+  ApiError,
+  HISTORY_UNKNOWN_SETTINGS_HREF,
+  RISK_EXPLANATION,
+  describeHistoryUnknown,
+  fetchDashboard,
+} from "./health-client";
 import { dashboardCardHref } from "./filters";
 import { projectFills } from "./project-colours";
 
@@ -32,6 +38,16 @@ import { projectFills } from "./project-colours";
  * line and two counts. The only things that raise their voice are a project
  * losing data and a card count that disagrees with the database.
  *
+ * TWO PAYLOADS, ONE COMPONENT (2026-12-07). Collection Health is the module
+ * admins' screen, and a card's health line is Collection Health's. A module
+ * admin is sent the cards as above. Every other BAS user is sent the narrow
+ * ones (`NarrowDashboardProject`): the name, the two counts and the newest
+ * reading's age, in `basFigure`'s own words, and no figure about risk at all.
+ * THE SERVER DECIDES WHICH, and this file draws what arrived: a card with a
+ * `health` key gets the health line, a card without one cannot. Nothing here
+ * hides a figure from anybody, so there is no figure in a non-admin's browser
+ * to find. `canAdminister` still only chooses between a link and its words.
+ *
  * `DashboardCards` is the whole rendering, exported without the fetch so a
  * node-environment test can drive it with a payload and read the HTML.
  */
@@ -39,7 +55,7 @@ import { projectFills } from "./project-colours";
 const POLL_INTERVAL_MS = 60_000;
 
 export function Dashboard({ canAdminister = false }: { canAdminister?: boolean }) {
-  const [data, setData] = useState<BasDashboard | null>(null);
+  const [data, setData] = useState<DashboardPayload | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
 
   // No loading flag: the skeleton shows exactly while there is no payload, and
@@ -134,7 +150,7 @@ export function DashboardCards({
   data,
   canAdminister = false,
 }: {
-  data: BasDashboard;
+  data: DashboardPayload;
   canAdminister?: boolean;
 }) {
   if (data.projects.length === 0 && data.projectsInDatabase === 0) {
@@ -164,6 +180,7 @@ export function DashboardCards({
             <ProjectCard
               project={project}
               fill={fills.get(project.projectId) ?? DEFAULT_FILL}
+              canAdminister={canAdminister}
             />
           </li>
         ))}
@@ -192,11 +209,24 @@ const DEFAULT_FILL = "var(--phb-cyan-ink)";
  * is full white - measured at 4.82 or better on every fill; Home's 85% white
  * would not clear AA on the inks.
  */
-function ProjectCard({ project, fill }: { project: DashboardProject; fill: string }) {
+function ProjectCard({
+  project,
+  fill,
+  canAdminister,
+}: {
+  project: DashboardCard;
+  fill: string;
+  canAdminister: boolean;
+}) {
+  // The full card carries `health`; the narrow one, sent to a BAS user who is
+  // not a module admin, has no such key and carries `newestReading` instead.
+  // Which one arrived is the server's decision - see the note at the top.
+  const health = "health" in project ? project.health : null;
+  const newestReading = "newestReading" in project ? project.newestReading : null;
   // Only when there is something to have health. A project with no active
   // point shows its counts and stops: "No points at risk" over zero points
   // would be a verdict about nothing.
-  const figure = project.health === null ? null : basFigure(project.health);
+  const figure = health === null ? null : basFigure(health);
   const alarm = figure !== null && figure.state === "ok" && figure.alarm === true;
   // The fill is a token reference, never a hex value: the palette is the
   // stylesheet's and a palette change happens in one file.
@@ -239,6 +269,45 @@ function ProjectCard({ project, fill }: { project: DashboardProject; fill: strin
         </div>
       )}
 
+      {/*
+        The muted line (2026-11-20): points whose history size cannot be
+        worked out. Never in the figure above and never marked - full white
+        like every word on the fill (four-fifths white does not clear AA on
+        the inks), set apart by weight and size, not by colour. A module
+        admin gets a link to Settings -> Points filtered to them; everyone
+        else gets the words, because Settings would answer them 404.
+      */}
+      {/*
+        The narrow card's one line about collection (2026-12-07): how old the
+        newest reading is, in the words the full card prints under its figure.
+        No headline above it and no mark - there is no verdict here to mark,
+        only an age, and "13 d ago" says what it says without one.
+      */}
+      {newestReading !== null && (
+        <p className="mt-4 text-xs text-white" data-testid="bas-dashboard-newest-reading">
+          {newestReadingStatus(newestReading.minutesAgo)}
+        </p>
+      )}
+
+      {health !== null && describeHistoryUnknown(health.pointsHistoryUnknown) !== null && (
+        <p
+          className="mt-3 text-xs font-normal text-white"
+          data-testid="bas-dashboard-history-unknown"
+          title={RISK_EXPLANATION.roll_horizon_unknown}
+        >
+          {canAdminister ? (
+            <Link
+              href={HISTORY_UNKNOWN_SETTINGS_HREF}
+              className="relative z-30 underline decoration-dotted underline-offset-2"
+            >
+              {describeHistoryUnknown(health.pointsHistoryUnknown)}
+            </Link>
+          ) : (
+            describeHistoryUnknown(health.pointsHistoryUnknown)
+          )}
+        </p>
+      )}
+
       <p className="mt-4 text-xs text-white" data-testid="bas-dashboard-counts">
         {describeCounts(project)}
       </p>
@@ -258,16 +327,29 @@ function ProjectCard({ project, fill }: { project: DashboardProject; fill: strin
     );
   }
 
+  /*
+    The whole card is still the link to the project (2026-11-20), now as a
+    link laid OVER the card rather than the card itself, because the card
+    can carry a second link - the history-unknown line to Settings - and a
+    link inside a link is invalid HTML that browsers repair by splitting
+    the card. The overlay is labelled with the project's name, so the card
+    reads the same to a screen reader; the Settings link sits above it.
+  */
   return (
-    <Link
-      href={href}
+    <div
       data-testid="bas-dashboard-card"
       data-fill={fill}
       style={style}
-      className="card--filled group block h-full overflow-hidden p-6 transition-transform hover:-translate-y-0.5 focus-visible:-translate-y-0.5"
+      className="card--filled group relative block h-full overflow-hidden p-6 transition-transform hover:-translate-y-0.5 focus-within:-translate-y-0.5"
     >
+      <Link
+        href={href}
+        aria-label={project.name}
+        data-testid="bas-dashboard-card-link"
+        className="absolute inset-0 z-20 rounded-[inherit]"
+      />
       {body}
-    </Link>
+    </div>
   );
 }
 

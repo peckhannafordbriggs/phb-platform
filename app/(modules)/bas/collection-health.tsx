@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -13,12 +14,14 @@ import {
 } from "recharts";
 import type {
   CollectionHealth as CollectionHealthData,
+  CollectorPass,
   Completeness,
   DataGapRow,
   IngestRunRow,
   PointHealthRow,
   PointHorizon,
   RollRisk,
+  StoppedPoint,
 } from "@/lib/modules/bas/types";
 import {
   ApiError,
@@ -36,6 +39,7 @@ import {
   activePointsTone,
   atRiskTone,
   basRiskTone,
+  describeCollectorSilence,
   describeEmptyRuns,
   describeRunGap,
   describeScope,
@@ -52,6 +56,10 @@ import {
   unclassifiedTone,
   atRiskShape,
   describeAtRisk,
+  describeHistoryUnknown,
+  describeStoppedAtStation,
+  describeStoppedPoint,
+  HISTORY_UNKNOWN_SETTINGS_HREF,
   computeHeadroom,
   describeHeadroom,
   describeHiddenFromTable,
@@ -67,6 +75,9 @@ import {
   formatReadingValue,
   stuckTone,
   type Tone,
+  describeStationPass,
+  stationPickerOptions,
+  STUCK_HIDE_SUGGESTION,
 } from "./health-client";
 import type { PlausibilitySummary } from "@/lib/modules/bas/plausibility";
 import {
@@ -79,9 +90,16 @@ import {
   withCascade,
   withFilter,
 } from "./filters";
-import { describeHiddenRisk, scopeSuffix } from "@/lib/modules/bas/types";
+import {
+  COLLECTOR_POLL_INTERVAL_MINUTES,
+  describeHiddenRisk,
+  scopeSuffix,
+} from "@/lib/modules/bas/types";
 import { unitSymbol } from "@/lib/modules/bas/units";
 import { TONE_INK, TONE_STYLE, TONE_WASH } from "./tone";
+import { Dropdown, Segmented, type DropdownOption } from "@/components/ui";
+import { maxTicksFor, timeAxisTicks } from "@/lib/modules/bas/time-axis";
+import { useMeasuredWidth } from "./use-measured-width";
 
 /**
  * Collection Health - is data arriving, and is any of it about to be lost.
@@ -129,7 +147,7 @@ const GAP_CAUSE_LABEL: Record<string, string> = {
   unknown: "Unknown",
 };
 
-export function CollectionHealth() {
+export function CollectionHealth({ canAdminister = false }: { canAdminister?: boolean } = {}) {
   const [health, setHealth] = useState<CollectionHealthData | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
@@ -285,7 +303,7 @@ export function CollectionHealth() {
 
   if (error !== null && health === null) {
     return (
-      <section className="rounded border border-red-300 bg-red-50 p-6">
+      <section className="rounded-[var(--radius-pane)] border border-red-300 bg-red-50 p-6">
         <h2 className="text-sm font-medium text-red-900">
           {error.code === "bas_unavailable"
             ? "Building automation data is not available"
@@ -297,7 +315,7 @@ export function CollectionHealth() {
           onClick={() =>
             void load({ days: windowDays, siteId, projectId, stationId })
           }
-          className="mt-4 rounded border border-red-300 bg-white px-3 py-1.5 text-sm hover:bg-red-100"
+          className="mt-4 inline-flex h-9 items-center rounded-[var(--radius-control)] border border-red-300 bg-white px-4 text-[0.8125rem] font-medium hover:bg-red-100"
         >
           Try again
         </button>
@@ -331,45 +349,33 @@ export function CollectionHealth() {
             label="Project"
             value={health.selectedProjectId}
             onChange={(v) => setCascade(PROJECT_PARAM, v)}
-            options={health.projects.map((row) => [row.projectId, row.name])}
+            options={health.projects.map((row) => ({ value: row.projectId, label: row.name }))}
           />
           <Picker
             label="Building"
             value={health.selectedSiteId}
             onChange={(v) => setCascade(SITE_PARAM, v)}
-            options={health.sites.map((row) => [row.siteId, row.name])}
+            options={health.sites.map((row) => ({ value: row.siteId, label: row.name }))}
           />
           <Picker
             label="JACE"
             value={health.selectedStationId}
             onChange={(v) => setCascade(STATION_PARAM, v)}
-            options={health.stations.map((row) => [row.stationId, row.name])}
+            // Tree order: a via-parent JACE indented under the JACE whose
+          // import carries it, its own last pass beside it (2026-11-20).
+          options={stationPickerOptions(health.stations)}
           />
 
-          <div
-            className="flex items-center gap-2 text-sm"
-            role="group"
-            aria-label="Run history range"
-          >
+          <div className="flex items-center gap-2 text-sm">
             <span className="text-[var(--muted)]">Range</span>
-            <div className="flex overflow-hidden rounded border border-[var(--border)]">
-              {WINDOW_PRESETS.map((preset) => (
-                <button
-                  key={preset.days}
-                  type="button"
-                  aria-pressed={health.windowDays === preset.days}
-                  onClick={() => setParam(DAYS_PARAM, String(preset.days))}
-                  className={
-                    "border-l border-[var(--border)] px-2.5 py-1 text-sm first:border-l-0 " +
-                    (health.windowDays === preset.days
-                      ? "bg-[var(--accent)] text-white"
-                      : "bg-white hover:bg-[var(--surface)]")
-                  }
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              semantics="pressed"
+              tone="accent"
+              label="Run history range"
+              options={WINDOW_PRESETS.map((preset) => ({ value: String(preset.days), label: preset.label }))}
+              value={String(health.windowDays)}
+              onChange={(next) => setParam(DAYS_PARAM, next)}
+            />
           </div>
         </div>
 
@@ -400,6 +406,18 @@ export function CollectionHealth() {
       </p>
 
       {/*
+        THE COLLECTOR ITSELF (2026-11-19), first, and never filtered.
+
+        From 6 to 19 November every pass died partway on one refused write.
+        The points ahead of it kept writing, so every tile below - the
+        newest-reading age included - looked healthy for thirteen days. A
+        completed pass is the one thing a collector dying mid-pass cannot
+        produce, so its absence is said here, above everything, whatever the
+        project, building or JACE filter.
+      */}
+      <CollectorSilenceBanner pass={health.collectorPass} />
+
+      {/*
         THE TRAP.
 
         Every tile below counts only the filtered set. That is correct, and it
@@ -414,7 +432,7 @@ export function CollectionHealth() {
       */}
       {hiddenRisk !== null && (
         <p
-          className="rounded-md border px-4 py-2.5 text-sm"
+          className="rounded-[var(--radius-row)] border px-4 py-2.5 text-sm"
           style={{ ...TONE_STYLE.warn, color: TONE_INK.warn }}
           role="status"
         >
@@ -457,7 +475,7 @@ export function CollectionHealth() {
         }
         badge={describeHeadroom(computeHeadroom(health.points))}
         detail={
-          totals.pointsAtRisk > 0 && atRiskShape(totals.riskCounts) === "unknown"
+          totals.pointsAtRisk > 0 && atRiskShape(totals.riskCounts) === "behind"
             ? "Nothing is lost yet."
             : undefined
         }
@@ -472,6 +490,18 @@ export function CollectionHealth() {
             ))}
           </ul>
         )}
+        {/*
+          The muted line (2026-11-20): points whose history size cannot be
+          worked out, beside the figure and never in it. A link to Settings
+          for the people who can open Settings; words for everyone else.
+        */}
+        <HistoryUnknownLine count={totals.pointsHistoryUnknown} canAdminister={canAdminister} />
+        {/*
+          Histories stopped or empty at the station (2026-12-07): beside the
+          figure and never in it, with every point named. The pass that found
+          them hid them, so the per-point table below does not draw them.
+        */}
+        <StoppedAtStationLine stopped={health.stopped} />
       </HeroTile>
 
       {/* ------------------------------------------- runs: the wide chart */}
@@ -517,7 +547,7 @@ export function CollectionHealth() {
           value={formatMinutes(totals.minutesSinceNewestReading)}
           tone={stalenessTone(totals.minutesSinceNewestReading)}
           // Not a delta - a reference value, so the number above is judgeable.
-          badge="every 15 min"
+          badge={`every ${COLLECTOR_POLL_INTERVAL_MINUTES} min`}
           // The dash above is not a zero, and the one sentence says which.
           detail={
             totals.minutesSinceNewestReading === null
@@ -558,6 +588,14 @@ export function CollectionHealth() {
 
       {/* ------------------------------------------- runs: chart and history */}
 
+      {/*
+        Each JACE in the selection with ITS OWN last pass, a via-parent station
+        indented under the station whose import carries it (2026-11-20). The
+        runs table below is every pass in the window; this answers "and is
+        each station being collected?" without reading it.
+      */}
+      <StationPassTable stations={health.stations} />
+
       <RunTable health={health} />
 
       {/* ------------------------------------------------------ recorded gaps */}
@@ -570,13 +608,32 @@ export function CollectionHealth() {
 // ------------------------------------------------------------------ pieces
 
 /**
+ * The collector-silence banner: nothing when the collector is completing
+ * passes, the bad tone when it is not. The rule is describeCollectorSilence's.
+ */
+export function CollectorSilenceBanner({ pass }: { pass: CollectorPass }) {
+  const sentence = describeCollectorSilence(pass);
+  if (sentence === null) return null;
+  return (
+    <p
+      className="rounded-[var(--radius-row)] border px-4 py-2.5 text-sm"
+      style={{ ...TONE_STYLE.bad, color: TONE_INK.bad }}
+      role="alert"
+    >
+      {sentence}
+    </p>
+  );
+}
+
+/**
  * A badge in the corner of a tile.
  *
  * The reference dashboards put a delta here. BAS has none worth showing, so what
  * sits here instead is whatever is genuinely live about that tile - headroom,
  * a reporting ratio, an expected cadence. Never a manufactured percentage.
  */
-function Badge({ children, tone }: { children: React.ReactNode; tone: Tone }) {
+/** A tone in a pill: the headroom badge, a state chip on a row. Shared with Settings and Reports. */
+export function ToneBadge({ children, tone }: { children: React.ReactNode; tone: Tone }) {
   return (
     <span
       className="shrink-0 rounded-full px-2.5 py-1 text-[0.6875rem] font-medium tabular-nums"
@@ -644,10 +701,10 @@ function Tile({
       )}
 
       <div className="flex items-start justify-between gap-3">
-        <p className="text-[0.625rem] font-medium uppercase tracking-[0.1em] text-[var(--muted)]">
+        <p className="eyebrow text-[var(--muted)]">
           {label}
         </p>
-        {badge !== undefined && <Badge tone={tone}>{badge}</Badge>}
+        {badge !== undefined && <ToneBadge tone={tone}>{badge}</ToneBadge>}
       </div>
 
       <p
@@ -676,6 +733,62 @@ function Tile({
  * is a different composition, not a bigger tile, and collapsing them would mean
  * every size change to one silently moved the other.
  */
+/**
+ * "334 points: history size unknown", muted, under the at-risk figure. Null at
+ * zero. Exported for tests/bas-history-split.test.tsx.
+ */
+export function HistoryUnknownLine({ count, canAdminister }: { count: number; canAdminister: boolean }) {
+  const words = describeHistoryUnknown(count);
+  if (words === null) return null;
+  return (
+    <p className="mt-3 text-sm text-[var(--muted)]" data-testid="bas-history-unknown" title={RISK_EXPLANATION.roll_horizon_unknown}>
+      {canAdminister ? (
+        <Link href={HISTORY_UNKNOWN_SETTINGS_HREF} className="underline decoration-dotted underline-offset-2 hover:text-[var(--foreground)]">
+          {words}
+        </Link>
+      ) : (
+        words
+      )}
+    </p>
+  );
+}
+
+/**
+ * "13 points stopped at the station", muted, under the at-risk figure, opening
+ * onto the list: each point, its station, and the date its readings ended.
+ * Null when there are none. Exported for tests/bas-stopped-points-ui.test.tsx.
+ */
+export function StoppedAtStationLine({
+  stopped,
+  locale,
+  timeZone,
+}: {
+  stopped: readonly StoppedPoint[];
+  locale?: string;
+  timeZone?: string;
+}) {
+  const words = describeStoppedAtStation(stopped);
+  if (words === null) return null;
+  return (
+    <details className="mt-3 text-sm text-[var(--muted)]" data-testid="bas-stopped-at-station">
+      <summary className="cursor-pointer underline decoration-dotted underline-offset-2" title={RISK_EXPLANATION.stopped_at_station}>
+        {words}
+      </summary>
+      <ul className="mt-2 max-h-72 space-y-1 overflow-auto pr-2">
+        {stopped.map((point) => (
+          <li key={point.pointId} className="flex flex-wrap gap-x-2">
+            <span className="font-medium text-[var(--foreground)]">{point.pointName}</span>
+            <span>{point.stationName}</span>
+            <span title={RISK_EXPLANATION[point.kind === "empty" ? "empty_at_station" : "stopped_at_station"]}>
+              {describeStoppedPoint(point, locale, timeZone)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function HeroTile({
   label,
   value,
@@ -706,10 +819,10 @@ function HeroTile({
       />
 
       <div className="flex flex-wrap items-start justify-between gap-4 pl-2">
-        <p className="text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-[var(--muted)]">
+        <p className="eyebrow text-[var(--muted)]">
           {label}
         </p>
-        <Badge tone={tone}>{badge}</Badge>
+        <ToneBadge tone={tone}>{badge}</ToneBadge>
       </div>
 
       <div className="mt-3 flex flex-wrap items-end gap-x-5 gap-y-1 pl-2">
@@ -887,7 +1000,7 @@ function VanishedCard({
       className="card p-5 text-sm"
       style={{ ...TONE_STYLE[tone], color: TONE_INK[tone] }}
     >
-      <p className="font-display text-[0.8125rem] font-semibold uppercase tracking-[0.07em]">
+      <p className="eyebrow">
         No longer reported by the station{suffix}
       </p>
       <p className="mt-1 font-medium">{describeVanished(count, suffix)}</p>
@@ -961,7 +1074,7 @@ export function StuckCard({
       className="card p-5 text-sm"
       style={{ ...TONE_STYLE[tone], color: TONE_INK[tone] }}
     >
-      <p className="font-display text-[0.8125rem] font-semibold uppercase tracking-[0.07em]">
+      <p className="eyebrow">
         Values that have stopped changing{suffix}
       </p>
       <p className="mt-1 font-medium">{describeStuck(summary, suffix)}</p>
@@ -994,6 +1107,9 @@ export function StuckCard({
                     {p.trendKind === "cov" && " (change-of-value trend: no new record since)"}
                   </span>
                 </div>
+                <p className="mt-0.5 text-xs opacity-80" data-testid="bas-stuck-hide-suggestion">
+                  {STUCK_HIDE_SUGGESTION}
+                </p>
               </li>
             );
           })}
@@ -1044,7 +1160,7 @@ function CompletenessCard({
       className="card p-5 text-sm"
       style={{ ...TONE_STYLE[tone], color: TONE_INK[tone] }}
     >
-      <p className="font-display text-[0.8125rem] font-semibold uppercase tracking-[0.07em]">
+      <p className="eyebrow">
         Station count against ours{suffix}
       </p>
       <p className="mt-1 font-medium">{describeCompleteness(counts)}</p>
@@ -1093,7 +1209,7 @@ function CompletenessBadge({ completeness }: { completeness: Completeness }) {
   return (
     <span
       title={COMPLETENESS_EXPLANATION[completeness]}
-      className="inline-block rounded-[2px] border px-1.5 py-0.5 text-[0.6875rem] font-medium"
+      className="inline-block rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium"
       style={{
         ...TONE_STYLE[completenessTone(completeness)],
         color: TONE_INK[completenessTone(completeness)],
@@ -1125,7 +1241,7 @@ function RiskBadge({ risk }: { risk: RollRisk }) {
   return (
     <span
       title={RISK_EXPLANATION[risk]}
-      className="inline-block rounded-[2px] border px-1.5 py-0.5 text-[0.6875rem] font-medium"
+      className="inline-block rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium"
       style={{
         ...TONE_STYLE[basRiskTone(risk)],
         color: TONE_INK[basRiskTone(risk)],
@@ -1155,7 +1271,7 @@ function Panel({
   return (
     <section className="card overflow-hidden">
       <header className="px-5 pb-3 pt-4">
-        <h2 className="font-display text-[0.8125rem] font-semibold uppercase tracking-[0.07em]">
+        <h2 className="eyebrow text-[var(--muted)]">
           {title}
           {count !== undefined && (
             <span className="font-normal text-[var(--muted)]"> ({formatCount(count)})</span>
@@ -1188,7 +1304,7 @@ function Th({
   return (
     <th
       className={
-        "px-3 py-2 font-medium " + (align === "right" ? "text-right" : "")
+        "eyebrow px-3 py-2.5 text-[var(--muted)] " + (align === "right" ? "text-right" : "")
       }
     >
       {children}
@@ -1250,7 +1366,7 @@ export function PointTable({
           Collection Health is slow".
         */
         <div className="max-h-72 overflow-auto">
-          <table className="w-full min-w-[52rem] border-collapse text-sm">
+          <table className="w-full min-w-[52rem] border-collapse text-[0.8125rem]">
             {/*
               Sticky, so the column headings stay put while the body scrolls.
               Its own background or the rows show through; z-10 so the tone
@@ -1273,7 +1389,7 @@ export function PointTable({
               {points.map((point) => (
                 <tr
                   key={point.pointId}
-                  className="border-t border-[var(--border)]"
+                  className="border-t border-[var(--divider-soft)]"
                 >
                   <td className="px-3 py-2 font-medium">{point.pointName}</td>
                   <td className="px-3 py-2 text-[var(--muted)]">
@@ -1323,6 +1439,16 @@ export function PointTable({
 }
 
 function RunChart({ health }: { health: CollectionHealthData }) {
+  // The x-axis ticks (2026-11-23): chosen by `timeAxisTicks` for the chart's
+  // measured width, in the reader's own zone as the rest of this screen - a
+  // date once per day, times between where there is room. Recharts printed
+  // every tick it placed as a bare date before, and two on one day read
+  // "Nov 17 Nov 17".
+  const [box, boxWidth] = useMeasuredWidth<HTMLDivElement>();
+  const times = health.runRecords.map((r) => r.startedAtMs);
+  const xTicks =
+    times.length > 1 ? timeAxisTicks(Math.min(...times), Math.max(...times), { maxTicks: maxTicksFor((boxWidth ?? 900) - 48 - 12) }) : null;
+  const xLabels = new Map((xTicks ?? []).map((t) => [t.ms, t.label]));
   return (
     <Panel
       title="Records written per collector run"
@@ -1332,13 +1458,15 @@ function RunChart({ health }: { health: CollectionHealthData }) {
           {describeEmptyRuns(
             health.newestRunAt,
             health.windowDays,
-            health.selectedSiteName,
+            // The selection's own name, whichever level is set: under a
+            // filter newestRunAt is that selection's newest run.
+            health.scope.filtered ? health.scope.label : null,
           )}
         </Empty>
       ) : (
         // Taller than anything beside it: it is the one time series on the
         // screen, and everything else here is a single number.
-        <div className="h-[22rem] px-3 pb-3 pt-1">
+        <div ref={box} className="h-[22rem] px-3 pb-3 pt-1">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={health.runRecords}
@@ -1357,10 +1485,12 @@ function RunChart({ health }: { health: CollectionHealthData }) {
                 type="number"
                 scale="time"
                 domain={["dataMin", "dataMax"]}
-                tickFormatter={(ms: number) => formatChartTick(ms)}
+                ticks={xTicks === null ? undefined : xTicks.map((t) => t.ms)}
+                interval={xTicks === null ? "preserveEnd" : 0}
+                tickFormatter={(ms: number) => xLabels.get(ms) ?? formatChartTick(ms)}
                 stroke="var(--muted)"
                 tick={{ fontSize: 11 }}
-                minTickGap={40}
+                minTickGap={xTicks === null ? 40 : 0}
               />
               <YAxis
                 stroke="var(--muted)"
@@ -1416,6 +1546,68 @@ function RunChart({ health }: { health: CollectionHealthData }) {
   );
 }
 
+/**
+ * The stations in the selection, as a tree, each with its own last collector
+ * pass (2026-11-20). A via-parent station is collected through its parent's
+ * connection and has run rows of its own; it sits under the parent here so
+ * "CEI_AHU_7 failed while CEI_JCI_N2 is ok" reads as what it is - the child's
+ * folder, not the JACE. Exported for tests.
+ */
+export function StationPassTable({ stations }: { stations: CollectionHealthData["stations"] }) {
+  return (
+    <Panel title="Stations" count={stations.length}>
+      {stations.length === 0 ? (
+        <Empty>No station is registered for this selection.</Empty>
+      ) : (
+        <div className="max-h-72 overflow-auto">
+          <table className="w-full min-w-[34rem] border-collapse text-[0.8125rem]">
+            <thead className="sticky top-0 z-10 bg-[var(--surface)] text-left">
+              <tr>
+                <Th>Station</Th>
+                <Th>Building</Th>
+                <Th>Last pass</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {stations.map((row) => {
+                const pass = describeStationPass(row.lastPass);
+                return (
+                  <tr
+                    key={row.stationId}
+                    className="border-t border-[var(--divider-soft)]"
+                    data-testid="bas-station-pass-row"
+                    data-depth={row.depth}
+                  >
+                    <td className="px-3 py-2">
+                      <span style={{ paddingLeft: `${row.depth * 1.25}rem` }}>
+                        {row.depth > 0 && (
+                          <span aria-hidden="true" className="mr-1 text-[var(--muted)]">↳</span>
+                        )}
+                        {row.name}
+                      </span>
+                      {row.viaParent && (
+                        <span className="ml-2 text-xs text-[var(--muted)]">
+                          {row.parentName !== null
+                            ? `through ${row.parentName}`
+                            : "via parent"}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--muted)]">{row.siteName}</td>
+                    <td className="px-3 py-2">
+                      <ToneBadge tone={pass.tone}>{pass.label}</ToneBadge>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 function RunTable({ health }: { health: CollectionHealthData }) {
   const runs = health.runs;
 
@@ -1432,17 +1624,20 @@ function RunTable({ health }: { health: CollectionHealthData }) {
           {describeEmptyRuns(
             health.newestRunAt,
             health.windowDays,
-            health.selectedSiteName,
+            // The selection's own name, whichever level is set: under a
+            // filter newestRunAt is that selection's newest run.
+            health.scope.filtered ? health.scope.label : null,
           )}
         </Empty>
       ) : (
         // The one scroll pattern: about seven rows, sticky header, the count
         // in the heading. Same box as the per-point and data-gaps tables.
         <div className="max-h-72 overflow-auto">
-          <table className="w-full min-w-[34rem] border-collapse text-sm">
+          <table className="w-full min-w-[34rem] border-collapse text-[0.8125rem]">
             <thead className="sticky top-0 z-10 bg-[var(--surface)] text-left">
               <tr>
                 <Th>Started</Th>
+                <Th>Station</Th>
                 <Th>Status</Th>
                 <Th align="right">Points</Th>
                 <Th align="right">Records</Th>
@@ -1451,13 +1646,16 @@ function RunTable({ health }: { health: CollectionHealthData }) {
             </thead>
             <tbody>
               {runs.map((run) => (
-                <tr key={run.runId} className="border-t border-[var(--border)]">
+                <tr key={run.runId} className="border-t border-[var(--divider-soft)]">
                   <td className="px-3 py-2 text-[var(--muted)]">
                     {formatTimestamp(run.startedAt)}
                   </td>
                   <td className="px-3 py-2">
+                    {run.stationName ?? <span className="text-[var(--muted)]">no station</span>}
+                  </td>
+                  <td className="px-3 py-2">
                     <span
-                      className="inline-block rounded-[2px] border px-1.5 py-0.5 text-[0.6875rem] font-medium"
+                      className="inline-block rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium"
                       style={{
                         ...TONE_STYLE[RUN_STATUS_TONE[run.status]],
                         color: TONE_INK[RUN_STATUS_TONE[run.status]],
@@ -1505,8 +1703,6 @@ function DataGapTable({
     <Panel
       title="Recorded data gaps — periods we did not collect"
       count={gaps.length}
-      // Survives the cut: somebody will read a gap as equipment being off.
-      description="A gap means we were not watching, not that equipment was off."
     >
       {gaps.length === 0 ? (
         <Empty>
@@ -1537,7 +1733,7 @@ function DataGapTable({
             max-h-72 is about seven rows plus the header at this row height.
           */}
           <div className="max-h-72 overflow-auto">
-            <table className="w-full min-w-[46rem] border-collapse text-sm">
+            <table className="w-full min-w-[46rem] border-collapse text-[0.8125rem]">
               {/*
                 Sticky, so you can still tell which column you are reading
                 halfway down. Needs its own background or the rows show through,
@@ -1557,7 +1753,7 @@ function DataGapTable({
                 {gaps.map((gap) => (
                   <tr
                     key={gap.gapId}
-                    className="border-t border-[var(--border)]"
+                    className="border-t border-[var(--divider-soft)]"
                   >
                     <td className="px-3 py-2 font-medium">{gap.pointName}</td>
                     <td className="px-3 py-2 text-[var(--muted)]">
@@ -1574,7 +1770,7 @@ function DataGapTable({
                     </td>
                     <td className="px-3 py-2">
                       <span
-                        className="inline-block rounded-[2px] border px-1.5 py-0.5 text-[0.6875rem] font-medium"
+                        className="inline-block rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium"
                         style={{
                           ...TONE_STYLE[gap.cause === "roll_overwrite" ? "bad" : "warn"],
                           color: TONE_INK[gap.cause === "roll_overwrite" ? "bad" : "warn"],
@@ -1605,17 +1801,17 @@ function HealthSkeleton() {
         {Array.from({ length: 5 }, (_, i) => (
           <div
             key={i}
-            className="rounded border border-[var(--border)] bg-[var(--surface)] p-4"
+            className="card p-4"
           >
             <div className="h-2.5 w-2/3 animate-pulse rounded bg-[var(--border)]" />
             <div className="mt-3 h-6 w-1/3 animate-pulse rounded bg-[var(--border)]" />
           </div>
         ))}
       </div>
-      <div className="rounded border border-[var(--border)]">
+      <div className="card overflow-hidden">
         <div className="h-10 border-b border-[var(--border)] bg-[var(--surface)]" />
         {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="border-t border-[var(--border)] px-3 py-3">
+          <div key={i} className="border-t border-[var(--divider-soft)] px-3 py-3">
             <div className="h-3 w-1/2 animate-pulse rounded bg-[var(--border)]" />
           </div>
         ))}
@@ -1642,27 +1838,23 @@ function Picker({
 }: {
   label: string;
   value: string | null;
-  options: Array<[string, string]>;
+  options: DropdownOption[];
   onChange: (value: string | null) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 text-sm">
+    <div className="flex items-center gap-2 text-sm">
       <span className="text-[var(--muted)]">{label}</span>
-      <select
+      <Dropdown
+        label={label}
         value={value ?? ALL_SITES}
-        onChange={(event) =>
-          onChange(event.target.value === ALL_SITES ? null : event.target.value)
-        }
+        onChange={(next) => onChange(next === ALL_SITES ? null : next)}
         disabled={options.length === 0}
-        className="rounded border border-[var(--border)] bg-white px-2 py-1 text-sm disabled:opacity-50"
-      >
-        <option value={ALL_SITES}>All</option>
-        {options.map(([key, text]) => (
-          <option key={key} value={key}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
+        options={[
+          { value: ALL_SITES, label: "All" },
+          ...options,
+        ]}
+        className="min-w-44"
+      />
+    </div>
   );
 }

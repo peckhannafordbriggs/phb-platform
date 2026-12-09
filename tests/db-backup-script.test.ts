@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { testDb } from "./db";
 
 /**
  * The nightly backup's script and image (infra/db-backup/), held to the
@@ -21,7 +22,15 @@ import { describe, expect, it } from "vitest";
  *     default equals the template's postgresVersion default, and the
  *     template names the image by that number;
  *   - the URL parser - the one piece of logic in the script - is run through
- *     the real bash with the characters that break naive URL handling.
+ *     the real bash with the characters that break naive URL handling;
+ *   - the dump is never held in memory (2026-12-04). The upload was
+ *     `curl --data-binary @file`, which reads the whole file into memory and
+ *     copies it - 1,025 MiB for a 510 MiB dump, in a job with 1 GiB - and
+ *     every execution from the day the job was created was OOM-killed at that
+ *     step, with no FAILED line because a kill prints nothing. The text of
+ *     the script is held to `--upload-file` here on every run of the suite;
+ *     the behaviour - a dump bigger than the container's memory, uploaded -
+ *     is `npm run db:backup:verify`, which CI runs (job `db-backup-image`).
  */
 
 const projectRoot = path.resolve(process.cwd());
@@ -93,6 +102,8 @@ describe("the backup script never puts a credential on a command line", () => {
       "pg_dump wrote an empty file",
       "pg_restore cannot read the archive",
       "holds no _prisma_migrations table",
+      "BACKUP_MIN_BYTES is not a whole number of bytes",
+      "under the floor of",
       "the identity endpoint",
       "returned no access_token",
       "upload returned HTTP",
@@ -128,6 +139,101 @@ describe("the backup script never puts a credential on a command line", () => {
     const code = codeOnly(await read(SCRIPT));
     expect(code).toContain('stamp="$(date -u +%Y-%m-%d_%H%MZ)"');
     expect(code).toContain('name="${PGDATABASE}_${stamp}.dump"');
+  });
+
+  it("streams the dump to the blob and never reads it into memory", async () => {
+    const code = codeOnly(await read(SCRIPT));
+    const curls = code.split("\n").filter((line) => /\bcurl\b/.test(line));
+    // Exactly one request sends the file, and it sends it with --upload-file:
+    // a PUT whose body curl reads from disk as it goes.
+    const senders = curls.filter((line) => line.includes('"$file"'));
+    expect(senders.length).toBe(1);
+    expect(senders[0]).toContain('--upload-file "$file"');
+    // Every spelling of "take the body from this argument" reads a file named
+    // with @ into memory first - and --data-binary copies it again. None may
+    // appear anywhere in the code.
+    // (`--form ` with its space: pg_dump's --format is not curl's --form.)
+    for (const forbidden of ["--data-binary", "--data-raw", "--data ", "--data=", "--json", "--form ", "--form=", "--form-string", '@"$file"', "@$file"]) {
+      expect(code, `the script must not use ${forbidden}`).not.toContain(forbidden);
+    }
+    // The short forms, -d and -F, only inside a curl invocation (`tr -d` is
+    // not one): the curl line and the continuation lines after it.
+    const lines = code.split("\n");
+    const invocations: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (!/\bcurl\b/.test(lines[i]!)) continue;
+      let text = lines[i]!;
+      while (lines[i]!.trimEnd().endsWith("\\") && i + 1 < lines.length) text += `\n${lines[++i]!}`;
+      invocations.push(text);
+    }
+    expect(invocations.length).toBe(3);
+    for (const invocation of invocations) {
+      expect(invocation, invocation).not.toMatch(/(^|\s)-[a-zA-Z]*[dF]\b/);
+    }
+    // The one --data-urlencode is the token request's query string, sent
+    // with --get: three short values, no file.
+    const urlencoded = code.split("\n").filter((line) => line.includes("--data-urlencode"));
+    expect(urlencoded.length).toBe(3);
+    for (const line of urlencoded) expect(line).not.toContain("@");
+    expect(curls.find((line) => line.includes("IDENTITY_ENDPOINT"))).toContain("--get");
+    // Nothing else slurps the dump either: the digest is a stream, and the
+    // only thing captured from pg_restore is its table of contents.
+    expect(code).toContain('md5="$(openssl dgst -md5 -binary "$file" | base64 | tr -d \'\\n\')"');
+    expect(code).not.toMatch(/\$\(\s*(cat|base64|xxd|od)\s+[^)]*"\$file"/);
+    expect(code).not.toMatch(/<\s*"\$file"/);
+  });
+
+  it("refuses a dump under the size floor before it asks Azure for anything, and the default is the template's", async () => {
+    const code = codeOnly(await read(SCRIPT));
+    const bicep = await read("infra/main.bicep");
+    const scriptDefault = code.match(/local floor="\$\{BACKUP_MIN_BYTES:-(\d+)\}"/)?.[1];
+    const templateDefault = bicep.match(/^param dbBackupMinBytes int = (\d+)$/m)?.[1];
+    expect(scriptDefault).toBeDefined();
+    // One number in two places: the script's is what the image uses when the
+    // job passes none - which is every run until the template is next
+    // deployed - and the template's is what it passes after. Different
+    // values would make a deployment change the floor silently.
+    expect(scriptDefault).toBe(templateDefault);
+    // Far above an empty, migrated database's dump (384,095 bytes, which
+    // `npm run db:backup:verify` measures and holds to a tenth of the floor)
+    // and far below any dump production has written (534,841,818 at least).
+    expect(Number(scriptDefault)).toBeGreaterThanOrEqual(3_840_950);
+    expect(Number(scriptDefault)).toBeLessThanOrEqual(53_484_181);
+    // A floor that is not a number is refused, not treated as zero.
+    expect(code).toMatch(/if \[\[ ! "\$floor" =~ \^\[0-9\]\+\$ \]\]; then fail "BACKUP_MIN_BYTES is not a whole number of bytes"; fi/);
+    // The comparison, and its place: after the archive has been read back,
+    // before the token request and the upload.
+    const floorAt = code.indexOf('if [ "$bytes" -lt "$floor" ]; then');
+    expect(floorAt).toBeGreaterThan(code.indexOf('pg_restore --list "$file"'));
+    expect(floorAt).toBeLessThan(code.indexOf("IDENTITY_ENDPOINT\" \\"));
+    expect(floorAt).toBeLessThan(code.indexOf("--upload-file"));
+  });
+
+  it("says each step is starting, and ends on one line naming what it wrote and how big", async () => {
+    const code = codeOnly(await read(SCRIPT));
+    // A container killed from outside - out of memory, out of time - prints
+    // nothing, so the last line in the log is the only evidence of where it
+    // was. Each step that can take time announces itself before it runs.
+    const order = [
+      'log "pg_dump ',
+      "pg_dump --format=custom",
+      'log "wrote ${bytes} bytes"',
+      'log "archive readable: ',
+      'log "asking the identity endpoint for a blob storage token"',
+      "--get \"$IDENTITY_ENDPOINT\"",
+      'log "uploading ${bytes} bytes to ${BACKUP_CONTAINER}/${name}"',
+      "--upload-file",
+      'log "OK: wrote ${BACKUP_CONTAINER}/${name}, ${bytes} bytes (',
+    ];
+    let at = -1;
+    for (const marker of order) {
+      const next = code.indexOf(marker, at + 1);
+      expect(next, marker).toBeGreaterThan(at);
+      at = next;
+    }
+    // One OK line, the last thing main does.
+    expect((code.match(/log "OK: /g) ?? []).length).toBe(1);
+    expect(code.slice(at)).toMatch(/^log "OK: wrote [^\n]*MiB\), \$\{tables\} tables with data, md5 \$\{md5\}"\n\}/);
   });
 
   it("has LF line endings, because a CR after the shebang is 'bad interpreter' in the container", async () => {
@@ -236,6 +342,138 @@ describe.skipIf(!haveBash)("parse_database_url, in bash", () => {
       expect(output, url).toContain(`FAILED: DATABASE_URL ${reason}`);
       // The refusal never prints the URL it refused.
       expect(output).not.toContain("pw");
+    }
+  });
+});
+
+// --- the BAS collector check, which shares the image and the parser ----------
+
+const CHECK = "infra/db-backup/collector-check.sh";
+
+describe("the collector check script never puts a credential on a command line, and shares the backup's parser", () => {
+  it("runs psql with no connection argument, through the backup script's own parser", async () => {
+    const code = codeOnly(await read(CHECK));
+    const psqlLines = code.split("\n").filter((line) => /\bpsql\b/.test(line));
+    expect(psqlLines.length).toBeGreaterThan(0);
+    for (const line of psqlLines) {
+      expect(line).not.toMatch(/\s(-h|-U|-d|-p|-W|--host|--username|--dbname|--port)\b/);
+      expect(line).not.toMatch(/postgres(ql)?:\/\//);
+      expect(line).not.toMatch(/DATABASE_URL/);
+    }
+    // one parser in the image: this file sources the backup script for it
+    expect(code).toMatch(/^source "\$\{PHB_DB_BACKUP_SCRIPT:-\/usr\/local\/bin\/phb-db-backup\}"$/m);
+    expect(code).not.toMatch(/^parse_database_url\(\)/m);
+    expect(code).toMatch(/parse_database_url "\$DATABASE_URL"\s*\n\s*unset DATABASE_URL/);
+    expect(code).toMatch(/ON_ERROR_STOP=1/);
+  });
+
+  it("judges silence from the newest run that succeeded - ok or partial - and names the newest run of any status when it fails", async () => {
+    const code = codeOnly(await read(CHECK));
+    expect(code).toMatch(/status IN \('ok', 'partial'\) AND finished_at IS NOT NULL/);
+    expect(code).toMatch(/RAISE EXCEPTION 'BAS COLLECTOR SILENT: no successful collector run/);
+    expect(code).toMatch(/RAISE EXCEPTION 'BAS COLLECTOR SILENT: the last successful run finished at/);
+    expect(code).toMatch(/the newest run of any status started at % with status %/);
+    expect(code).toMatch(/RAISE NOTICE 'BAS collector ok/);
+    // reads one table, writes nothing
+    expect(code).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE|CREATE|ALTER|DROP)\b/i);
+  });
+
+  it("has LF line endings, like the backup script and for the same reason", async () => {
+    const raw = await read(CHECK);
+    expect(raw).not.toContain("\r");
+    expect(raw.startsWith("#!/usr/bin/env bash\n")).toBe(true);
+  });
+
+  it("is in the image beside the backup, and the template runs it by that path with no argument", async () => {
+    const dockerfile = await read(DOCKERFILE);
+    const bicep = await read("infra/main.bicep");
+    expect(dockerfile).toMatch(/^COPY collector-check\.sh \/usr\/local\/bin\/phb-bas-collector-check$/m);
+    expect(dockerfile).toMatch(/^RUN chmod 0555 \/usr\/local\/bin\/phb-bas-collector-check$/m);
+    // the entrypoint stays the backup; the check job overrides it with its command
+    expect(dockerfile).toMatch(/^ENTRYPOINT \["\/usr\/local\/bin\/phb-db-backup"\]$/m);
+    expect(bicep).toMatch(/command: \[\s*'\/usr\/local\/bin\/phb-bas-collector-check'\s*\]/);
+  });
+});
+
+// --- the check, for real, against the test database --------------------------
+
+const psqlProbe = spawnSync("psql", ["--version"], { encoding: "utf8", shell: true });
+const havePsql = psqlProbe.status === 0;
+
+/**
+ * The test database as the script wants it: tests/setup.ts has pointed
+ * DATABASE_URL at TEST_DATABASE_URL. A local or CI test server has no TLS,
+ * and the parser's default is `require` (the Azure server's demand), so a
+ * URL that says nothing about sslmode gets `disable` here - the test's own
+ * database, not a change to the script.
+ */
+function testDatabaseUrl(): string {
+  const url = process.env.DATABASE_URL ?? "";
+  if (/[?&]sslmode=/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}sslmode=disable`;
+}
+
+function runCheck(env: Record<string, string>): { status: number | null; output: string } {
+  const result = spawnSync("bash", [CHECK], {
+    cwd: projectRoot,
+    encoding: "utf8",
+    env: { ...process.env, PHB_DB_BACKUP_SCRIPT: SCRIPT, DATABASE_URL: testDatabaseUrl(), BAS_COLLECTOR_SILENCE_MINUTES: "60", ...env },
+  });
+  return { status: result.status, output: `${result.stdout}${result.stderr}` };
+}
+
+describe.skipIf(!haveBash || !havePsql)("the collector check, run for real against the test database", () => {
+  const run = (sql: string) => testDb.$executeRawUnsafe(sql);
+  beforeEach(async () => {
+    await run("DELETE FROM bas_ingest_runs");
+  });
+  afterAll(async () => {
+    await run("DELETE FROM bas_ingest_runs");
+    await testDb.$disconnect();
+  });
+
+  it("fails when no successful run has ever been recorded", () => {
+    const { status, output } = runCheck({});
+    expect(status).not.toBe(0);
+    expect(output).toContain("BAS COLLECTOR SILENT: no successful collector run is recorded at all");
+    expect(output).toContain("FAILED: the collector check did not pass");
+  });
+
+  it("passes on a run that finished inside the threshold, and says how old it is", async () => {
+    await run("INSERT INTO bas_ingest_runs (started_at, finished_at, status) VALUES (now() - interval '5 minutes', now() - interval '4 minutes', 'ok')");
+    const { status, output } = runCheck({});
+    expect(status).toBe(0);
+    expect(output).toContain("BAS collector ok: the last successful run finished at");
+    expect(output).toContain("OK: the BAS collector has written within the last 60 minutes");
+  });
+
+  it("treats a partial run as a run that happened", async () => {
+    await run("INSERT INTO bas_ingest_runs (started_at, finished_at, status) VALUES (now() - interval '5 minutes', now() - interval '4 minutes', 'partial')");
+    expect(runCheck({}).status).toBe(0);
+  });
+
+  it("fails when the newest successful run is older than the threshold, naming the run, its age and the threshold", async () => {
+    await run("INSERT INTO bas_ingest_runs (started_at, finished_at, status) VALUES (now() - interval '5 minutes', now() - interval '4 minutes', 'ok')");
+    const { status, output } = runCheck({ BAS_COLLECTOR_SILENCE_MINUTES: "3" });
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/BAS COLLECTOR SILENT: the last successful run finished at .* \(00:0[34]:\d\d ago; threshold 00:03:00\)/);
+  });
+
+  it("does not count a failed or still-running run as success, and names it as the newest run", async () => {
+    await run("INSERT INTO bas_ingest_runs (started_at, finished_at, status) VALUES (now() - interval '2 hours', now() - interval '2 hours', 'ok')");
+    await run("INSERT INTO bas_ingest_runs (started_at, finished_at, status) VALUES (now() - interval '1 minute', now(), 'failed')");
+    await run("INSERT INTO bas_ingest_runs (started_at, status) VALUES (now() - interval '30 seconds', 'running')");
+    const { status, output } = runCheck({});
+    expect(status).not.toBe(0);
+    expect(output).toMatch(/the newest run of any status started at .* with status running/);
+  });
+
+  it("refuses a threshold that is not a positive integer before it touches a database", () => {
+    for (const bad of ["abc", "0", "-5", ""]) {
+      const { status, output } = runCheck({ BAS_COLLECTOR_SILENCE_MINUTES: bad, DATABASE_URL: "postgresql://u:p@203.0.113.1:5432/nowhere" });
+      expect(status, bad).not.toBe(0);
+      expect(output, bad).toMatch(/BAS_COLLECTOR_SILENCE_MINUTES (must be a positive integer|is not set)/);
+      expect(output, bad).not.toContain("203.0.113.1");
     }
   });
 });

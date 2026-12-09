@@ -18,6 +18,9 @@ import {
   atRiskCount,
   describeHiddenRisk,
   isAtRisk,
+  isHistoryUnknown,
+  isStoppedAtStation,
+  stoppedAtStationCount,
   type CollectionHealth,
   type PointHealthRow,
   type RollRisk,
@@ -59,7 +62,12 @@ import {
  * than the system is, and the failure that matters is the other way round.
  *
  * Every surface that answers the question now answers it from
- * AT_RISK_ROLL_RISKS through `isAtRisk` / `atRiskCount`. This file drives all
+ * AT_RISK_ROLL_RISKS through `isAtRisk` / `atRiskCount`.
+ *
+ * 2026-11-20: the list no longer holds `roll_horizon_unknown` - it is the
+ * muted "history size unknown" count beside the figure - and gains
+ * `short_horizon`, a horizon under four collector polls. The fixture has a
+ * point in each, and every surface below is held to both. This file drives all
  * of them from ONE fixture holding a point in every horizon state - configured,
  * measured, not full, unknown, plus never collected - with some hidden, and
  * asserts that:
@@ -70,6 +78,17 @@ import {
  * (2) is what makes (1) worth having: mutate the list and every surface's
  * expectation fails together. If only one test in here fails after a change,
  * something has grown a second definition.
+ *
+ * 2026-12-07: two statuses the VIEW cannot produce, and the list deliberately
+ * does not hold - `stopped_at_station` and `empty_at_station`. A history the
+ * platform hid because it stopped (or is empty) on a station that still
+ * answers for it is losing nothing, so it is not at risk: it is its own
+ * count, beside the figure and never in it. The fixture has one of each -
+ * a full buffer last written 334 days ago, and a history with no record -
+ * which the view alone calls `data_lost` and `never_collected`, and every
+ * surface below is held to NOT counting them. The view's answer is replaced in
+ * exactly one place, lib/modules/bas/shown-risk.ts, and the source guard
+ * fails on a read of the view's own `roll_risk` anywhere else.
  */
 
 const authMock = vi.mocked(auth);
@@ -103,6 +122,8 @@ interface Shape {
     observedSpanS?: number;
     shortestFullSpanS?: number;
   };
+  /** 2026-12-07: hidden by the stopped-at-the-station step, as which. */
+  stopped?: "stopped_at_station" | "empty_at_station";
 }
 
 const SHAPES: Shape[] = [
@@ -121,12 +142,27 @@ const SHAPES: Shape[] = [
     checkpoint: { agoMs: 400 * 24 * HOUR, stationCount: 320, observedSpanS: 78_000_000 } },
   { name: "NotFullShown", expectRisk: "buffer_not_full", hidden: false, capacity: 500, intervalS: null,
     checkpoint: { agoMs: 207 * 24 * HOUR, stationCount: 71, observedSpanS: 17_000_000 } },
-  // unknown: no capacity, so the count cannot be judged
+  // unknown: nothing entered, nothing measured, and NO count from the station.
+  // (With a count of 500 the station's assumed capacity of 500 would judge it
+  // full and measure its span - the 2026-11-20 change.) Not at risk: its own
+  // muted count.
   { name: "Unknown", expectRisk: "roll_horizon_unknown", hidden: true, capacity: null, intervalS: null,
-    checkpoint: { agoMs: 5 * 60_000, stationCount: 500, observedSpanS: 7200 } },
+    checkpoint: { agoMs: 5 * 60_000 } },
+  // short horizon: 50 records x 60 s = 50 min, under four 15-minute polls, and
+  // collected 5 minutes ago - inside half of it, so not at_risk, still red.
+  { name: "Short", expectRisk: "short_horizon", hidden: false, capacity: 50, intervalS: 60,
+    checkpoint: { agoMs: 5 * 60_000 } },
   // never collected: no checkpoint row
   { name: "Never", expectRisk: "never_collected", hidden: false, capacity: 500, intervalS: 900,
     checkpoint: null },
+  // stopped at the station (2026-12-07): CEI's AHU_07_Zn_Press - a full buffer
+  // measured at 24.9 h, last written 334 days ago. The view says data_lost.
+  { name: "Stopped", expectRisk: "stopped_at_station", hidden: true, capacity: 500, intervalS: null,
+    checkpoint: { agoMs: 334 * 24 * HOUR, stationCount: 500, observedSpanS: 89_819, shortestFullSpanS: 89_819 },
+    stopped: "stopped_at_station" },
+  // empty at the station: listed, never a record. The view says never_collected.
+  { name: "Empty", expectRisk: "empty_at_station", hidden: true, capacity: 500, intervalS: 900,
+    checkpoint: null, stopped: "empty_at_station" },
 ];
 
 let viewer: Viewer;
@@ -147,6 +183,7 @@ async function seed(): Promise<void> {
   });
   const now = Date.now();
   for (const shape of SHAPES) {
+    const lastRecordTs = shape.checkpoint === null ? null : new Date(now - shape.checkpoint.agoMs);
     const point = await testDb.basPoint.create({
       data: {
         stationId: station.stationId,
@@ -157,12 +194,21 @@ async function seed(): Promise<void> {
         collectionIntervalS: shape.intervalS,
         fullPolicy: "roll",
         isVisible: !shape.hidden,
+        // As the step leaves a point it hid: the reason, and - for a stopped
+        // history - the newest record it was hidden on.
+        ...(shape.stopped === undefined
+          ? {}
+          : {
+              hiddenSource: "auto",
+              hiddenReason: shape.stopped,
+              stoppedSince: shape.stopped === "stopped_at_station" ? lastRecordTs : null,
+            }),
         ...(shape.checkpoint === null
           ? {}
           : {
               checkpoint: {
                 create: {
-                  lastRecordTs: new Date(now - shape.checkpoint.agoMs),
+                  lastRecordTs,
                   lastRunAt: new Date(now - shape.checkpoint.agoMs),
                   lastStatus: "ok",
                   stationCount: shape.checkpoint.stationCount ?? null,
@@ -225,6 +271,8 @@ const byName = (h: CollectionHealth, name: string) =>
 /** What the list says, computed here independently of every surface. */
 const EXPECTED_AT_RISK = SHAPES.filter((s) => AT_RISK_ROLL_RISKS.includes(s.expectRisk));
 const EXPECTED_HIDDEN_AT_RISK = EXPECTED_AT_RISK.filter((s) => s.hidden);
+/** The two the platform hid as stopped or empty at the station: in no at-risk figure. */
+const EXPECTED_STOPPED = SHAPES.filter((s) => s.stopped !== undefined);
 
 describe("the fixture holds every state the view can produce", () => {
   it("classifies each point as its shape says, through the real view", async () => {
@@ -242,11 +290,50 @@ describe("the one predicate", () => {
     // These are the answers. Every surface below is held to them, so a change
     // to the list fails here AND on every surface, together.
     expect(isAtRisk("data_lost")).toBe(true);
+    expect(isAtRisk("short_horizon")).toBe(true);
     expect(isAtRisk("at_risk")).toBe(true);
-    expect(isAtRisk("roll_horizon_unknown")).toBe(true);
     expect(isAtRisk("never_collected")).toBe(true);
+    expect(isAtRisk("roll_horizon_unknown")).toBe(false);
     expect(isAtRisk("ok")).toBe(false);
     expect(isAtRisk("buffer_not_full")).toBe(false);
+    // Unknown is its own count, and nothing else is in it.
+    expect(isHistoryUnknown("roll_horizon_unknown")).toBe(true);
+    for (const risk of ["ok", "at_risk", "data_lost", "short_horizon", "buffer_not_full", "never_collected"] as const) {
+      expect(isHistoryUnknown(risk)).toBe(false);
+    }
+    // 2026-12-07: stopped and empty at the station. Not at risk - nothing is
+    // being lost - not unknown, and their own count.
+    for (const risk of ["stopped_at_station", "empty_at_station"] as const) {
+      expect(isAtRisk(risk), risk).toBe(false);
+      expect(isHistoryUnknown(risk), risk).toBe(false);
+      expect(isStoppedAtStation(risk), risk).toBe(true);
+    }
+    for (const risk of ["ok", "at_risk", "data_lost", "short_horizon", "buffer_not_full", "never_collected", "roll_horizon_unknown"] as const) {
+      expect(isStoppedAtStation(risk), risk).toBe(false);
+    }
+  });
+
+  it("the view's own answer is replaced in ONE place, and read nowhere else", async () => {
+    // lib/modules/bas/shown-risk.ts is the only SQL that may read the view's
+    // roll_risk; every figure and every row reads `shown_risk` from it. A
+    // service that went back to `h.roll_risk` would count a stopped history
+    // as Data lost again on that one surface, and nothing else would notice.
+    // (The view is still joined directly where only a name or a site is read
+    // from it - the gaps, the vanished points, the stuck-value rows - which is
+    // why the guard is on the column and not on the view.)
+    const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$|--.*$/gm, "");
+    for (const f of ["lib/modules/bas/service.ts", "lib/modules/bas/settings-service.ts", "lib/home/service.ts"]) {
+      const source = strip(await readFile(path.join(process.cwd(), f), "utf8"));
+      expect(source, `${f} reads the view's roll_risk directly`).not.toMatch(/\broll_risk\b/);
+    }
+    // And the services do read the shown status: the guard above is not
+    // passing because the risk is read from somewhere this file never looked.
+    const service = strip(await readFile(path.join(process.cwd(), "lib/modules/bas/service.ts"), "utf8"));
+    expect(service.match(/\$\{HEALTH_AS_SHOWN\}/g)?.length ?? 0).toBeGreaterThanOrEqual(5);
+    expect(service).toMatch(/\bshown_risk\b/);
+    const shown = strip(await readFile(path.join(process.cwd(), "lib/modules/bas/shown-risk.ts"), "utf8"));
+    expect(shown).toMatch(/ELSE hv\.roll_risk/);
+    expect(shown).toMatch(/AS shown_risk/);
   });
 
   it("is defined exactly once in the application source", async () => {
@@ -264,11 +351,14 @@ describe("the one predicate", () => {
       "app/(modules)/bas/point-explorer.tsx",
       "app/(modules)/bas/dashboard.tsx",
       "lib/home/bas-figure.ts",
+      "lib/modules/bas/shown-risk.ts",
+      "lib/modules/bas/stopped-points.ts",
+      "lib/modules/bas/auto-hide-stopped.ts",
     ];
     const sources = await Promise.all(
       files.map(async (f) => [f, await readFile(path.join(process.cwd(), f), "utf8")] as const),
     );
-    const listLiteral = /"data_lost",\s*"at_risk",\s*"roll_horizon_unknown",\s*"never_collected"/g;
+    const listLiteral = /"data_lost",\s*"short_horizon",\s*"at_risk",\s*"never_collected"/g;
     const definitions = sources.flatMap(([f, s]) => (s.match(listLiteral) ?? []).map(() => f));
     expect(definitions).toEqual(["lib/modules/bas/types.ts"]);
 
@@ -290,6 +380,18 @@ describe("every surface answers from the one predicate, and they agree", () => {
     // Two not-full points are active, hidden or not, and neither is counted.
     expect(result.totals.riskCounts.buffer_not_full).toBe(2);
     expect(result.totals.pointsAtRisk).toBe(4);
+    // The unknown point is not in the figure; it is the muted count beside it.
+    expect(result.totals.pointsHistoryUnknown).toBe(1);
+    expect(result.totals.pointsHistoryUnknown).toBe(result.points.filter((p) => isHistoryUnknown(p.risk)).length);
+    // Nor are the two stopped at the station (2026-12-07), which the view
+    // alone would have made the fifth and sixth: their own count, their own list.
+    expect(result.totals.pointsStoppedAtStation).toBe(EXPECTED_STOPPED.length);
+    expect(result.totals.pointsStoppedAtStation).toBe(2);
+    expect(result.totals.pointsStoppedAtStation).toBe(result.points.filter((p) => isStoppedAtStation(p.risk)).length);
+    expect(result.totals.pointsStoppedAtStation).toBe(stoppedAtStationCount(result.totals.riskCounts));
+    expect(result.stopped.map((p) => p.pointName).sort()).toEqual(["Empty", "Stopped"]);
+    expect(result.totals.riskCounts.data_lost).toBe(1);
+    expect(result.totals.riskCounts.never_collected).toBe(1);
   });
 
   it("the breakdown: sums to the tile and names only states the list names", async () => {
@@ -309,14 +411,15 @@ describe("every surface answers from the one predicate, and they agree", () => {
     const result = await health();
     const fromRows = result.points.filter((p) => !p.visible && isAtRisk(p.risk)).length;
 
-    // Three points are hidden: one lost, one unknown, one not full. Two are at risk.
-    expect(result.totals.hiddenPoints).toBe(3);
+    // Five points are hidden: one lost, one unknown, one not full, and (since
+    // 2026-12-07) one stopped and one empty at the station. One is at risk.
+    expect(result.totals.hiddenPoints).toBe(5);
     expect(result.totals.hiddenPointsAtRisk).toBe(EXPECTED_HIDDEN_AT_RISK.length);
-    expect(result.totals.hiddenPointsAtRisk).toBe(2);
+    expect(result.totals.hiddenPointsAtRisk).toBe(1);
     expect(result.totals.hiddenPointsAtRisk).toBe(fromRows);
     expect(result.totals.hiddenPointsAtRisk).toBeLessThanOrEqual(result.totals.pointsAtRisk);
     expect(describeHiddenRisk(result)).toBe(
-      "2 more points are at risk but hidden from the table below.",
+      "1 more point is at risk but hidden from the table below.",
     );
   });
 
@@ -325,19 +428,32 @@ describe("every surface answers from the one predicate, and they agree", () => {
     const headroom = computeHeadroom(result.points);
     const noNumber = (p: PointHealthRow) => p.rollHorizonHours === null || p.minutesAgo === null;
 
-    expect(headroom.unknown).toBe(result.points.filter((p) => noNumber(p) && isAtRisk(p.risk)).length);
-    expect(headroom.notFull).toBe(result.points.filter((p) => noNumber(p) && !isAtRisk(p.risk)).length);
-    // Absolutely: unknown + never collected are the unknown share; the two
-    // not-full points are named as not full, never as unknown.
-    expect(headroom).toMatchObject({ known: 4, unknown: 2, notFull: 2, total: 8 });
-    expect(describeHeadroom(headroom)).toMatch(/across 4 of 8 points, 2 unknown, 2 not full yet$/);
+    const unknownShare = (p: PointHealthRow) => isAtRisk(p.risk) || isHistoryUnknown(p.risk);
+    // 2026-12-07: a history stopped at the station is in neither share - it
+    // has no headroom to have. Without this the Empty point, which has no
+    // number and is not at risk, would be filed as "not full yet".
+    const judged = result.points.filter((p) => !isStoppedAtStation(p.risk));
+    expect(judged).toHaveLength(result.points.length - EXPECTED_STOPPED.length);
+    expect(headroom.unknown).toBe(judged.filter((p) => noNumber(p) && unknownShare(p)).length);
+    expect(headroom.notFull).toBe(judged.filter((p) => noNumber(p) && !unknownShare(p)).length);
+    // Absolutely: unknown + never collected are the unknown share - an
+    // unknown history size is still unknown here, though it left the figure;
+    // the two not-full points are named as not full, never as unknown. The
+    // two stopped at the station are not in the badge at all: 9 of the 11.
+    expect(result.points).toHaveLength(11);
+    expect(headroom).toMatchObject({ known: 5, unknown: 2, notFull: 2, total: 9 });
+    expect(describeHeadroom(headroom)).toMatch(/across 5 of 9 points, 2 unknown, 2 not full yet$/);
   });
 
   it("the reporting ratio: reporting is not-at-risk, the tile inverted", async () => {
     const result = await health();
 
-    expect(reportingPoints(result.points)).toBe(result.totals.activePoints - result.totals.pointsAtRisk);
-    expect(reportingPoints(result.points)).toBe(4);
+    // 2026-12-07: and not stopped at the station. A history that ended in
+    // January is not at risk and is not "reporting" either.
+    expect(reportingPoints(result.points)).toBe(
+      result.totals.activePoints - result.totals.pointsAtRisk - result.totals.pointsStoppedAtStation,
+    );
+    expect(reportingPoints(result.points)).toBe(5);
   });
 
   it("the Projects card: the project's figure is Collection Health filtered to that project", async () => {
@@ -367,9 +483,15 @@ describe("every surface answers from the one predicate, and they agree", () => {
     expect(card!.health!.pointsAtRisk).toBe(atRiskCount(card!.health!.riskCounts));
     expect(card!.health!.pointsAtRisk).toBe(EXPECTED_AT_RISK.length);
     expect(card!.health!.pointsAtRisk).toBe(4);
+    // The muted line's count is Collection Health's too, and never in the figure.
+    expect(card!.health!.pointsHistoryUnknown).toBe(filtered.totals.pointsHistoryUnknown);
+    expect(card!.health!.pointsHistoryUnknown).toBe(1);
+    // The card's own SQL reads the shown status too: the two stopped at the
+    // station are counted as that, and not as lost or never collected.
+    expect(card!.health!.riskCounts).toMatchObject({ stopped_at_station: 1, empty_at_station: 1, data_lost: 1, never_collected: 1 });
     // And the words on the card are the Home tile's words for the same number.
     expect(basFigure(card!.health!)).toMatchObject({
-      value: "4 points at risk",
+      value: "4 points at risk of data loss",
       alarm: true,
     });
   });
@@ -394,7 +516,7 @@ describe("the headroom badge asks the predicate, not the horizon", () => {
     minutesAgo: 60,
     rollHorizonHours: null,
     horizonSource: null,
-    horizon: { state: "unknown", hours: null, currentHours: null, stationCount: null, capacity: null },
+    horizon: { state: "unknown", hours: null, currentHours: null, stationCount: null, capacity: null, capacitySource: "entered", intervalS: null, intervalSource: null },
     completeness: "unknown",
     stationCount: null,
     heldCount: null,
@@ -404,8 +526,14 @@ describe("the headroom badge asks the predicate, not the horizon", () => {
 
   it("files a numberless AT-RISK point as unknown even if its horizon state says not full", () => {
     const h = computeHeadroom([
-      row({ risk: "roll_horizon_unknown", horizon: { state: "not_full", hours: null, currentHours: null, stationCount: 320, capacity: 500 } }),
+      row({ risk: "roll_horizon_unknown", horizon: { state: "not_full", hours: null, currentHours: null, stationCount: 320, capacity: 500, capacitySource: "entered", intervalS: null, intervalSource: null } }),
     ]);
+    expect(h.unknown).toBe(1);
+    expect(h.notFull).toBe(0);
+  });
+
+  it("files a numberless NEVER-COLLECTED point as unknown too", () => {
+    const h = computeHeadroom([row({ risk: "never_collected" })]);
     expect(h.unknown).toBe(1);
     expect(h.notFull).toBe(0);
   });
@@ -427,7 +555,9 @@ describe("the live shape of 2026-09-18: only not-full points hidden, nothing at 
   beforeEach(async () => {
     // Take the at-risk points out of collection, so the only non-ok states
     // left are the two not-full ones - and hide both, like the live screen.
-    for (const shape of EXPECTED_AT_RISK) {
+    // The unknown point goes too: this is the shape of 18 September, when
+    // nothing on the office read unknown.
+    for (const shape of [...EXPECTED_AT_RISK, SHAPES.find((s) => s.name === "Unknown")!]) {
       await testDb.basPoint.update({
         where: { pointId: pointIds.get(shape.name)! },
         data: { isActive: false, inactiveReason: "manual" },
@@ -442,8 +572,13 @@ describe("the live shape of 2026-09-18: only not-full points hidden, nothing at 
   it("says nothing about hidden risk, and the tile, badge and ratio agree", async () => {
     const result = await health();
 
-    expect(result.totals.activePoints).toBe(4);
-    expect(result.totals.hiddenPoints).toBe(2);
+    // The two not-full points, MeasuredOk and CfgOk - and, since 2026-12-07,
+    // the two stopped at the station, hidden and still collected. They are
+    // left in on purpose: with them present the screen must read exactly as
+    // calm as it did without them.
+    expect(result.totals.activePoints).toBe(6);
+    expect(result.totals.hiddenPoints).toBe(4);
+    expect(result.totals.pointsStoppedAtStation).toBe(2);
     expect(result.totals.riskCounts.buffer_not_full).toBe(2);
 
     // The tile.
@@ -488,7 +623,8 @@ describe("a hidden point that IS at risk is never silent", () => {
    * sentence and the tile move together.
    */
   it("keeps the count and the sentence when the only at-risk point is hidden", async () => {
-    for (const shape of EXPECTED_AT_RISK.filter((s) => s.name !== "Unknown")) {
+    // CfgLost - hidden, and losing data - is the one left at risk.
+    for (const shape of EXPECTED_AT_RISK.filter((s) => s.name !== "CfgLost")) {
       await testDb.basPoint.update({
         where: { pointId: pointIds.get(shape.name)! },
         data: { isActive: false, inactiveReason: "manual" },
@@ -498,12 +634,14 @@ describe("a hidden point that IS at risk is never silent", () => {
 
     expect(result.totals.pointsAtRisk).toBe(1);
     expect(result.totals.hiddenPointsAtRisk).toBe(1);
-    expect(atRiskTone(result.totals.riskCounts)).toBe("warn");
+    expect(atRiskTone(result.totals.riskCounts)).toBe("bad");
     expect(describeHiddenRisk(result)).toContain(
       "No points at risk are listed in the table below, but 1 hidden point is at risk.",
     );
-    // And the not-full hidden point beside it adds nothing to either number.
-    expect(result.totals.hiddenPoints).toBe(2);
+    // And the not-full and unknown hidden points beside it add nothing to
+    // either number - nor do the two stopped at the station.
+    expect(result.totals.hiddenPoints).toBe(5);
+    expect(result.totals.pointsHistoryUnknown).toBe(1);
 
     // The Projects card counts the hidden at-risk point too: hiding is a
     // preference of the browsing screens and changes nothing about collection.
@@ -511,7 +649,7 @@ describe("a hidden point that IS at risk is never silent", () => {
       (p) => p.name === `${PREFIX}PROJECT`,
     );
     expect(card?.health?.pointsAtRisk).toBe(1);
-    expect(basFigure(card!.health!)).toMatchObject({ value: "1 point at risk", alarm: true });
+    expect(basFigure(card!.health!)).toMatchObject({ value: "1 point at risk of data loss", alarm: true });
   });
 
   it("refuses to build prose over numbers that disagree", () => {

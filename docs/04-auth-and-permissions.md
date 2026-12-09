@@ -145,8 +145,8 @@ Request to a module's admin surface
 
 | | Can | Cannot |
 |---|---|---|
-| BAS grant | See Collection Health and Point Explorer | Open Settings — 404, and the tab is not rendered |
-| BAS grant + `is_module_admin` | Also open Settings | Reach `/admin`, grant anything, disable anyone |
+| BAS grant | See Projects, Point Explorer, Analyze and Reports | Open Collection Health or Settings — 404, and neither tab is rendered. Be sent an at-risk figure on the Projects cards or on Home, or Home's *new data gaps* line |
+| BAS grant + `is_module_admin` (the switch *Module admin: Settings and Collection Health* in Admin → Employees) | Also open Collection Health (module admins only since 2026-12-07) and Settings, and see the at-risk figure on the Projects cards and on Home | Reach `/admin`, grant anything, disable anyone |
 | `is_platform_admin` | Grant module admin to others | Open Settings without being granted it — **404**, same as anyone |
 
 **A platform admin gets no implicit module access**, here or anywhere:
@@ -163,9 +163,12 @@ behind it calls `requireModuleAdmin` and so does every route it fetches.
 - **Grants are read from the database on every request.** Never baked into a session
   token or JWT claim. A cache of a few seconds is acceptable; anything longer means
   revocation doesn't take effect until sign-out.
-- **The middleware is the security boundary.** The sidebar and the admin toggle are
-  conveniences. A module route must reject an ungranted request even if no UI exists
-  for it.
+- **The guard in `lib/authz` is the security boundary**, called by every page and
+  every route (`requireModuleAccess` and its siblings in `lib/authz/guard.ts`).
+  `middleware.ts` is not it: the middleware runs on the edge without the database
+  and checks only that a session cookie is present. The sidebar and the admin toggle
+  are conveniences. A module route must reject an ungranted request even if no UI
+  exists for it. `ARCHITECTURE.md` § 2 walks one request through every layer.
 - **Never trust client-supplied roles, permissions, or employee IDs.**
 - Authorization lives in one place (`lib/authz`). Services do not reimplement it.
 

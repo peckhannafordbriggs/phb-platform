@@ -16,7 +16,10 @@
  */
 
 import type { PlausibilitySummary, PointPlausibility } from "./plausibility";
+import type { BreaksSummary, ExpectedInterval } from "./interval";
+import type { AxisSide } from "./chart-lines";
 import type { BooleanStates, ValueKind } from "./value-kind";
+import type { NamePrefixGroup } from "./name-prefix";
 
 /**
  * `roll_risk` from `bas_v_collection_health`, unchanged. The view is the only
@@ -40,16 +43,36 @@ export type RollRisk =
   | "ok"
   | "at_risk"
   | "data_lost"
+  | "short_horizon"
   | "buffer_not_full"
   | "roll_horizon_unknown"
-  | "never_collected";
+  | "never_collected"
+  /**
+   * Not the view's (2026-12-07). The platform's own reading of a point it has
+   * hidden because its history stopped, or is empty, at the station - in place
+   * of the view's `data_lost` / `never_collected`, and only while the fact
+   * still holds. See lib/modules/bas/shown-risk.ts and STOPPED_ROLL_RISKS.
+   */
+  | "stopped_at_station"
+  | "empty_at_station";
 
 /**
  * THE ONE DEFINITION OF "AT RISK". Worst first.
  *
- * Every risk except `ok` and `buffer_not_full`. `buffer_not_full` is absent on
- * purpose: a buffer below capacity has overwritten nothing, and counting it
- * would be the 2026-09-18 defect again.
+ * Every risk except `ok`, `buffer_not_full` and the two stopped states.
+ * `buffer_not_full` is absent on purpose: a buffer below capacity has
+ * overwritten nothing, and counting it would be the 2026-09-18 defect again.
+ *
+ * `stopped_at_station` and `empty_at_station` are absent on purpose too
+ * (2026-12-07): the station is answering for the history and has nothing
+ * newer, so nothing is being lost. Thirteen CEI points whose trends stopped in
+ * January stood in this figure as `data_lost` for a loss that was not
+ * happening. They are their own count, STOPPED_ROLL_RISKS, on their own line,
+ * and the list they left is still the only definition of at risk. A point
+ * reads as stopped only when the platform's pass has marked it AND its newest
+ * record is still the one it was marked on (lib/modules/bas/shown-risk.ts -
+ * the one place the view's risk is replaced); the moment a reading arrives it
+ * reads as whatever the view says again, at risk included.
  *
  * Everything that answers "is this point at risk" answers it from here, and
  * from nowhere else: the tile's total (`atRiskCount`), its breakdown
@@ -68,19 +91,61 @@ export type RollRisk =
  */
 export const AT_RISK_ROLL_RISKS: readonly RollRisk[] = [
   "data_lost",
+  "short_horizon",
   "at_risk",
-  "roll_horizon_unknown",
   "never_collected",
 ];
+
+/**
+ * `roll_horizon_unknown` is NOT in the list above (2026-11-20). It was, from
+ * the start, under "unknown is not safe" - and on CEI_JCI_N2 that put "334
+ * points at risk" on the Projects card for 334 histories nobody had entered a
+ * capacity for, none of them at risk. Unknown is still not safe and is still
+ * never green: it is its own count, "history size unknown", in the muted
+ * style beside the at-risk figure, and the at-risk figure is a real roll risk
+ * the horizon shows - the collector behind half of it or all of it, the
+ * horizon shorter than four polls, or a point never collected at all.
+ * With the assumed capacity and the measured interval (the
+ * 20261120120000 migration) the unknown state is now rare: no full buffer
+ * seen, no interval entered or measured, and no count from the station.
+ */
+export const HISTORY_UNKNOWN_RISK: RollRisk = "roll_horizon_unknown";
+
+/**
+ * A history that stopped, or is empty, at the station (2026-12-07). Never in
+ * AT_RISK_ROLL_RISKS, never `ok`: its own line, "N points stopped at the
+ * station". The definition is lib/modules/bas/stopped-points.ts.
+ */
+export const STOPPED_ROLL_RISKS: readonly RollRisk[] = ["stopped_at_station", "empty_at_station"];
+
+/** Is this point stopped or empty at the station, as the screens read it? */
+export function isStoppedAtStation(risk: RollRisk): boolean {
+  return STOPPED_ROLL_RISKS.includes(risk);
+}
+
+/** The count on that line, from per-state counts. */
+export function stoppedAtStationCount(counts: Record<RollRisk, number>): number {
+  return STOPPED_ROLL_RISKS.reduce((sum, risk) => sum + counts[risk], 0);
+}
 
 /** Is this point at risk of data loss? The one predicate; see AT_RISK_ROLL_RISKS. */
 export function isAtRisk(risk: RollRisk): boolean {
   return AT_RISK_ROLL_RISKS.includes(risk);
 }
 
+/** Is this point's history size unknown? Not a risk figure; its own muted count. */
+export function isHistoryUnknown(risk: RollRisk): boolean {
+  return risk === HISTORY_UNKNOWN_RISK;
+}
+
 /** The tile's total, from per-state counts, by the same list. */
 export function atRiskCount(counts: Record<RollRisk, number>): number {
   return AT_RISK_ROLL_RISKS.reduce((sum, risk) => sum + counts[risk], 0);
+}
+
+/** The muted count beside it. */
+export function historyUnknownCount(counts: Record<RollRisk, number>): number {
+  return counts[HISTORY_UNKNOWN_RISK];
 }
 
 /**
@@ -139,7 +204,7 @@ export const NOT_COMPLETE: readonly Completeness[] = [
  * buffer has been seen to hold (measured), capacity x interval (configured),
  * or none.
  */
-export type HorizonSource = "measured" | "configured" | null;
+export type HorizonSource = "measured" | "configured" | "estimated" | null;
 
 /**
  * `horizon_state` from `bas_v_collection_health`: the four-way word every
@@ -159,14 +224,24 @@ export type HorizonSource = "measured" | "configured" | null;
  *   unknown      capacity not recorded, or the station reports no count.
  *                Amber, never green.
  */
-export type HorizonState = "measured" | "configured" | "not_full" | "unknown";
+export type HorizonState = "measured" | "configured" | "estimated" | "not_full" | "unknown";
 
 /** The view constrains this; a row is data. An unrecognised word is unknown, never measured. */
 export function toHorizonState(value: string | null): HorizonState {
-  return value === "measured" || value === "configured" || value === "not_full"
+  return value === "measured" || value === "configured" || value === "estimated" || value === "not_full"
     ? value
     : "unknown";
 }
+
+/**
+ * Where the capacity behind a horizon came from (2026-11-20): `entered` is
+ * bas_points.capacity, from Workbench; `assumed` is the station's assumed
+ * capacity (Niagara's default of 500 unless changed in Settings).
+ */
+export type CapacitySource = "entered" | "assumed";
+
+/** Where the interval behind a horizon came from: Workbench, or measured from the readings. */
+export type HorizonIntervalSource = "entered" | "measured" | null;
 
 /**
  * One point's horizon, as both screens render it. Built by the service from
@@ -188,8 +263,15 @@ export interface PointHorizon {
   currentHours: number | null;
   /** The station's reported record count at the last check, or null. */
   stationCount: number | null;
-  /** bas_points.capacity, or null when nobody has recorded it. */
+  /**
+   * The capacity the horizon was judged against: bas_points.capacity when
+   * entered, else the station's assumed capacity. `capacitySource` says which.
+   */
   capacity: number | null;
+  capacitySource: CapacitySource;
+  /** The interval an `estimated` (or `configured`) horizon multiplied by, in seconds. */
+  intervalS: number | null;
+  intervalSource: HorizonIntervalSource;
 }
 
 export interface CollectionHealthTotals {
@@ -199,10 +281,23 @@ export interface CollectionHealthTotals {
   totalReadings: number;
   /** Active points with no `point_role`. A backlog, not an error. */
   unclassifiedPoints: number;
-  /** Active points in any risk state other than `ok`. */
+  /** Active points at risk of data loss, by AT_RISK_ROLL_RISKS. */
   pointsAtRisk: number;
+  /**
+   * Active points whose history size cannot be worked out
+   * (`roll_horizon_unknown`). Shown beside `pointsAtRisk` in the muted style
+   * and never added to it (2026-11-20).
+   */
+  pointsHistoryUnknown: number;
   /** The composition of `pointsAtRisk`, so a total of 3 is never ambiguous. */
   riskCounts: Record<RollRisk, number>;
+  /**
+   * Active points whose history stopped, or is empty, at the station
+   * (STOPPED_ROLL_RISKS, 2026-12-07). NOT in `pointsAtRisk`: the station
+   * answers for them and has nothing newer. `CollectionHealth.stopped` names
+   * each one.
+   */
+  pointsStoppedAtStation: number;
   /**
    * Active points hidden from the browsing screens (B8.3). They are INSIDE
    * `activePoints`, inside `pointsAtRisk` and inside every completeness
@@ -264,6 +359,8 @@ export interface CollectionHealthTotals {
 export interface DashboardProjectHealth {
   activePoints: number;
   pointsAtRisk: number;
+  /** `roll_horizon_unknown` points: the card's muted line, never in `pointsAtRisk`. */
+  pointsHistoryUnknown: number;
   riskCounts: Record<RollRisk, number>;
   /** Minutes since the project's newest reading; `null` when it has none. */
   minutesSinceNewestReading: number | null;
@@ -300,6 +397,48 @@ export interface BasDashboard {
    */
   projectsInDatabase: number;
 }
+
+/**
+ * A Projects card as a BAS user who is NOT a module admin is sent it
+ * (2026-12-07). The narrower response, decided on the server.
+ *
+ * Collection Health became the module admins' screen that day, and a card's
+ * at-risk figure is Collection Health's, scoped to the project. So a
+ * non-admin's card is the project's name, its two counts and ONE fact about
+ * collection: how old the newest reading is - the thing anybody looking at
+ * the data needs, and can see for themselves is wrong when it says "13 d".
+ *
+ * NO `health` KEY, AND NOTHING THAT COUNTS A RISK STATE: no `pointsAtRisk`,
+ * no `riskCounts`, no `pointsHistoryUnknown`, no `activePoints`. The page
+ * cannot hide what the response does not carry, and that is the point - a
+ * figure sent and not drawn is still in the browser. `narrowDashboard`
+ * (service.ts) builds this field by field, never by spreading the full card.
+ */
+export interface NarrowDashboardProject {
+  projectId: string;
+  name: string;
+  orgName: string;
+  buildings: number;
+  stations: number;
+  /**
+   * `null` exactly when the admin's card has no health line: the project has
+   * no active point, so there is nothing whose reading could be new or old.
+   * Otherwise the minutes since the project's newest reading, `null` inside
+   * when it holds none yet - said as "No readings yet", never as zero.
+   */
+  newestReading: { minutesAgo: number | null } | null;
+}
+
+export interface NarrowBasDashboard {
+  observedAt: string;
+  projects: NarrowDashboardProject[];
+  /** The same joinless guard as `BasDashboard.projectsInDatabase`. */
+  projectsInDatabase: number;
+}
+
+/** What the Projects route answers: the full cards to a module admin, the narrow ones to everyone else. */
+export type DashboardPayload = BasDashboard | NarrowBasDashboard;
+export type DashboardCard = DashboardProject | NarrowDashboardProject;
 
 export interface PointHealthRow {
   pointId: string;
@@ -354,6 +493,23 @@ export interface VanishedPoint {
   lastReadingAt: string | null;
 }
 
+/**
+ * A collected point whose history stopped, or is empty, at the station
+ * (2026-12-07). Listed by name under "N points stopped at the station",
+ * because the fix - restart the trend, or delete the history - is on the
+ * station and needs the name.
+ */
+export interface StoppedPoint {
+  pointId: string;
+  pointName: string;
+  siteName: string;
+  stationName: string;
+  /** `stopped`: it has readings and they ended. `empty`: it never had one. */
+  kind: "stopped" | "empty";
+  /** ISO 8601 UTC of its newest reading; `null` for an empty history. */
+  since: string | null;
+}
+
 export interface IngestRunRow {
   runId: string;
   startedAt: string;
@@ -365,6 +521,11 @@ export interface IngestRunRow {
   collectorHost: string | null;
   /** How many errors the run recorded. The payloads themselves stay in the row. */
   errorCount: number;
+  /**
+   * The station the run was for (2026-11-20: a via-parent station has runs of
+   * its own), or null for a pass refused before it reached any station.
+   */
+  stationName: string | null;
 }
 
 /** One bar of the "records written per collector run" chart. */
@@ -432,6 +593,22 @@ export interface StationOption {
   /** display_name falling back to the Niagara name, as the pickers show it. */
   name: string;
   siteName: string;
+  /**
+   * Tree order (2026-11-20). The list arrives ordered by orderStationTree:
+   * each station, then the stations whose history it imports. `depth` is the
+   * indent; `parentName` the station above it in this list, or null.
+   */
+  parentStationId: string | null;
+  /** connection_mode = 'via_parent': read through its parent, never connected to. */
+  viaParent: boolean;
+  depth: number;
+  parentName: string | null;
+  /**
+   * This station's OWN newest collector run - a via-parent station has run
+   * rows of its own since the collector reads it through its parent. Null
+   * when the collector has never recorded one for it.
+   */
+  lastPass: { status: string; at: string } | null;
 }
 
 /**
@@ -514,6 +691,12 @@ export interface CollectionHealth {
    */
   vanished: VanishedPoint[];
   /**
+   * Every collected point in scope whose history stopped, or is empty, at
+   * the station (2026-12-07). Hidden automatically, so absent from the
+   * per-point table; named here.
+   */
+  stopped: StoppedPoint[];
+  /**
    * The value-plausibility check (2026-09-28): which points in scope were
    * judged, which were not and why, and every point whose value has stopped
    * changing, by name. Always present; an empty `flat` list is a claim the
@@ -531,12 +714,83 @@ export interface CollectionHealth {
    * what lets the empty state say *when* it last ran instead.
    *
    * `null` means it has genuinely never run against this database.
+   *
+   * Scoped like the run list, with one difference (2026-11-19): under a
+   * filter it counts only runs attributed to a station in the selection.
+   * A run with no station - a pass refused before it reached any - is
+   * estate-wide and is listed under every filter, but it is not "the most
+   * recent run" of any one building. Counting it as one made a project whose
+   * station had never been collected read "The most recent one was 18
+   * September": a refused pass from the office PC's first weeks, copied into
+   * Azure by the migration, standing in for a run that did not exist.
    */
   newestRunAt: string | null;
+
+  /**
+   * Is the collector completing passes at all? NEVER narrowed by the filter.
+   * See CollectorPass and the banner it drives.
+   */
+  collectorPass: CollectorPass;
 
   runRecords: RunRecordPoint[];
   longestRunGap: RunGap | null;
   dataGaps: DataGapRow[];
+}
+
+/**
+ * How often the collector runs a pass: POLL_INTERVAL_S=900 in the collector
+ * host's .env (phb-bas). Not configurable from here, so not read from
+ * anywhere - if the collector's cadence changes, this changes with it.
+ */
+export const COLLECTOR_POLL_INTERVAL_MINUTES = 15;
+
+/**
+ * Missed passes before Collection Health says the collector has stopped
+ * completing them. Two: one late pass is a slow station or a reboot; two is a
+ * pattern, and at 30 minutes it is still far inside the shortest roll horizon
+ * a station has shown, so the banner arrives while nothing is lost yet.
+ */
+export const COLLECTOR_SILENCE_POLLS = 2;
+
+/**
+ * The collector's ROLL_SAFETY_FACTOR (phb-bas, collector/config.py, default
+ * 4): the history a point must hold, in polls, before one missed run can
+ * lose records. A horizon under this many polls is `short_horizon` in
+ * bas_v_collection_health (2026-11-20), whose SQL carries the product as a
+ * literal; tests/bas-views.test.ts holds the two to each other.
+ */
+export const ROLL_SAFETY_FACTOR = 4;
+/** Four 15-minute polls: 3,600 s. Below it a horizon is short. */
+export const SHORT_HORIZON_S = COLLECTOR_POLL_INTERVAL_MINUTES * 60 * ROLL_SAFETY_FACTOR;
+
+/**
+ * The facts behind the collector-silence banner (2026-11-19).
+ *
+ * From 6 to 19 November 2026 every collector pass died partway through on a
+ * refused database write. Readings kept arriving for the points ahead of the
+ * failing one, so "minutes since newest reading" stayed green, the run rows
+ * the passes opened sat at `running`, and nothing on this screen said the
+ * collector had not finished a pass in thirteen days. A finished pass is the
+ * one thing a dying collector cannot fake.
+ *
+ * Read across everything the viewer is entitled to and NEVER narrowed by the
+ * project, building or JACE filter: the collector is one process for every
+ * building, and a banner that vanished when somebody filtered to a building
+ * whose last run happened to be recent would be the filter-hides-the-outage
+ * trap in a new place.
+ */
+export interface CollectorPass {
+  /** finished_at of the newest run whose status is ok or partial. */
+  lastCompletedAt: string | null;
+  /** Minutes from that to observedAt, by the database's clock. */
+  minutesSinceCompleted: number | null;
+  /**
+   * Active stations the collector collects: those it connects to directly,
+   * and since 2026-11-20 those it reads through a parent (via_parent with a
+   * parent chosen). Zero means there is nothing for it to collect, and the
+   * banner says nothing.
+   */
+  collectableStations: number;
 }
 
 // ---------------------------------------------------------------- B4
@@ -564,6 +818,18 @@ export interface PointOption {
    * kind.
    */
   states: BooleanStates | null;
+  /**
+   * The station and the equipment the point is on (2026-11-20). The picker
+   * groups the Point list by equipment and offers the equipment as a
+   * multi-select with its type; a line's legend names the station when the
+   * chart's lines come from more than one.
+   */
+  stationId: string;
+  stationName: string;
+  equipmentId: string | null;
+  equipmentName: string | null;
+  /** The equipment's type as the vocabulary names it ("VAV Box"), or its key; null with no type or no equipment. */
+  equipmentType: string | null;
 }
 
 /**
@@ -698,6 +964,8 @@ export interface TrendGap {
   fromMs: number;
   toMs: number;
   hours: number;
+  /** Nothing has arrived since `fromMs`: the break runs to the end of the range and is still open. */
+  ongoing?: boolean;
 }
 
 export interface PointStats {
@@ -771,6 +1039,11 @@ export interface PointExplorer {
   stats: PointStats;
   pointExtent: PointExtent;
   trend: TrendPoint[];
+  /**
+   * The breaks drawn as bands on the chart: `breaks.breaks`, by the
+   * definition in interval.ts. Kept under its old name because the chart
+   * and its tests read it.
+   */
   trendGaps: TrendGap[];
   /**
    * Whether `trend` is every reading or one point per bucket. Said out loud on
@@ -778,6 +1051,90 @@ export interface PointExplorer {
    */
   sampling: TrendSampling;
   dataGaps: DataGapRow[];
+
+  /**
+   * How often this point is expected to report, and where that came from
+   * (2026-11-20): Workbench's interval, else the spacing measured over the
+   * range, else the scheduler's stored measurement, else none. Decides what a
+   * break is. lib/modules/bas/interval.ts.
+   */
+  expectedInterval: ExpectedInterval;
+  /** Every break in the range by that rule: the count, the longest, the share missing, the list. */
+  breaks: BreaksSummary;
+  /**
+   * The point's history horizon from bas_v_collection_health - the same row
+   * Collection Health shows - for the Data health tile. Null when no point is
+   * selected.
+   */
+  history: PointHistory | null;
+  /**
+   * The lowest or highest reading in the range is outside what the point's
+   * kind of quantity can physically read (the reports' Data Health table).
+   * Null when it is inside, or when the role and unit have no range.
+   */
+  outOfRange: OutOfRange | null;
+  /**
+   * The other lines on the chart (2026-11-20, multi-line), in the order asked
+   * for: up to five beside the point, from any building the viewer may see.
+   * The point itself is the first line and is everything above.
+   */
+  comparisons: PointComparison[];
+  /** Why a line asked for is not drawn - unavailable, or needing a third axis. One sentence each. */
+  comparisonNotes: string[];
+  /**
+   * The point asked for is a dead copy the platform hid (2026-11-23): no
+   * point is loaded, and the screen says what it reads and links to the
+   * live one. Null otherwise - a point a person hid is still refused with
+   * HIDDEN_POINT_MESSAGE.
+   */
+  hiddenDuplicate: HiddenDuplicateNote | null;
+}
+
+/** "Hidden automatically: reads a constant 0; the live reading is <link>." */
+export interface HiddenDuplicateNote {
+  pointId: string;
+  pointName: string;
+  stationName: string;
+  unit: string | null;
+  /** The value it reads, as stored text (`0`, `70.5`, `false`); null if it has no readings in the window. */
+  value: string | null;
+  /** True when every reading in the window is that value; false when 99% or more is. */
+  constant: boolean;
+  /** Share of its readings that are `value`, 0-1. */
+  share: number | null;
+  live: DuplicateOfPoint & { siteId: string };
+}
+
+/** One point's history horizon, as the Data health tile shows it. */
+export interface PointHistory {
+  risk: RollRisk;
+  horizon: PointHorizon;
+}
+
+export interface OutOfRange {
+  /** "a room or return air temperature" */
+  label: string;
+  min: number;
+  max: number;
+  lowest: number | null;
+  highest: number | null;
+}
+
+/**
+ * Another line on the chart (2026-11-20): a point over the same range, loaded
+ * through the same function as the first. It shares the left axis only with
+ * the same quantity - the same recorded unit, or the same two state words -
+ * and is on the right axis otherwise; a line that would need a third axis is
+ * not drawn (lib/modules/bas/chart-lines.ts).
+ */
+export interface PointComparison {
+  point: PointOption;
+  trend: TrendPoint[];
+  sampling: TrendSampling;
+  stats: Pick<PointStats, "readings" | "average" | "minimum" | "maximum" | "latest" | "latestAt">;
+  expectedInterval: ExpectedInterval;
+  /** Which axis it is drawn against. `left` is the first point's. */
+  axis: AxisSide;
 }
 
 // ------------------------------------------------- the readings table (B4)
@@ -902,6 +1259,8 @@ export interface StationActivity {
 
 export interface SettingsStation {
   stationId: string;
+  /** An active point with an occupancy role is trended on this station (Reports, Phase 2). */
+  hasOccupancyPoint: boolean;
   /** Exactly as Niagara spells it. Never normalised - it is in every oBIX URL. */
   niagaraStationName: string;
   /** What a person calls it. Null means nobody has, and the UI shows the Niagara name. */
@@ -923,6 +1282,41 @@ export interface SettingsStation {
   isActive: boolean;
   activePoints: number;
   totalPoints: number;
+  /**
+   * Collected points whose role and equipment the automatic assignment pass
+   * wrote (assignment_source 'auto', 2026-11-19).
+   */
+  autoAssigned: number;
+  /** Collected points with no role: pointNeedsDecision, counted in SQL. */
+  needDecision: number;
+  /**
+   * Collected points the platform hid as dead copies of a live point on
+   * another station of the building (hidden_reason 'duplicate_copy',
+   * 2026-11-23). Not the points a person hid.
+   */
+  hiddenDuplicates: number;
+  /**
+   * Collected points the platform hid because their history stopped, or is
+   * empty, at the station (hidden_reason 'stopped_at_station' /
+   * 'empty_at_station', 2026-12-07). Not the points a person hid.
+   */
+  hiddenStopped: number;
+  /**
+   * Pairs of points the renamed-history rule proposes on this station
+   * (2026-12-02, lib/modules/bas/renamed-points.ts): one no longer reported,
+   * one first seen after it with the same name or the same equipment and
+   * role. "N points look renamed" opens the list; nothing merges without a
+   * person.
+   */
+  renamedPairs: number;
+  /**
+   * The history capacity assumed for this station's points whose own
+   * capacity is not entered (2026-11-20). 500, Niagara's default, unless a
+   * person changed it here.
+   */
+  assumedCapacity: number;
+  /** Collected points whose history size cannot be worked out (roll_horizon_unknown). */
+  historyUnknown: number;
   lastSeenAt: string | null;
   /** True when this station has a credential row. Never the credential itself. */
   hasCredential: boolean;
@@ -930,11 +1324,96 @@ export interface SettingsStation {
   activity: StationActivity;
 }
 
+/** Who decided a point's role and equipment (bas_points.assignment_source). Null: nobody yet. */
+export type AssignmentSource = "auto" | "manual";
+
+export function isAssignmentSource(value: string | null): value is AssignmentSource {
+  return value === "auto" || value === "manual";
+}
+
+/**
+ * Who last decided a point's visibility (2026-11-23): 'auto' the duplicate
+ * step, 'manual' a person, null nobody (shown by default). Same two words as
+ * AssignmentSource, a separate column: a person who set a role has not
+ * thereby decided whether the point is shown.
+ */
+export type HiddenSource = AssignmentSource;
+
+/** The live point a hidden copy reads (2026-11-23). */
+export interface DuplicateOfPoint {
+  pointId: string;
+  /** Its decoded Niagara name: what the station calls it. */
+  name: string;
+  stationId: string;
+  stationName: string;
+}
+
+/**
+ * A point waiting for a person (2026-11-19): collected, and no role -
+ * whoever touched it last. The automatic pass has done what the names allow,
+ * and a role-less point is judged by nothing but whether it reports. A
+ * deliberate "no role" is the vocabulary's own `unclassified` ("reviewed, not
+ * mappable"), which is a role; clearing a role means "nobody has looked".
+ * The SQL counts on Settings -> General and in the report's Point Inventory
+ * use the same predicate: `is_active AND point_role IS NULL`.
+ */
+export function pointNeedsDecision(point: { collected: boolean; pointRole: string | null }): boolean {
+  return point.collected && point.pointRole === null;
+}
+
+/** What one station's automatic assignment did (lib/modules/bas/auto-assign.ts). */
+export type StationAssignmentOutcome =
+  /** No collected point that a person has not classified is missing a half. */
+  | "nothing_to_assign"
+  /** There were candidates, and nothing high-confidence to write for them. */
+  | "no_change"
+  | "assigned";
+
+export interface StationAssignment {
+  stationId: string;
+  stationName: string;
+  outcome: StationAssignmentOutcome;
+  /** Collected points not set by a person and missing a half, before the pass. */
+  candidates: number;
+  /** Points with at least one half written. */
+  pointsAssigned: number;
+  roleAssigned: number;
+  equipmentAttached: number;
+  /** Names of the equipment created, as written. */
+  equipmentCreated: string[];
+  /** Collected points on the station with no role, after the pass. */
+  needDecision: number;
+  /**
+   * The duplicate-copy step (2026-11-23): dead copies it hid, and former
+   * copies it showed again because they vary. From the scheduler, the points
+   * ON this station; from "Run assignment now", everything the press changed,
+   * which for a via-parent station is its parent's copies of its points.
+   */
+  duplicatesHidden: number;
+  duplicatesShown: number;
+  /**
+   * The stopped-at-the-station step (2026-12-07): points on this station it
+   * hid because their history stopped or is empty at the station, and points
+   * it showed again because a new reading arrived.
+   */
+  stoppedHidden: number;
+  stoppedShown: number;
+}
+
+/** One weekday's occupied hours, HH:MM in the building's zone (Reports, Phase 2). */
+export interface OccupancyDay {
+  weekday: number;
+  start: string;
+  end: string;
+}
+
 export interface SettingsBuilding {
   siteId: string;
   name: string;
   timezone: string;
   address: string | null;
+  /** The manual occupied hours, the report engine's fallback when no occupancy point is trended. */
+  occupancy: OccupancyDay[];
   stations: SettingsStation[];
 }
 
@@ -1178,11 +1657,13 @@ export interface SettingsPoint {
   unit: string | null;
   /**
    * What a name pattern would classify this point as (B8.5), or null when no
-   * pattern is confident. NEVER applied by the platform: a suggestion is a
-   * sentence on the row until a person clicks it, and `Temp1`-`Temp3` on the
-   * lab station must carry null here forever unless someone says otherwise.
-   * Only the missing half is suggested - a point that already has a role gets
-   * no role suggestion. See lib/modules/bas/suggestions.ts.
+   * pattern is confident. Never applied by READING it. Since 2026-11-19 the
+   * automatic assignment pass (lib/modules/bas/auto-assign.ts) applies a HIGH
+   * one to a point no person has set; a medium one is a sentence on the row
+   * until a person clicks it. `Temp1`-`Temp3` on the lab station carry null
+   * here, so nothing ever applies anything to them. Only the missing half is
+   * suggested - a point that already has a role gets no role suggestion. See
+   * lib/modules/bas/suggestions.ts.
    */
   suggestion: PointSuggestion | null;
   /**
@@ -1204,6 +1685,12 @@ export interface SettingsPoint {
    * no building has no view row and reads unknown.
    */
   horizon: PointHorizon;
+  /**
+   * roll_risk from the same view row (2026-11-20), null with no row. The
+   * Projects card's "history size unknown" link lands on this list filtered
+   * to `roll_horizon_unknown`, the card's own predicate.
+   */
+  rollRisk: RollRisk | null;
   lastRecordAt: string | null;
   /** is_visible. Editable since B8.3, and NEVER filtered on here. */
   visible: boolean;
@@ -1214,6 +1701,28 @@ export interface SettingsPoint {
    * fine.
    */
   plausibility: PointPlausibility;
+  /**
+   * Who decided the role and equipment (2026-11-19): 'auto' the assignment
+   * pass, 'manual' a person, null nobody yet. The pass never writes a
+   * 'manual' point.
+   */
+  assignmentSource: AssignmentSource | null;
+  /** pointNeedsDecision: collected and no role. */
+  needsDecision: boolean;
+  /**
+   * Who last decided `visible` (2026-11-23): 'auto' the duplicate step,
+   * 'manual' a person, null nobody. Unhide on the list makes it 'manual'.
+   */
+  hiddenSource: HiddenSource | null;
+  /**
+   * Why the platform has it hidden, while it does: a dead copy, or a history
+   * that stopped or is empty at the station (2026-12-07). Else null.
+   */
+  hiddenReason: "duplicate_copy" | "stopped_at_station" | "empty_at_station" | null;
+  /** ISO 8601 UTC of the newest reading a stopped point was hidden on; else null. */
+  stoppedSince: string | null;
+  /** The live point it is a copy of, while hiddenReason says so. */
+  duplicateOf: DuplicateOfPoint | null;
 }
 
 /**
@@ -1247,6 +1756,16 @@ export interface StationPointsList {
   siteId: string | null;
   points: SettingsPoint[];
   pointsAccountedFor: PointCounts;
+  /**
+   * The units the station's point names imply, for "Create N pieces of
+   * equipment from name prefixes" (2026-11-19). Each row holds only points
+   * that are collected and have no equipment; a station attached to no
+   * building gets none, because equipment lives on a building. Computed on
+   * the read, written by nothing until a person confirms the preview.
+   * Optional in the type so a list built by hand in a test can leave it out;
+   * the service always sends it.
+   */
+  equipmentFromNames?: NamePrefixGroup[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1363,11 +1882,35 @@ export interface BulkClassifyResult {
 }
 
 /**
+ * What "Create N pieces of equipment from name prefixes" did (2026-11-19).
+ * `pointsUnchanged`: points that had equipment by the time the transaction
+ * ran, and were left as they were.
+ */
+export interface EquipmentFromNamesResult {
+  created: number;
+  matched: number;
+  pointsAttached: number;
+  pointsUnchanged: number;
+}
+
+/** What "Apply all high-confidence suggestions" did (2026-11-19). */
+export interface ApplySuggestionsResult extends BulkClassifyResult {
+  equipmentCreated: number;
+}
+
+/**
  * What a name pattern proposes for one point (B8.5). Either half may be null
  * when the point already has that half, or the pattern only speaks to one.
  * `equipmentId` is set when equipment of that name already exists on the
  * building; null with a name means accepting it creates the equipment first.
  */
+/**
+ * How sure a suggestion is (2026-11-19). `high`: eligible for "Apply all
+ * high-confidence suggestions". `medium`: shown on its row, applied by that
+ * row's button only. There is no `low` - a guess is no suggestion at all.
+ */
+export type SuggestionLevel = "high" | "medium";
+
 export interface PointSuggestion {
   role: string | null;
   roleName: string | null;
@@ -1379,6 +1922,7 @@ export interface PointSuggestion {
   pattern: string;
   /** What "confident" means for this pattern, in one sentence. */
   confidence: string;
+  level: SuggestionLevel;
 }
 
 /** RED is the list holding fewer points than the database says the station has. */

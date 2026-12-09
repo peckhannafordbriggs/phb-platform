@@ -127,8 +127,10 @@ describe("the count beside the heading", () => {
   });
 
   it("counts the rows listed, and names the hidden ones beside it, while the totals hold", async () => {
+    // fanCmd: data_lost, so hiding it hides an at-risk row. (The fixture's
+    // unknown point is no longer at risk since 2026-11-20.)
     await testDb.basPoint.update({
-      where: { pointId: fixture.unknown },
+      where: { pointId: fixture.fanCmd },
       data: { isVisible: false },
     });
     const health = await getCollectionHealth(viewer, {});
@@ -150,7 +152,7 @@ describe("the figures do not follow the viewport", () => {
     // The service's numbers, over every active point in the view.
     expect(health.totals.activePoints).toBe(7 + EXTRA);
     const atRiskInDatabase = await viewCount(
-      "is_active AND roll_risk IN ('at_risk','data_lost','never_collected','roll_horizon_unknown')",
+      "is_active AND roll_risk IN ('at_risk','data_lost','short_horizon','never_collected')",
     );
     expect(atRiskInDatabase).toBeGreaterThan(7); // the nineteen extras, plus the fixture's
     expect(health.totals.pointsAtRisk).toBe(atRiskInDatabase);
@@ -204,16 +206,18 @@ describe("the container", () => {
       path.join(process.cwd(), "app", "(modules)", "bas", "collection-health.tsx"),
       "utf8",
     );
-    // Three scrolling tables, one pattern: a max-h-72 overflow-auto box with a
-    // sticky thead. Count the boxes and the sticky headers; both are three.
+    // Four scrolling tables, one pattern: a max-h-72 overflow-auto box with a
+    // sticky thead. Count the boxes and the sticky headers; both are four -
+    // the Stations table (2026-11-20, each station's own last pass) joined
+    // the per-point, collector-runs and data-gaps tables.
     // Since 2026-09-29 the collector runs table uses the same seven-row
     // height as the other two, and tests/bas-quiet-ui.test.tsx holds the
     // Point Explorer, Settings and Analyze tables to the same box.
     const boxes = source.match(/className="max-h-\d+ overflow-auto"/g) ?? [];
-    expect(boxes).toHaveLength(3);
+    expect(boxes).toHaveLength(4);
     const sticky = source.match(/<thead className="sticky top-0[^"]*bg-\[var\(--surface\)\]/g) ?? [];
-    expect(sticky).toHaveLength(3);
+    expect(sticky).toHaveLength(4);
     // And every one of them uses the seven-row height the gaps table settled on.
-    expect(source.match(/max-h-72 overflow-auto/g)).toHaveLength(3);
+    expect(source.match(/max-h-72 overflow-auto/g)).toHaveLength(4);
   });
 });

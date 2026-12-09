@@ -5,6 +5,7 @@ import type {
   MailAddress,
   MoveResult,
 } from "@/lib/modules/change-orders/mail/types";
+import type { ReplySettlement } from "@/lib/modules/change-orders/review-lifecycle/rules";
 import { ApiError } from "./mailbox-client";
 
 /**
@@ -39,6 +40,12 @@ export interface LockState {
 export interface DraftResult {
   draft: DraftForEdit;
   lock: LockState;
+  /**
+   * Set when the draft was started from a Needs Review note: whether sending
+   * it will move the note to Trash as `replied`. Absent on the other routes
+   * that answer with a draft.
+   */
+  reviewNote?: { noteId: string; marksRepliedOnSend: boolean } | null;
 }
 
 export interface SendResult {
@@ -46,11 +53,21 @@ export interface SendResult {
   subject: string | null;
   to: MailAddress[];
   cc: MailAddress[];
+  /**
+   * What happened to the Needs Review note the draft was started from, or
+   * null when no note started it. The message has gone either way.
+   */
+  reviewNote: ReplySettlement | null;
 }
 
 const BASE = "/api/modules/change-orders/drafts";
 
-async function request<T>(
+/**
+ * The write half of the envelope, shared with review-client.ts for its one
+ * write (Trash / Done / Restore), so both read `{ data }` / `{ error }` and
+ * raise ApiError the same way.
+ */
+export async function request<T>(
   path: string,
   init: RequestInit & { method: string },
 ): Promise<T> {
@@ -189,10 +206,15 @@ const MESSAGES = "/api/modules/change-orders/messages";
 export function createDerivedDraft(
   messageId: string,
   mode: DerivedDraftMode,
+  options: { reviewNoteId?: string } = {},
 ): Promise<DraftResult> {
   return request(`${MESSAGES}/${encodeURIComponent(messageId)}/respond`, {
     method: "POST",
-    ...json({ mode }),
+    ...json(
+      options.reviewNoteId === undefined
+        ? { mode }
+        : { mode, reviewNoteId: options.reviewNoteId },
+    ),
   });
 }
 

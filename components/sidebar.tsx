@@ -113,13 +113,26 @@ export function Sidebar({
             label="Employees"
             active={
               pathname === "/admin" ||
-              (pathname.startsWith("/admin/") && !pathname.startsWith("/admin/audit"))
+              (pathname.startsWith("/admin/") &&
+                !pathname.startsWith("/admin/audit") &&
+                !pathname.startsWith("/admin/usage") &&
+                !pathname.startsWith("/admin/alerts"))
             }
           />
           <SidebarLink
             href="/admin/audit"
             label="Audit log"
             active={pathname.startsWith("/admin/audit")}
+          />
+          <SidebarLink
+            href="/admin/usage"
+            label="Usage"
+            active={pathname.startsWith("/admin/usage")}
+          />
+          <SidebarLink
+            href="/admin/alerts"
+            label="Alerts"
+            active={pathname.startsWith("/admin/alerts")}
           />
         </div>
       )}

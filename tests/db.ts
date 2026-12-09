@@ -20,6 +20,32 @@ export const testDb = new PrismaClient({
 // TRUNCATE does not fire row-level triggers, so the audit append-only trigger
 // does not block cleanup.
 const TABLES = [
+  "ai_usage_events",
+  "kb_answer_reports",
+  "kb_question_sources",
+  "kb_questions",
+  "kb_conversations",
+  "kb_chunks",
+  "kb_documents",
+  "kb_projects",
+  "kb_source_checks",
+  "kb_sync_runs",
+  // Reports (Phase 1). All of them reference employees, so TRUNCATE employees
+  // CASCADE would empty them anyway - including the shared library, whose
+  // seeded rows a test therefore re-installs with seedBasReportLibrary.
+  // Saved Analyze chats (2026-12-07). Messages go with their chat.
+  "bas_analyze_messages",
+  "bas_analyze_chats",
+  "bas_trend_summaries",
+  "bas_report_deliveries",
+  "bas_report_findings",
+  "bas_report_runs",
+  "bas_report_recipients",
+  "bas_report_questions",
+  "bas_report_definitions",
+  "bas_personal_questions",
+  "bas_library_questions",
+  "bas_site_occupancy",
   "fp_equipment",
   "fp_projects",
   "cip_run_transcripts",
@@ -32,6 +58,9 @@ const TABLES = [
   "cip_projects",
   "cip_skill_syncs",
   "cip_skills",
+  // Needs Review lifecycle (2026-12-01).
+  "co_review_reply_drafts",
+  "co_review_note_states",
   "audit_events",
   "module_grants",
   "employees",

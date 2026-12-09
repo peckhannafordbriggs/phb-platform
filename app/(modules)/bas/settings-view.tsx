@@ -22,17 +22,25 @@ import {
   deleteProject,
   deleteStation,
   describeActivity,
+  describeAssignmentCounts,
+  describeAssignmentResult,
+  describeHiddenDuplicates,
+  describeHiddenStopped,
   describeLogin,
   describeReach,
+  describeThroughParent,
   fetchBasSettings,
   formatTimestamp,
+  runAssignmentNow,
   setStationCredential,
+  setBuildingOccupancy,
   updateBuilding,
   updateProject,
   updateStation,
 } from "./health-client";
 import {
   CRED_PARAM,
+  HISTORY_UNKNOWN,
   MODE_PARAM,
   SEARCH_PARAM,
   STATE_PARAM,
@@ -40,8 +48,14 @@ import {
   settingsQuery,
   withFilter,
 } from "./filters";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { Button, Dropdown, INPUT, SearchBar } from "@/components/ui";
+import { ToneBadge } from "./collection-health";
 import { TONE_INK, TONE_STYLE } from "./tone";
-import { StationPoints } from "./settings-points";
+import { NO_POINT_FILTERS, StationPoints } from "./settings-points";
+import { NIAGARA_DEFAULT_CAPACITY } from "@/lib/modules/bas/constants";
+import { describeRenamedPairs } from "@/lib/modules/bas/renamed-points";
+import { RenamedPointsPanel } from "./settings-points-renamed";
 // Re-exported so the tests that render the list statically keep one import path.
 export { PointsTable } from "./settings-points";
 
@@ -184,7 +198,7 @@ export function BasSettings() {
     <div className="space-y-6">
       {error !== null && (
         <p
-          className="rounded-md border p-4 text-sm"
+          className="rounded-[var(--radius-row)] border p-4 text-sm"
           style={TONE_STYLE.bad}
           role="alert"
         >
@@ -199,7 +213,7 @@ export function BasSettings() {
         it drew is everything there is.
       */}
       {mismatch && (
-        <p className="rounded-md border p-4 text-sm" style={TONE_STYLE.bad}>
+        <p className="rounded-[var(--radius-row)] border p-4 text-sm" style={TONE_STYLE.bad}>
           This tree shows {rendered} of the {matched} stations that match, so{" "}
           {matched - rendered} could not be placed in the hierarchy and are not
           on this screen. Report this - a station missing from Settings may
@@ -221,13 +235,10 @@ export function BasSettings() {
 
       {tree.unassignedStations.length > 0 && (
         <section>
+          {/* The heading says what the sentence under it used to (2026-12-07). */}
           <h2 className="text-sm font-medium text-[var(--foreground)]">
-            Discovered, unassigned
+            Discovered stations with no building
           </h2>
-          <p className="mt-1 text-sm text-[var(--muted)]">
-            Collecting, but attached to no building. Almost certainly JACEs
-            linked in Workbench that nobody has labelled here yet.
-          </p>
           <ul className="mt-3 space-y-2">
             {tree.unassignedStations.map((station) => (
               <li key={station.stationId}>
@@ -246,7 +257,7 @@ export function BasSettings() {
       <NewProject orgs={tree.orgs} busy={busy} run={run} />
 
       {tree.projects.length === 0 ? (
-        <p className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-6 text-sm text-[var(--muted)]">
+        <p className="card p-6 text-sm text-[var(--muted)]">
           {filtered
             ? "Nothing matches. Clear the search or the filters."
             : "No projects yet. Create one above to add a building under it."}
@@ -288,10 +299,8 @@ type Run = (action: () => Promise<unknown>) => Promise<boolean>;
 
 // --------------------------------------------------------------------- forms
 
-const FIELD =
-  "mt-1 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm";
-const BUTTON =
-  "rounded border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-50";
+/** The kit's input, with the gap under its label. Buttons are the kit's `Button` (2026-11-10). */
+const FIELD = `${INPUT} mt-1`;
 
 function Field({
   label,
@@ -303,7 +312,7 @@ function Field({
   hint?: string;
 }) {
   return (
-    <label className="block text-xs font-medium text-[var(--muted)]">
+    <label className="block text-[0.75rem] text-[var(--muted)]">
       {label}
       {children}
       {hint !== undefined && (
@@ -331,7 +340,7 @@ function NewProject({
   // form that cannot succeed.
   if (orgs.length === 0) {
     return (
-      <p className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-4 text-sm text-[var(--muted)]">
+      <p className="card p-4 text-sm text-[var(--muted)]">
         No organisation exists yet, so a project cannot be created. Organisations
         are not managed here - contact IT.
       </p>
@@ -340,15 +349,15 @@ function NewProject({
 
   if (!open) {
     return (
-      <button type="button" className={BUTTON} onClick={() => setOpen(true)}>
+      <Button size="sm"  onClick={() => setOpen(true)}>
         New project
-      </button>
+      </Button>
     );
   }
 
   return (
     <form
-      className="space-y-3 rounded-md border border-[var(--border)] bg-[var(--surface)] p-4"
+      className="space-y-3 rounded-[var(--radius-row)] border border-[var(--border)] bg-[var(--surface)] p-4"
       onSubmit={async (event) => {
         event.preventDefault();
         const ok = await run(() => createProject({ orgId, name }));
@@ -391,17 +400,15 @@ function NewProject({
       </Field>
 
       <div className="flex gap-2">
-        <button type="submit" className={BUTTON} disabled={busy}>
+        <Button type="submit"  disabled={busy}>
           Create
-        </button>
-        <button
-          type="button"
-          className={BUTTON}
+        </Button>
+        <Button size="sm"
           disabled={busy}
           onClick={() => setOpen(false)}
         >
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -440,7 +447,7 @@ function ProjectCard({
   );
 
   return (
-    <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-5">
+    <div className="card p-5">
       {editing ? (
         <form
           className="flex flex-wrap items-end gap-2"
@@ -461,12 +468,10 @@ function ProjectCard({
               />
             </Field>
           </div>
-          <button type="submit" className={BUTTON} disabled={busy}>
+          <Button type="submit"  disabled={busy}>
             Save
-          </button>
-          <button
-            type="button"
-            className={BUTTON}
+          </Button>
+          <Button size="sm"
             disabled={busy}
             onClick={() => {
               setName(project.name);
@@ -474,7 +479,7 @@ function ProjectCard({
             }}
           >
             Cancel
-          </button>
+          </Button>
         </form>
       ) : (
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -495,9 +500,9 @@ function ProjectCard({
               <h2 className="text-sm font-medium text-[var(--foreground)]">
                 <span
                   aria-hidden="true"
-                  className="mr-1.5 inline-block text-[var(--muted)]"
+                  className="mr-1.5 inline-block align-[-2px] text-[var(--muted)]"
                 >
-                  {expanded ? "\u25be" : "\u25b8"}
+                  {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 </span>
                 {project.name}
               </h2>
@@ -511,17 +516,13 @@ function ProjectCard({
             </button>
           </div>
           <div className="flex gap-2">
-            <button
-              type="button"
-              className={BUTTON}
+            <Button size="sm"
               disabled={busy}
               onClick={() => setEditing(true)}
             >
               Rename
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
+            </Button>
+            <Button size="sm"
               disabled={busy}
               onClick={() => void run(() => deleteProject(project.projectId))}
               // No confirmation dialog. The server refuses to delete a project
@@ -535,7 +536,7 @@ function ProjectCard({
               }
             >
               Delete
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -578,14 +579,12 @@ function ProjectCard({
             }}
           />
         ) : (
-          <button
-            type="button"
-            className={BUTTON}
+          <Button size="sm"
             disabled={busy}
             onClick={() => setAddingBuilding(true)}
           >
             Add building
-          </button>
+          </Button>
         )}
       </div>
     </div>
@@ -604,6 +603,7 @@ function BuildingRow({
   run: Run;
 }) {
   const [editing, setEditing] = useState(false);
+  const [editingHours, setEditingHours] = useState(false);
   const [addingStation, setAddingStation] = useState(false);
 
   if (editing) {
@@ -635,26 +635,50 @@ function BuildingRow({
             {building.timezone}
             {building.address !== null && ` · ${building.address}`}
           </p>
+          {/*
+            The occupied hours (Reports, Phase 2): what a report falls back to
+            when no station on the building trends an occupancy point. Said
+            plainly when there are none, because a report of this building
+            then judges comfort and schedules against nothing.
+          */}
+          <p className="mt-0.5 text-xs text-[var(--muted)]">
+            Occupied hours: {describeOccupancyDays(building.occupancy)}
+          </p>
         </div>
         <div className="flex gap-2">
-          <button
-            type="button"
-            className={BUTTON}
+          <Button size="sm"
             disabled={busy}
             onClick={() => setEditing(true)}
           >
             Edit
-          </button>
-          <button
-            type="button"
-            className={BUTTON}
+          </Button>
+          <Button size="sm"
+            disabled={busy}
+            onClick={() => setEditingHours((v) => !v)}
+          >
+            Occupied hours
+          </Button>
+          <Button size="sm"
             disabled={busy}
             onClick={() => void run(() => deleteBuilding(building.siteId))}
           >
             Delete
-          </button>
+          </Button>
         </div>
       </div>
+
+      {editingHours && (
+        <OccupancyForm
+          initial={building.occupancy}
+          busy={busy}
+          onCancel={() => setEditingHours(false)}
+          onSubmit={async (days) => {
+            const ok = await run(() => setBuildingOccupancy(building.siteId, days));
+            if (ok) setEditingHours(false);
+            return ok;
+          }}
+        />
+      )}
 
       {building.stations.length === 0 ? (
         <p className="mt-3 text-sm text-[var(--muted)]">
@@ -696,7 +720,9 @@ function BuildingRow({
                     values.connectionMode === "via_parent"
                       ? values.parentStationId
                       : null,
-                  tlsSha256: values.tlsSha256 || null,
+                  // Never for a via-parent station: the parent's pin covers it.
+                  tlsSha256:
+                    values.connectionMode === "direct" ? values.tlsSha256 || null : null,
                 }),
               );
               if (ok) setAddingStation(false);
@@ -704,14 +730,12 @@ function BuildingRow({
             }}
           />
         ) : (
-          <button
-            type="button"
-            className={BUTTON}
+          <Button size="sm"
             disabled={busy}
             onClick={() => setAddingStation(true)}
           >
             Register a station
-          </button>
+          </Button>
         )}
       </div>
     </>
@@ -743,7 +767,7 @@ function BuildingForm({
 
   return (
     <form
-      className="space-y-3 rounded border border-[var(--border)] p-4"
+      className="space-y-3 rounded-[var(--radius-row)] border border-[var(--border)] bg-[var(--surface)] p-4"
       onSubmit={(event) => {
         event.preventDefault();
         void onSubmit(values);
@@ -795,17 +819,89 @@ function BuildingForm({
       </Field>
 
       <div className="flex gap-2">
-        <button type="submit" className={BUTTON} disabled={busy}>
+        <Button type="submit"  disabled={busy}>
           Save
-        </button>
-        <button
-          type="button"
-          className={BUTTON}
+        </Button>
+        <Button
           disabled={busy}
           onClick={onCancel}
         >
           Cancel
-        </button>
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+const WEEKDAYS: Array<{ n: number; label: string }> = [
+  { n: 1, label: "Mon" },
+  { n: 2, label: "Tue" },
+  { n: 3, label: "Wed" },
+  { n: 4, label: "Thu" },
+  { n: 5, label: "Fri" },
+  { n: 6, label: "Sat" },
+  { n: 7, label: "Sun" },
+];
+
+/** "Mon 08:00-18:00, Tue 08:00-18:00", or "none entered". */
+export function describeOccupancyDays(days: ReadonlyArray<{ weekday: number; start: string; end: string }>): string {
+  if (days.length === 0) return "none entered";
+  return [...days]
+    .sort((a, b) => a.weekday - b.weekday)
+    .map((d) => `${WEEKDAYS[d.weekday - 1]?.label ?? d.weekday} ${d.start}-${d.end}`)
+    .join(", ");
+}
+
+/**
+ * The occupied-hours form (Reports, Phase 2): a row per weekday, ticked
+ * when occupied, with the start and end in the building's zone. The whole
+ * week is saved at once.
+ */
+function OccupancyForm({
+  initial,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  initial: ReadonlyArray<{ weekday: number; start: string; end: string }>;
+  busy: boolean;
+  onSubmit: (days: Array<{ weekday: number; start: string; end: string }>) => Promise<boolean>;
+  onCancel: () => void;
+}) {
+  const [rows, setRows] = useState(() =>
+    WEEKDAYS.map((d) => {
+      const found = initial.find((i) => i.weekday === d.n);
+      return { weekday: d.n, on: found !== undefined, start: found?.start ?? "08:00", end: found?.end ?? "18:00" };
+    }),
+  );
+  const set = (weekday: number, patch: Partial<{ on: boolean; start: string; end: string }>) =>
+    setRows((current) => current.map((r) => (r.weekday === weekday ? { ...r, ...patch } : r)));
+
+  return (
+    <form
+      className="mt-3 space-y-2 rounded-[var(--radius-row)] border border-[var(--border)] bg-[var(--surface)] p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSubmit(rows.filter((r) => r.on).map((r) => ({ weekday: r.weekday, start: r.start, end: r.end })));
+      }}
+    >
+      <h4 className="text-sm font-medium text-[var(--foreground)]">Occupied hours</h4>
+      {/* How to type a time. What the hours are FOR was a sentence here until 2026-12-07; the report says which occupancy source it used. */}
+      <p className="text-xs text-[var(--muted)]">In the building&apos;s zone; 24:00 is the end of the day.</p>
+      {rows.map((r) => (
+        <div key={r.weekday} className="flex items-center gap-3 text-sm">
+          <label className="flex w-16 items-center gap-1.5">
+            <input type="checkbox" checked={r.on} onChange={(e) => set(r.weekday, { on: e.target.checked })} />
+            {WEEKDAYS[r.weekday - 1]?.label}
+          </label>
+          <input className={`${FIELD} mt-0 w-28`} value={r.start} disabled={!r.on} onChange={(e) => set(r.weekday, { start: e.target.value })} placeholder="08:00" />
+          <span className="text-[var(--muted)]">to</span>
+          <input className={`${FIELD} mt-0 w-28`} value={r.end} disabled={!r.on} onChange={(e) => set(r.weekday, { end: e.target.value })} placeholder="18:00" />
+        </div>
+      ))}
+      <div className="flex gap-2 pt-1">
+        <Button type="submit"  disabled={busy}>Save hours</Button>
+        <Button  disabled={busy} onClick={onCancel}>Cancel</Button>
       </div>
     </form>
   );
@@ -823,14 +919,72 @@ function StationRow({
   run: Run;
 }) {
   const [editing, setEditing] = useState(false);
-  const [showPoints, setShowPoints] = useState(false);
+  // What the last "Run assignment now" did, in words, until the next press.
+  const [assignment, setAssignment] = useState<string | null>(null);
   // The tree's search term, read from the URL like every other filter, so
   // the Points list under a station that matched on a point's name opens
   // narrowed to that term (B8.4).
-  const initialPointQuery = readSettingsFilters(useSearchParams()).q;
+  const urlFilters = readSettingsFilters(useSearchParams());
+  const initialPointQuery = urlFilters.q;
+  // Arrived from a "history size unknown" link (2026-11-20): a station with
+  // such points opens its list on them, and one without stays closed.
+  const historyLink = urlFilters.history === HISTORY_UNKNOWN && station.historyUnknown > 0;
+  const [showPoints, setShowPoints] = useState(historyLink);
+  // "N hidden as duplicate copies" opens the list on them (2026-11-23).
+  const [copiesLink, setCopiesLink] = useState(0);
+  // Which of the two automatic-hide lists the last such click asked for:
+  // duplicate copies, or histories stopped at the station (2026-12-07).
+  const [hiddenList, setHiddenList] = useState<"duplicate_copy" | "stopped">("duplicate_copy");
+  // "N points look renamed" opens the renamed pairs under this row
+  // (2026-12-02). The panel lives HERE, not in the Points list: a merge
+  // reloads the tree and can remount the list, and the panel and its notice
+  // must survive that.
+  const [showRenamed, setShowRenamed] = useState(false);
+  // Bumped after a merge or a dismissal, so an open Points list refetches.
+  const [renamedChanges, setRenamedChanges] = useState(0);
   const reach = describeReach(station);
   const activity = describeActivity(station.activity);
   const login = describeLogin(station);
+  // A via-parent station has no login, address or certificate of its own: the
+  // collector reads it on its parent's connection (2026-11-20). An unassigned
+  // one is a via-parent row with no parent yet - nothing of its own either.
+  const throughParent = station.reach !== "direct";
+
+  // An UNASSIGNED row keeps the full form: nobody has said yet how it is
+  // reached, and "direct" is one of the answers.
+  if (editing && station.reach === "via_parent") {
+    // Only the names and the parent. Everything else a via-parent station
+    // could carry - an address, a fingerprint, a login - is its parent's.
+    return (
+      <StationForm
+        title={`Edit ${station.niagaraStationName}`}
+        stations={tree.allStations}
+        excludeStationId={station.stationId}
+        busy={busy}
+        viaParentOnly
+        initial={{
+          niagaraStationName: station.niagaraStationName,
+          displayName: station.displayName ?? "",
+          connectionMode: "via_parent",
+          baseUrl: "",
+          parentStationId: station.parentStationId ?? "",
+          tlsSha256: "",
+        }}
+        onCancel={() => setEditing(false)}
+        onSubmit={async (values) => {
+          const ok = await run(() =>
+            updateStation(station.stationId, {
+              niagaraStationName: values.niagaraStationName,
+              displayName: values.displayName || null,
+              parentStationId: values.parentStationId,
+            }),
+          );
+          if (ok) setEditing(false);
+          return ok;
+        }}
+      />
+    );
+  }
 
   if (editing) {
     return (
@@ -860,7 +1014,10 @@ function StationRow({
                 values.connectionMode === "via_parent"
                   ? values.parentStationId
                   : null,
-              tlsSha256: values.tlsSha256 || null,
+              // A fingerprint typed and then hidden by switching to via parent
+              // is not sent: the parent's pin covers a via-parent station.
+              tlsSha256:
+                values.connectionMode === "direct" ? values.tlsSha256 || null : null,
             }),
           );
           if (ok) setEditing(false);
@@ -871,7 +1028,7 @@ function StationRow({
   }
 
   return (
-    <div className="rounded border border-[var(--border)] p-3">
+    <div className="rounded-[var(--radius-row)] border border-[var(--border)] bg-white p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           {/*
@@ -887,15 +1044,14 @@ function StationRow({
               {station.displayName}
             </span>
           )}
-          <span
-            className="rounded px-1.5 py-0.5 text-xs"
-            style={TONE_STYLE[reach.tone]}
-          >
-            {reach.label}
-          </span>
+          <ToneBadge tone={reach.tone}>{reach.label}</ToneBadge>
           {!station.isActive && (
             <span className="text-xs text-[var(--muted)]">inactive</span>
           )}
+          {/* Reports (Phase 2): which occupancy source a report of this building gets. */}
+          <span className="text-xs text-[var(--muted)]">
+            {station.hasOccupancyPoint ? "occupancy point trended" : "no occupancy point"}
+          </span>
         </div>
         <div className="flex gap-2">
           {/*
@@ -903,32 +1059,41 @@ function StationRow({
             is the tree's own direct count, so it is right before anything is
             fetched and a station that is never expanded costs nothing.
           */}
-          <button
-            type="button"
-            className={BUTTON}
-            aria-expanded={showPoints}
+          <Button size="sm"
+            ariaExpanded={showPoints}
             onClick={() => setShowPoints((open) => !open)}
           >
             {showPoints
               ? "Hide points"
               : `Points (${station.totalPoints})`}
-          </button>
-          <button
-            type="button"
-            className={BUTTON}
+          </Button>
+          {/*
+            The scheduler's automatic assignment pass, for this station, now
+            (2026-11-19). Same code as the pass; writes only what it would.
+          */}
+          <Button size="sm"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                setAssignment(null);
+                setAssignment(describeAssignmentResult(await runAssignmentNow(station.stationId)));
+              })
+            }
+          >
+            Run assignment now
+          </Button>
+          <Button size="sm"
             disabled={busy}
             onClick={() => setEditing(true)}
           >
             Edit
-          </button>
-          <button
-            type="button"
-            className={BUTTON}
+          </Button>
+          <Button size="sm"
             disabled={busy}
             onClick={() => void run(() => deleteStation(station.stationId))}
           >
             Delete
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -953,7 +1118,7 @@ function StationRow({
       */}
       {login !== null && (
         <p
-          className="mt-1 rounded border px-2 py-1 text-xs"
+          className="mt-1 rounded-[var(--radius-control)] border px-3 py-1.5 text-xs"
           style={{ ...TONE_STYLE[login.tone], color: TONE_INK[login.tone] }}
         >
           {login.label}
@@ -965,7 +1130,72 @@ function StationRow({
         {station.activePoints === 1 ? "point" : "points"}
         {station.totalPoints !== station.activePoints &&
           ` (${station.totalPoints} total)`}
-        {station.tlsSha256 !== null && (
+        {/* The automatic assignment (2026-11-19): what the pass wrote, what waits for a person. */}
+        {" · "}
+        {describeAssignmentCounts(station)}
+        {/* Dead copies the platform hid (2026-11-23); the Points list filters to them. */}
+        {station.hiddenDuplicates > 0 && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              className="underline decoration-dotted"
+              data-testid="bas-station-hidden-duplicates"
+              title="Points that read one value while the same measurement varies on another station of this building. Hidden automatically: still collected, left out of reports, Analyze and the stuck-value check. Click to list them, each with Unhide."
+              onClick={() => {
+                setHiddenList("duplicate_copy");
+                setCopiesLink((n) => n + 1);
+                setShowPoints(true);
+              }}
+            >
+              {describeHiddenDuplicates(station.hiddenDuplicates)}
+            </button>
+          </>
+        )}
+        {/* Histories stopped or empty at the station (2026-12-07); the Points list filters to them. */}
+        {station.hiddenStopped > 0 && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              className="underline decoration-dotted"
+              data-testid="bas-station-hidden-stopped"
+              title="Points whose history stopped recording, or is empty, on the station, while the station still answers for them. Nothing is being lost, so they are not counted at risk. Hidden automatically: still collected, left out of reports, Analyze and the stuck-value check, and shown again when a new reading arrives. Click to list them, each with Unhide."
+              onClick={() => {
+                setHiddenList("stopped");
+                setCopiesLink((n) => n + 1);
+                setShowPoints(true);
+              }}
+            >
+              {describeHiddenStopped(station.hiddenStopped)}
+            </button>
+          </>
+        )}
+        {/* Histories the station renamed (2026-12-02); the list opens under this row. */}
+        {station.renamedPairs > 0 && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              className="underline decoration-dotted"
+              data-testid="bas-station-renamed"
+              aria-expanded={showRenamed}
+              title="Points whose history the station renamed: the old name stopped, a new one started, and one sensor has two points. Click to list the pairs, each with Preview, Merge and Not the same point."
+              onClick={() => setShowRenamed((open) => !open)}
+            >
+              {describeRenamedPairs(station.renamedPairs)}
+            </button>
+          </>
+        )}
+        {station.historyUnknown > 0 && (
+          <>
+            {" · "}
+            <span data-testid="bas-station-history-unknown">
+              {station.historyUnknown} history size unknown
+            </span>
+          </>
+        )}
+        {!throughParent && station.tlsSha256 !== null && (
           <>
             {" · "}
             <span title={station.tlsSha256}>
@@ -980,26 +1210,141 @@ function StationRow({
         )}
       </p>
 
-      <CredentialPanel
-        station={station}
-        available={tree.credentialStorage.available}
-        unavailableMessage={tree.credentialStorage.message}
-        // The banner above already says there is no login, in the words
-        // that matter. Saying it a second time here in different words is
-        // how one state starts to look like two.
-        quiet={login !== null}
-        busy={busy}
-        run={run}
-      />
+      <AssumedCapacityControl station={station} busy={busy} run={run} />
+
+      {throughParent ? (
+        <ThroughParentLine station={station} />
+      ) : (
+        <CredentialPanel
+          station={station}
+          available={tree.credentialStorage.available}
+          unavailableMessage={tree.credentialStorage.message}
+          // The banner above already says there is no login, in the words
+          // that matter. Saying it a second time here in different words is
+          // how one state starts to look like two.
+          quiet={login !== null}
+          busy={busy}
+          run={run}
+        />
+      )}
+
+      {assignment !== null && (
+        <p className="mt-1 rounded-[var(--radius-control)] border px-3 py-1.5 text-xs" style={TONE_STYLE.ok} role="status">
+          {assignment}
+        </p>
+      )}
+
+      {showRenamed && (
+        <RenamedPointsPanel
+          stationId={station.stationId}
+          onChanged={() => {
+            setRenamedChanges((n) => n + 1);
+            // Reload the tree, so the count on this row is the database's.
+            void run(async () => {});
+          }}
+        />
+      )}
 
       {showPoints && (
         <StationPoints
+          // Remounted (and so refetched) when a run of the assignment changes
+          // the counts, so the list under the row never shows the old roles -
+          // and after a merge, which removes a point and renames another.
+          key={`${station.autoAssigned}:${station.needDecision}:${station.hiddenDuplicates}:${station.hiddenStopped}:${copiesLink}:${renamedChanges}`}
           stationId={station.stationId}
+          stationName={station.niagaraStationName}
           expectedTotal={station.totalPoints}
           initialQuery={initialPointQuery}
+          initialFilters={
+            copiesLink > 0
+              ? { ...NO_POINT_FILTERS, visibility: hiddenList }
+              : historyLink
+                ? { ...NO_POINT_FILTERS, history: "unknown" }
+                : NO_POINT_FILTERS
+          }
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The station's assumed history capacity (2026-11-20): what every point on it
+ * whose own capacity is not entered is judged against, by the horizon in
+ * bas_v_collection_health and by the collector's roll guard. One number per
+ * station, Niagara's default unless somebody knows better; each screen that
+ * uses it says "assumed" beside the result. Exported for tests.
+ */
+export function AssumedCapacityControl({
+  station,
+  busy,
+  run,
+}: {
+  station: SettingsStation;
+  busy: boolean;
+  run: Run;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(String(station.assumedCapacity));
+  const isDefault = station.assumedCapacity === NIAGARA_DEFAULT_CAPACITY;
+
+  if (!editing) {
+    return (
+      <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-[var(--muted)]" data-testid="bas-assumed-capacity">
+        <span>
+          Assumed history capacity:{" "}
+          <span className="font-medium text-[var(--foreground)]">{station.assumedCapacity.toLocaleString("en-US")} records</span>
+          {isDefault ? " (Niagara's default)" : ` (Niagara's default is ${NIAGARA_DEFAULT_CAPACITY})`} — used for any point here
+          whose capacity is not entered.
+        </span>
+        <button
+          type="button"
+          className="underline decoration-dotted underline-offset-2 hover:text-[var(--foreground)] disabled:opacity-50"
+          disabled={busy}
+          onClick={() => {
+            setValue(String(station.assumedCapacity));
+            setEditing(true);
+          }}
+        >
+          Change
+        </button>
+      </p>
+    );
+  }
+
+  const parsed = Number(value);
+  const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= 1_000_000;
+  return (
+    <form
+      className="mt-1 flex flex-wrap items-center gap-2 text-xs"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!valid) return;
+        void run(async () => {
+          await updateStation(station.stationId, { assumedCapacity: parsed });
+          setEditing(false);
+        });
+      }}
+    >
+      <label className="text-[var(--muted)]" htmlFor={`assumed-${station.stationId}`}>
+        Assumed history capacity
+      </label>
+      <input
+        id={`assumed-${station.stationId}`}
+        className={INPUT + " h-8 w-28"}
+        inputMode="numeric"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        aria-invalid={!valid}
+      />
+      <span className="text-[var(--muted)]">records. Niagara&apos;s default is {NIAGARA_DEFAULT_CAPACITY}.</span>
+      <Button size="sm" type="submit" disabled={busy || !valid}>
+        Save
+      </Button>
+      <Button size="sm" onClick={() => setEditing(false)}>
+        Cancel
+      </Button>
+    </form>
   );
 }
 
@@ -1033,6 +1378,7 @@ function StationForm({
   initial,
   stations,
   excludeStationId,
+  viaParentOnly = false,
   busy,
   onSubmit,
   onCancel,
@@ -1042,6 +1388,12 @@ function StationForm({
   stations: BasSettingsTree["allStations"];
   /** The station being edited, which may not be offered as its own parent. */
   excludeStationId?: string;
+  /**
+   * Editing a via-parent station (2026-11-20): the names and the parent, and
+   * nothing else - no mode, no address, no fingerprint, because all three
+   * are the parent's.
+   */
+  viaParentOnly?: boolean;
   busy: boolean;
   onSubmit: (values: StationValues) => Promise<boolean>;
   onCancel: () => void;
@@ -1054,7 +1406,7 @@ function StationForm({
 
   return (
     <form
-      className="space-y-3 rounded border border-[var(--border)] p-4"
+      className="space-y-3 rounded-[var(--radius-row)] border border-[var(--border)] bg-[var(--surface)] p-4"
       onSubmit={(event) => {
         event.preventDefault();
         void onSubmit(values);
@@ -1092,22 +1444,24 @@ function StationForm({
         />
       </Field>
 
-      <Field label="How its history reaches us">
-        <select
-          className={FIELD}
-          value={values.connectionMode}
-          onChange={(e) =>
-            set({ connectionMode: e.target.value as StationValues["connectionMode"] })
-          }
-        >
-          <option value="via_parent">
-            Imported by another station (via parent)
-          </option>
-          <option value="direct">The collector connects to it (direct)</option>
-        </select>
-      </Field>
+      {!viaParentOnly && (
+        <Field label="How its history reaches us">
+          <select
+            className={FIELD}
+            value={values.connectionMode}
+            onChange={(e) =>
+              set({ connectionMode: e.target.value as StationValues["connectionMode"] })
+            }
+          >
+            <option value="via_parent">
+              Imported by another station (via parent)
+            </option>
+            <option value="direct">The collector connects to it (direct)</option>
+          </select>
+        </Field>
+      )}
 
-      {values.connectionMode === "direct" ? (
+      {values.connectionMode === "direct" && !viaParentOnly ? (
         <>
           <Field
             label="Address"
@@ -1165,14 +1519,34 @@ function StationForm({
         really collecting is shown on the row from the collector's own records.
       */}
       <div className="flex gap-2">
-        <button type="submit" className={BUTTON} disabled={busy}>
+        <Button type="submit"  disabled={busy}>
           Save
-        </button>
-        <button type="button" className={BUTTON} disabled={busy} onClick={onCancel}>
+        </Button>
+        <Button  disabled={busy} onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Where the login block would be, for a station read through its parent
+ * (2026-11-20). No "Set login": the collector never connects to a via-parent
+ * station, it reads the station's folder in the parent's history space on
+ * the parent's connection, so a login stored here would be used by nothing.
+ * Exported for tests.
+ */
+export function ThroughParentLine({ station }: { station: SettingsStation }) {
+  const line = describeThroughParent(station);
+  return (
+    <p
+      className="mt-2 text-xs"
+      style={{ color: line.tone === "ok" ? "var(--muted)" : TONE_INK[line.tone] }}
+      data-testid="bas-station-through-parent"
+    >
+      {line.label}
+    </p>
   );
 }
 
@@ -1227,23 +1601,19 @@ function CredentialPanel({
             {formatTimestamp(station.credential.passwordUpdatedAt)}
           </span>
         )}
-        <button
-          type="button"
-          className={BUTTON}
+        <Button size="sm"
           disabled={busy}
           onClick={() => setOpen(true)}
         >
           {station.credential === null ? "Set login" : "Replace"}
-        </button>
+        </Button>
         {station.credential !== null && (
-          <button
-            type="button"
-            className={BUTTON}
+          <Button size="sm"
             disabled={busy}
             onClick={() => void run(() => clearStationCredential(station.stationId))}
           >
             Remove
-          </button>
+          </Button>
         )}
       </div>
     );
@@ -1251,7 +1621,7 @@ function CredentialPanel({
 
   return (
     <form
-      className="mt-2 space-y-2 rounded border border-[var(--border)] p-3"
+      className="mt-2 space-y-2 rounded-[var(--radius-row)] border border-[var(--border)] bg-[var(--surface)] p-4"
       onSubmit={async (event) => {
         event.preventDefault();
         const ok = await run(() =>
@@ -1288,12 +1658,10 @@ function CredentialPanel({
         />
       </Field>
       <div className="flex gap-2">
-        <button type="submit" className={BUTTON} disabled={busy}>
+        <Button type="submit"  disabled={busy}>
           Save login
-        </button>
-        <button
-          type="button"
-          className={BUTTON}
+        </Button>
+        <Button size="sm"
           disabled={busy}
           onClick={() => {
             setPassword("");
@@ -1301,7 +1669,7 @@ function CredentialPanel({
           }}
         >
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -1339,20 +1707,19 @@ function SettingsControls({
     filters.cred !== null;
 
   return (
-    <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-4">
+    <div className="card p-5">
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-[18rem] flex-1">
           <Field
             label="Search"
             hint="Project, building, display name, Niagara name, or address."
           >
-            <input
-              className={FIELD}
-              type="search"
-              value={filters.q}
-              disabled={busy}
+            <SearchBar
+              label="Search projects, buildings and stations"
               placeholder="e.g. Spring Grove, SpringGroveLabComputer, 196.1.1"
-              onChange={(e) => setParam(SEARCH_PARAM, e.target.value)}
+              value={filters.q}
+              onChange={(next) => setParam(SEARCH_PARAM, next)}
+              className="mt-1 w-full"
             />
           </Field>
         </div>
@@ -1436,20 +1803,15 @@ function Select({
 }) {
   return (
     <Field label={label}>
-      <select
-        className={FIELD}
+      {/* Absent IS all, so the empty value clears the parameter. */}
+      <Dropdown
+        label={label}
         value={value ?? ""}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value === "" ? null : e.target.value)}
-      >
-        {/* Absent IS all, so the empty value clears the parameter. */}
-        <option value="">Any</option>
-        {options.map(([key, text]) => (
-          <option key={key} value={key}>
-            {text}
-          </option>
-        ))}
-      </select>
+        onChange={(next) => onChange(next === "" ? null : next)}
+        options={[{ value: "", label: "Any" }, ...options.map(([key, text]) => ({ value: key, label: text }))]}
+        className="mt-1 min-w-44"
+      />
     </Field>
   );
 }
