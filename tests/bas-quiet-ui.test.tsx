@@ -145,6 +145,7 @@ const shortPoint: CollectionHealth["points"][number] = {
   risk: "ok",
   lastReadingAt: "2026-09-29T11:55:00.000Z",
   minutesAgo: 5,
+  minutesBehind: 5,
   rollHorizonHours: 2,
   horizonSource: "measured",
   horizon: { state: "measured", hours: 2, currentHours: 2, stationCount: 500, capacity: 500, capacitySource: "entered", intervalS: null, intervalSource: null },

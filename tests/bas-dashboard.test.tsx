@@ -144,6 +144,7 @@ async function seed(): Promise<Fixture> {
     name: string,
     agoMs: number,
     visible = true,
+    lostStationStartAgoMs?: number,
   ) => {
     const row = await testDb.basPoint.create({
       data: {
@@ -159,6 +160,10 @@ async function seed(): Promise<Fixture> {
             lastRecordTs: new Date(now - agoMs),
             lastRunAt: new Date(now - agoMs),
             lastStatus: "ok",
+            // Evidence of an overwrite, where the fixture means "lost": the
+            // station's oldest record is newer than our newest. Since
+            // 2026-12-09 the age of the newest record alone is only at_risk.
+            stationStart: lostStationStartAgoMs === undefined ? null : new Date(now - lostStationStartAgoMs),
           },
         },
       },
@@ -168,7 +173,7 @@ async function seed(): Promise<Fixture> {
 
   const healthyPoint = await point(northStation.stationId, "Healthy", 5 * 60_000);
   await point(northStation.stationId, "AtRisk", 100 * HOUR);
-  await point(southStation.stationId, "LostHidden", 200 * HOUR, false);
+  await point(southStation.stationId, "LostHidden", 200 * HOUR, false, 120 * HOUR);
 
   // The project's newest reading: five minutes old, on the healthy point.
   await testDb.basReading.createMany({

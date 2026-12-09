@@ -25,6 +25,18 @@ import type { NamePrefixGroup } from "./name-prefix";
  * `roll_risk` from `bas_v_collection_health`, unchanged. The view is the only
  * thing that decides which one a point is in; nothing here re-derives it.
  *
+ * `data_lost` IS EVIDENCE, NEVER A CLOCK (2026-12-09). Until then it meant
+ * "the newest record we hold is older than the station keeps", which is also
+ * true of a change-of-value history that has simply not changed - and
+ * Unit_Status_Mode, with two hours of horizon, read "Data lost" every quiet
+ * night with the collector up to date. It now means the collector's own
+ * record shows an overwrite it has not collected past: the station's oldest
+ * record at the last check is newer than our newest, or a `roll_overwrite`
+ * gap row ends after it. `at_risk` is "the collector has been behind for more
+ * than half the horizon", counted from the last check at which it held the
+ * station's newest record - and it no longer turns into `data_lost` by
+ * waiting. The 20261209150000 migration is the definition.
+ *
  * `roll_horizon_unknown` means no horizon is known - the history's capacity is
  * not recorded, or the station reports no record count - so we do not know
  * whether records are being destroyed. **It is not `ok`.** See `basRiskTone`
@@ -48,10 +60,11 @@ export type RollRisk =
   | "roll_horizon_unknown"
   | "never_collected"
   /**
-   * Not the view's (2026-12-07). The platform's own reading of a point it has
-   * hidden because its history stopped, or is empty, at the station - in place
-   * of the view's `data_lost` / `never_collected`, and only while the fact
-   * still holds. See lib/modules/bas/shown-risk.ts and STOPPED_ROLL_RISKS.
+   * A point the platform has hidden because its history stopped, or is empty,
+   * at the station - and only while the fact still holds (2026-12-07). The
+   * view's own since 2026-12-09; until then the platform's screens alone read
+   * it, over a view that said `data_lost` / `never_collected`. See
+   * lib/modules/bas/stopped-points.ts and STOPPED_ROLL_RISKS.
    */
   | "stopped_at_station"
   | "empty_at_station";
@@ -70,9 +83,9 @@ export type RollRisk =
  * happening. They are their own count, STOPPED_ROLL_RISKS, on their own line,
  * and the list they left is still the only definition of at risk. A point
  * reads as stopped only when the platform's pass has marked it AND its newest
- * record is still the one it was marked on (lib/modules/bas/shown-risk.ts -
- * the one place the view's risk is replaced); the moment a reading arrives it
- * reads as whatever the view says again, at risk included.
+ * record is still the one it was marked on (the view's own test since
+ * 2026-12-09); the moment a reading arrives it reads as whatever else the
+ * view says, at risk included.
  *
  * Everything that answers "is this point at risk" answers it from here, and
  * from nowhere else: the tile's total (`atRiskCount`), its breakdown
@@ -450,7 +463,18 @@ export interface PointHealthRow {
   risk: RollRisk;
   /** ISO 8601 UTC, or `null` when the point has never been collected. */
   lastReadingAt: string | null;
+  /** The age of the newest record, in minutes. How long ago the point last recorded. */
   minutesAgo: number | null;
+  /**
+   * How long the collector has been behind for this point, in minutes
+   * (2026-12-09; the view's `seconds_behind`). NOT `minutesAgo`: when the last
+   * check found the station's newest record already held, the collector was
+   * up to date at that check and this counts from it - so a change-of-value
+   * history that has not changed for five hours is 300 minutes ago and about
+   * 15 minutes behind. The headroom badge counts down from this, as the
+   * view's `at_risk` does. `null` when the point has never been collected.
+   */
+  minutesBehind: number | null;
   /**
    * Hours, or `null` when no horizon is known - i.e. the risk state. Measured
    * from the station's own span when its buffer is full, else configured from

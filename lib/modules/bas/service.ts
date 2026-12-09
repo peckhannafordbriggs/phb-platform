@@ -534,7 +534,7 @@ const RISK_VALUES: readonly RollRisk[] = [
   "buffer_not_full",
   "roll_horizon_unknown",
   "never_collected",
-  // The platform's two, from shown_risk (lib/modules/bas/shown-risk.ts).
+  // A history stopped or empty at the station (lib/modules/bas/stopped-points.ts).
   "stopped_at_station",
   "empty_at_station",
 ];
@@ -639,6 +639,7 @@ interface PointRow {
   shown_risk: string;
   last_record_ts: Date | null;
   minutes_ago: number | null;
+  minutes_behind: number | null;
   roll_horizon_hours: number | null;
   horizon_source: string | null;
   horizon_state: string | null;
@@ -799,10 +800,10 @@ export async function getCollectionHealth(
           -- or lose data, and it counts here exactly like a shown one. Only
           -- the per-point table leaves it out, and the screen says so.
           --
-          -- shown_risk, not the view's own risk column (2026-12-07): a history
-          -- the pass found stopped or empty at the station is counted under
-          -- its own two states and not as data_lost / never_collected. See
-          -- lib/modules/bas/shown-risk.ts, the one place that is decided.
+          -- shown_risk (lib/modules/bas/shown-risk.ts): a history the pass
+          -- found stopped or empty at the station is counted under its own two
+          -- states, and data_lost is evidence of an overwrite, never a clock.
+          -- Both are the view's own since 2026-12-09.
           count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'ok')::int
             AS risk_ok,
           count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'at_risk')::int
@@ -904,6 +905,10 @@ export async function getCollectionHealth(
         h.shown_risk,
         h.last_record_ts,
         round(h.seconds_since_last_record / 60.0)::int AS minutes_ago,
+        -- How long the collector has been behind, which is not the age of
+        -- the newest record: a quiet change-of-value history is hours old
+        -- and minutes behind (2026-12-09; the view's seconds_behind).
+        round(h.seconds_behind / 60.0)::int AS minutes_behind,
         (h.horizon_s / 3600.0)::float8 AS roll_horizon_hours,
         h.horizon_source,
         h.horizon_state,
@@ -1627,6 +1632,7 @@ function toPointHealthRow(row: PointRow): PointHealthRow {
     risk: toRollRisk(row.shown_risk),
     lastReadingAt: iso(row.last_record_ts),
     minutesAgo: row.minutes_ago,
+    minutesBehind: row.minutes_behind,
     rollHorizonHours: row.roll_horizon_hours,
     horizonSource: toHorizonSource(row.horizon_source),
     horizon,

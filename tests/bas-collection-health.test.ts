@@ -312,8 +312,11 @@ describe("the per-point table", () => {
     });
 
     it("guards on the shortest full span and carries today's span beside it", async () => {
-      // Unit_Status_Mode: seen at 2 h once, reporting 10.1 h today, last
-      // record 3 h ago. Inside today's span, past the shortest: data_lost.
+      // Unit_Status_Mode: seen at 2 h once, reporting 10.1 h today, and the
+      // collector 3 h behind (no check since, so behind since its newest
+      // record). Past half of the shortest span: at_risk. Had today's 10.1 h
+      // governed, 3 h would be inside half of it and this would read ok. And
+      // not data_lost, which since 2026-12-09 needs evidence of an overwrite.
       await testDb.basPoint.update({ where: { pointId: fixture.unknown }, data: { capacity: 500 } });
       await testDb.basSyncCheckpoint.update({
         where: { pointId: fixture.unknown },
@@ -327,7 +330,7 @@ describe("the per-point table", () => {
       const result = await health();
 
       const point = byName(result, "Unknown");
-      expect(point?.risk).toBe("data_lost");
+      expect(point?.risk).toBe("at_risk");
       expect(point?.horizon.state).toBe("measured");
       expect(point?.horizon.hours).toBe(2);
       expect(point?.rollHorizonHours).toBe(2);

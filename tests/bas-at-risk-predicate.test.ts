@@ -79,16 +79,20 @@ import {
  * expectation fails together. If only one test in here fails after a change,
  * something has grown a second definition.
  *
- * 2026-12-07: two statuses the VIEW cannot produce, and the list deliberately
- * does not hold - `stopped_at_station` and `empty_at_station`. A history the
- * platform hid because it stopped (or is empty) on a station that still
- * answers for it is losing nothing, so it is not at risk: it is its own
- * count, beside the figure and never in it. The fixture has one of each -
- * a full buffer last written 334 days ago, and a history with no record -
- * which the view alone calls `data_lost` and `never_collected`, and every
- * surface below is held to NOT counting them. The view's answer is replaced in
- * exactly one place, lib/modules/bas/shown-risk.ts, and the source guard
- * fails on a read of the view's own `roll_risk` anywhere else.
+ * 2026-12-07: two statuses the list deliberately does not hold -
+ * `stopped_at_station` and `empty_at_station`. A history the platform hid
+ * because it stopped (or is empty) on a station that still answers for it is
+ * losing nothing, so it is not at risk: it is its own count, beside the
+ * figure and never in it. The fixture has one of each - a full buffer last
+ * written 334 days ago, and a history with no record - and every surface
+ * below is held to NOT counting them.
+ *
+ * 2026-12-09: the VIEW produces those two itself, and `data_lost` is evidence
+ * of an overwrite (CfgLost: the station's oldest record is newer than our
+ * newest), never the age of the newest record. The services still read the
+ * risk through one relation, lib/modules/bas/shown-risk.ts, which now only
+ * renames the view's column; the source guard fails on a read of `roll_risk`
+ * anywhere else, and on that relation growing a rule of its own.
  */
 
 const authMock = vi.mocked(auth);
@@ -121,6 +125,11 @@ interface Shape {
     stationCount?: number;
     observedSpanS?: number;
     shortestFullSpanS?: number;
+    /**
+     * The oldest record the station still held at the last check. Later than
+     * our newest record is the evidence of an overwrite (2026-12-09).
+     */
+    stationStartAgoMs?: number;
   };
   /** 2026-12-07: hidden by the stopped-at-the-station step, as which. */
   stopped?: "stopped_at_station" | "empty_at_station";
@@ -132,8 +141,10 @@ const SHAPES: Shape[] = [
     checkpoint: { agoMs: 5 * 60_000 } },
   { name: "CfgAtRisk", expectRisk: "at_risk", hidden: false, capacity: 500, intervalS: 900,
     checkpoint: { agoMs: 100 * HOUR } },
+  // Lost, by evidence: our newest record is 200 h old and the station's
+  // oldest is 120 h old, so 80 h of records were overwritten uncollected.
   { name: "CfgLost", expectRisk: "data_lost", hidden: true, capacity: 500, intervalS: 900,
-    checkpoint: { agoMs: 200 * HOUR } },
+    checkpoint: { agoMs: 200 * HOUR, stationStartAgoMs: 120 * HOUR } },
   // measured: Unit_Status_Mode's shape, full, shortest 2 h, today 10.1 h, fresh
   { name: "MeasuredOk", expectRisk: "ok", hidden: false, capacity: 500, intervalS: null,
     checkpoint: { agoMs: 10 * 60_000, stationCount: 500, observedSpanS: 36_470, shortestFullSpanS: 7200 } },
@@ -156,11 +167,11 @@ const SHAPES: Shape[] = [
   { name: "Never", expectRisk: "never_collected", hidden: false, capacity: 500, intervalS: 900,
     checkpoint: null },
   // stopped at the station (2026-12-07): CEI's AHU_07_Zn_Press - a full buffer
-  // measured at 24.9 h, last written 334 days ago. The view says data_lost.
+  // measured at 24.9 h, last written 334 days ago.
   { name: "Stopped", expectRisk: "stopped_at_station", hidden: true, capacity: 500, intervalS: null,
     checkpoint: { agoMs: 334 * 24 * HOUR, stationCount: 500, observedSpanS: 89_819, shortestFullSpanS: 89_819 },
     stopped: "stopped_at_station" },
-  // empty at the station: listed, never a record. The view says never_collected.
+  // empty at the station: listed, never a record.
   { name: "Empty", expectRisk: "empty_at_station", hidden: true, capacity: 500, intervalS: 900,
     checkpoint: null, stopped: "empty_at_station" },
 ];
@@ -212,6 +223,10 @@ async function seed(): Promise<void> {
                   lastRunAt: new Date(now - shape.checkpoint.agoMs),
                   lastStatus: "ok",
                   stationCount: shape.checkpoint.stationCount ?? null,
+                  stationStart:
+                    shape.checkpoint.stationStartAgoMs === undefined
+                      ? null
+                      : new Date(now - shape.checkpoint.stationStartAgoMs),
                   observedSpanS: shape.checkpoint.observedSpanS ?? null,
                   shortestFullSpanS: shape.checkpoint.shortestFullSpanS ?? null,
                 },
@@ -313,11 +328,13 @@ describe("the one predicate", () => {
     }
   });
 
-  it("the view's own answer is replaced in ONE place, and read nowhere else", async () => {
+  it("the view decides, and the services read it through ONE relation", async () => {
     // lib/modules/bas/shown-risk.ts is the only SQL that may read the view's
-    // roll_risk; every figure and every row reads `shown_risk` from it. A
-    // service that went back to `h.roll_risk` would count a stopped history
-    // as Data lost again on that one surface, and nothing else would notice.
+    // roll_risk; every figure and every row reads `shown_risk` from it. Since
+    // 2026-12-09 that relation only renames the view's column - the stopped
+    // states are the view's own - but it is still the one door: if a screen
+    // ever needs to read a point differently from the view again, a service
+    // reading `h.roll_risk` directly is the surface that would not notice.
     // (The view is still joined directly where only a name or a site is read
     // from it - the gaps, the vanished points, the stuck-value rows - which is
     // why the guard is on the column and not on the view.)
@@ -332,8 +349,19 @@ describe("the one predicate", () => {
     expect(service.match(/\$\{HEALTH_AS_SHOWN\}/g)?.length ?? 0).toBeGreaterThanOrEqual(5);
     expect(service).toMatch(/\bshown_risk\b/);
     const shown = strip(await readFile(path.join(process.cwd(), "lib/modules/bas/shown-risk.ts"), "utf8"));
-    expect(shown).toMatch(/ELSE hv\.roll_risk/);
-    expect(shown).toMatch(/AS shown_risk/);
+    expect(shown).toMatch(/hv\.roll_risk AS shown_risk/);
+    // And it holds no rule of its own: a CASE here would be a second
+    // definition beside the view's, which is what 2026-12-09 removed.
+    expect(shown).not.toMatch(/\bCASE\b|\bWHEN\b/);
+    // The view itself names the two stopped states and asks for evidence.
+    const def =
+      (
+        await testDb.$queryRaw<Array<{ def: string }>>`
+          SELECT pg_get_viewdef('bas_v_collection_health'::regclass, true) AS def`
+      )[0]?.def ?? "";
+    expect(def).toContain("'stopped_at_station'");
+    expect(def).toContain("'empty_at_station'");
+    expect(def).toContain("loss_evidence IS NOT NULL");
   });
 
   it("is defined exactly once in the application source", async () => {
@@ -426,7 +454,7 @@ describe("every surface answers from the one predicate, and they agree", () => {
   it("the headroom badge: the unknown share is the at-risk points with no number", async () => {
     const result = await health();
     const headroom = computeHeadroom(result.points);
-    const noNumber = (p: PointHealthRow) => p.rollHorizonHours === null || p.minutesAgo === null;
+    const noNumber = (p: PointHealthRow) => p.rollHorizonHours === null || p.minutesBehind === null;
 
     const unknownShare = (p: PointHealthRow) => isAtRisk(p.risk) || isHistoryUnknown(p.risk);
     // 2026-12-07: a history stopped at the station is in neither share - it
@@ -514,6 +542,7 @@ describe("the headroom badge asks the predicate, not the horizon", () => {
     risk: "ok",
     lastReadingAt: null,
     minutesAgo: 60,
+    minutesBehind: 60,
     rollHorizonHours: null,
     horizonSource: null,
     horizon: { state: "unknown", hours: null, currentHours: null, stationCount: null, capacity: null, capacitySource: "entered", intervalS: null, intervalSource: null },

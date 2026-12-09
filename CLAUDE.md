@@ -2404,12 +2404,13 @@ shows is `shown_risk` from ONE relation, `HEALTH_AS_SHOWN`
 (`lib/modules/bas/shown-risk.ts`), which holds the status only while the
 checkpoint's newest record still equals `stopped_since`; **no service reads
 the view's `roll_risk` directly**, held by `tests/bas-at-risk-predicate.test.ts`.
-**The `bas_v_*` views are unchanged** - Grafana and `healthcheck.py` still say
-`data_lost`. Collection Health: *N points stopped at the station* under the
+**The `bas_v_*` views were unchanged until 2026-12-09** (the entry below):
+the view now says the two statuses itself. Collection Health: *N points stopped at the station* under the
 at-risk figure, with the list; out of the reporting ratio and the headroom
 badge. Settings → General: *N hidden: stopped at the station*; the Points
 list's *Hidden: stopped at the station (N)*, each with Unhide - which makes
-the point the person's, *Data lost* and at risk again. Reports: counted in
+the point the person's and judged like any other (since 2026-12-09 *OK* for
+a stopped history, not *Data lost*). Reports: counted in
 the Point Inventory's existing hidden-points line. Migration
 `20261207140000_bas_auto_hide_stopped_points` is one column and two CHECKs;
 **neither role script needs a re-run** (table-level grants). Dry run on
@@ -2520,6 +2521,37 @@ backup missing email*, *Sending a test alert*, *An alert was due and no
 email arrived*, *Turning the platform alerts off for maintenance*,
 *Deploying the alert settings, once, after the merge*;
 `tests/platform-alerts.test.ts`.
+
+**"Data lost" needs evidence, "at risk" counts from when the collector was
+last up to date, and the view says what the screens say (2026-12-09).** For
+`Unit_Status_Mode`, a change-of-value trend with a two-hour measured horizon
+that read *Data lost* every time the unit sat in one mode for longer than
+that. The rule was `now() - last_record_ts > horizon_s` - the age of the
+newest record, which cannot tell a late collector from a quiet history. One
+migration, `20261209150000_bas_data_lost_needs_evidence`, replaces
+`bas_v_collection_health` and nothing else (no table, no column, no schema
+change): **`data_lost` only when the collector's own record shows an
+overwrite it has not collected past** - `bas_sync_checkpoints.station_start`
+later than `last_record_ts`, or a `roll_overwrite` row in `bas_data_gaps`
+ending after it; the new column `loss_evidence` says which, and a loss the
+collector HAS collected past is history in `bas_data_gaps`, not a status.
+**`at_risk` is judged on `seconds_behind`**, counted from `behind_since`: the
+last check that found the station's newest record already held
+(`completeness_checked_at`), else `last_record_ts` as before. **A collector
+behind for longer than the whole horizon is `at_risk`, not `data_lost`**,
+until the first pass writes the gap rows; the collector-silent banner and
+email say it is down. The headroom badge counts down from `minutesBehind`,
+and a `data_lost` point has none. **The two stopped states are the view's
+own**, by the screens' test, so Analyze's SQL, the read-only role, Grafana
+and `healthcheck.py` give the screens' answer; `HEALTH_AS_SHOWN` is now
+`roll_risk AS shown_risk` and a test refuses it a `CASE`. A stopped point a
+person unhides reads *OK*, not *Data lost*. **No role script needs a re-run**
+(a replaced view keeps its grants; proved with the migration's own statement
+in `tests/bas-views.test.ts`) and nothing in phb-bas changes. Eight
+mutations of the view each fail a named test. **Production was not read**:
+the shape is the one this repository recorded in September.
+`WHY-ITS-BUILT-THIS-WAY.md` § 109; `runbook.md` → *A point reads "Data
+lost", or read it every quiet night and no longer does*.
 
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 

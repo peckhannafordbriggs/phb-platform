@@ -5475,7 +5475,10 @@ never *Stopped since January* beside a reading from today. The date is
 copied in SQL because a timestamp that has been through JavaScript has lost
 its microseconds and would never compare equal.
 
-**Why the views are not changed.** `bas_v_collection_health` still says
+**Why the views are not changed.** *(Reversed on 2026-12-09, § 109: the
+view now says `stopped_at_station` / `empty_at_station` itself, and
+`data_lost` needs evidence. What follows is the reasoning of 2026-12-07.)*
+`bas_v_collection_health` still says
 `data_lost` for these points, and Grafana, `healthcheck.py` *(phb-bas)* and
 the Analyze model's SQL still read it. The stopped status depends on
 `is_visible`, which § 54 and § 92 keep out of every view on purpose: a view
@@ -5788,3 +5791,113 @@ unproven; this code's use of them is. And two executions overlapping - a by-hand
 tick - could each send the same email once: there is no lock, by decision,
 because the cost is one duplicate email and the alternative is a lock that
 can be left held.
+
+---
+
+## 109 · "Data lost" is evidence the collector recorded, never the age of a reading; "at risk" counts from when the collector was last up to date; and the view says what the screens say
+
+**Decision (2026-12-09).** `bas_v_collection_health.roll_risk` said
+`data_lost` when `now() - last_record_ts > horizon_s`: more time has passed
+since the newest record held than the station keeps. It was an inference from
+one clock and it was wrong in an ordinary situation. `Unit_Status_Mode` is a
+change-of-value trend whose buffer once filled in two hours, so its measured
+horizon (§ 48: the shortest full span ever seen) is two hours. Every time the
+unit sat in one mode for longer than that, its newest record was older than
+its horizon and the screen said *Data lost*, counted the point at risk and
+read *No headroom left* - with the collector reading the station every
+fifteen minutes and holding every record it had.
+
+Three changes, all in the view
+(`20261209150000_bas_data_lost_needs_evidence`):
+
+1. **`data_lost` needs evidence.** Either the oldest record the station
+   still held at the last check (`station_start`) is later than the newest
+   record held (`last_record_ts`), or a `roll_overwrite` row in
+   `bas_data_gaps` ends after it. Both are things the collector already
+   writes; the first is its own test for recording a gap (`since < earliest`
+   in phb-bas `sync.py`), read from the two columns it leaves behind. The
+   new column `loss_evidence` says which.
+2. **`at_risk` counts from `behind_since`.** When the last check found the
+   station's newest record already held (`last_record_ts >= station_end`),
+   the collector was up to date at that check, and the point is behind since
+   `completeness_checked_at` - this database's clock. Otherwise it is behind
+   since `last_record_ts`, as before. `seconds_behind` is its age, and the
+   headroom badge counts down from it.
+3. **The two stopped states (§ 106) are the view's own.**
+   `stopped_at_station` and `empty_at_station`, by the test the platform's
+   screens already used: the platform has the point hidden for that reason
+   and the checkpoint's newest record is still the one it was hidden on.
+
+**Why evidence and not a better clock.** A clock can say how long the
+collector has been away; it cannot say what the station did in that time. A
+change-of-value history writes when the value changes, so "longer than the
+horizon" may be one record or none. The collector, when it arrives, reads the
+station's oldest record and knows. So the two questions are split: *how far
+behind is the collector* is a clock (`at_risk`), and *did the station
+overwrite something* is a record (`data_lost`).
+
+**Why "open" - a gap the collector has collected past is not `data_lost`.**
+`roll_risk` is a statement about now, and it feeds a figure - points at risk -
+that has to be able to return to zero. A gap row is permanent. A point that
+lost two hours in September and has been collected every fifteen minutes
+since is not losing data; its loss is in `bas_data_gaps`, which is what the
+gap tables on Collection Health and Point Explorer, Home's *new data gaps*
+line, the reports' coverage rule and Analyze's provenance all read.
+
+**What this gives up, knowingly.** A collector that has been down for longer
+than a whole horizon used to turn every point red, *Data lost*. It now leaves
+them amber, *At risk*, until the first pass that reaches the station writes
+the gap rows. That is the owner's instruction - say *Data lost* only with
+evidence - and it is covered from the other side: the banner on Collection
+Health when no pass has completed (§ 90), the *collector silent* email
+(§ 108), and `healthcheck.py`. The one case with no second voice is a single
+point whose requests fail on a station that otherwise answers: it sits at
+*At risk* with its `last_status` in error, where it used to go red. If that
+proves too quiet, the place to change is a third state for "behind by more
+than the whole horizon" - not putting the clock back into `data_lost`.
+
+**Why the stopped states moved into the view, reversing § 106's "the views
+are not changed".** § 106 kept them out because they depend on `is_visible`,
+and a view that hid risk because a platform flag said so could make the
+office PC's health check look better than the data. With change 1 that
+concern has no object: a stopped history whose station answers reads `ok`
+from the evidence alone, with or without the flag, so the flag no longer
+removes anything from a risk figure - it only names the state. What was left
+was two answers to one question: the screens said *Stopped at the station*
+while Analyze's SQL, the read-only role, Grafana and `healthcheck.py` said
+`data_lost`. The view still filters nothing on `is_visible`; every point is a
+row.
+
+**`HEALTH_AS_SHOWN` stays, as a rename.** The services still read
+`shown_risk` from one relation (`lib/modules/bas/shown-risk.ts`), which is
+now `roll_risk AS shown_risk` and nothing else, and
+`tests/bas-at-risk-predicate.test.ts` fails if it grows a `CASE` or if a
+service reads `roll_risk` directly. One door, in case a screen ever needs to
+differ from the view again.
+
+**No role script re-run.** `CREATE OR REPLACE VIEW` keeps the view's grants,
+the appended columns are covered by them, and the view reads `bas_data_gaps`
+as its owner. `tests/bas-views.test.ts` replays the migration's statement
+over a view with a grantee and reads it as that role.
+
+**What breaks if you undo it.**
+
+- *Put the clock back in `data_lost`:* `Unit_Status_Mode` reads *Data lost*
+  every quiet night. Thirteen tests fail by name (mutation E1 in
+  `tests/bas-views.test.ts`).
+- *Count any `roll_overwrite` row, open or not:* every point that ever lost
+  a record is *Data lost* for good and points at risk never returns to zero.
+- *Judge `at_risk` from `last_record_ts` again:* the same quiet point reads
+  *At risk* instead - a milder false alarm, in the same figure.
+- *Feed the headroom badge the newest record's age:* *No headroom left*
+  beside *None at risk*, the two-definitions defect of § 49.
+- *Drop the `last_record_ts IS NOT DISTINCT FROM stopped_since` test:* a
+  point reads *Stopped since January* beside a reading from today until the
+  next pass.
+
+**Not verified.** Production was not read for this change (no access was
+used). `Unit_Status_Mode`'s shape is the one recorded in this repository on
+2026-09-17/18 (500 records, a two-hour shortest span, ten hours on a quiet
+day). The first Collection Health load after the deployment is the check:
+the query in `runbook.md` → *A point reads "Data lost", or read it every
+quiet night and no longer does*.

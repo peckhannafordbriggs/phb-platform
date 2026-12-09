@@ -149,6 +149,13 @@ interface Checkpoint {
   shortestFullSpanS?: number;
   lastStatus?: string;
   lastRunAgoMs?: number;
+  /**
+   * When the station last answered for this history (`completeness_checked_at`).
+   * Defaults to the last run. A point whose requests fail, or whose station
+   * cannot be reached, keeps the time of its last good answer - the collector
+   * records a check only when the station answers.
+   */
+  checkedAgoMs?: number;
   /** The station's own newest record; defaults to ours. */
   stationEndAgoMs?: number;
 }
@@ -182,14 +189,18 @@ const SPECS: Spec[] = [
   { name: "AHU_8_Slow", station: "a", role: null, checkpoint: stoppedShape(40, 3 * 86_400) },
   { name: "AHU_8_Zn_Press", station: "a", role: null,
     checkpoint: { ...stoppedShape(334, 89_819), stationEndAgoMs: 1 * DAY } },
+  // Its requests have failed for three days: the last good answer is that old.
   { name: "AHU_8_History_Gone", station: "a", role: null,
-    checkpoint: { ...stoppedShape(334, 89_819), lastStatus: "error" } },
+    checkpoint: { ...stoppedShape(334, 89_819), lastStatus: "error", checkedAgoMs: 3 * DAY } },
   { name: "AHU_7_Ra_Fan_DP_1", station: "a", role: null, listedDays: 45,
     checkpoint: { lastRecordAgoMs: null, stationCount: 0 } },
   { name: "AHU_7_Ra_Fan_DP_2", station: "a", role: null, listedDays: 17,
     checkpoint: { lastRecordAgoMs: null, stationCount: 0 } },
   { name: "AHU_7_Never_Asked", station: "a", role: null, listedDays: 45, checkpoint: null },
-  { name: "AHU_8_Clg_Sig", station: "failing", role: ROLE_VALVE, checkpoint: stoppedShape(334, 178_379) },
+  // On the station that answered 30 hours ago and has failed since: its last
+  // good answer is from that pass.
+  { name: "AHU_8_Clg_Sig", station: "failing", role: ROLE_VALVE,
+    checkpoint: { ...stoppedShape(334, 178_379), lastRunAgoMs: 30 * HOUR } },
 ];
 
 const STOPPED = ["AHU_07_Oa_Temp", "AHU_7_Clg_Sig"];
@@ -258,7 +269,7 @@ async function seed(): Promise<void> {
                   lastRunAt: ago(c.lastRunAgoMs ?? 5 * MINUTE),
                   lastStatus: c.lastStatus ?? "ok",
                   completeness: "complete",
-                  completenessCheckedAt: ago(c.lastRunAgoMs ?? 5 * MINUTE),
+                  completenessCheckedAt: ago(c.checkedAgoMs ?? c.lastRunAgoMs ?? 5 * MINUTE),
                   stationCount: c.stationCount,
                   heldCount: c.stationCount,
                   stationStart:
@@ -595,24 +606,34 @@ describe("the definition, one condition at a time", () => {
 // ---------------------------------------------------------------------------
 
 describe("the scheduler's pass over the real shapes", () => {
-  it("before it runs, every one of them reads Data lost or Never collected and counts at risk", async () => {
+  it("before it runs, none of them reads Data lost: the risk is what the collector's record shows", async () => {
+    // Until 2026-12-09 nine of these read Data lost, from the age of the
+    // newest record alone. Not one has lost anything. What each reads now:
+    //   ok                the station answered five minutes ago and its newest
+    //                     record is ours - however old that record is;
+    //   at_risk           the collector really is behind: the station holds a
+    //                     newer record (Zn_Press), or has not answered for
+    //                     this history for longer than half its horizon
+    //                     (History_Gone, three days; AHU_8_Clg_Sig, 30 hours);
+    //   never_collected   no record yet.
     const result = await health();
     const risks = Object.fromEntries(SPECS.map((s) => [s.name, result.points.find((p) => p.pointId === id(s.name).toString())?.risk]));
     expect(risks).toEqual({
-      AHU_7_Clg_Sig: "data_lost",
-      AHU_07_Oa_Temp: "data_lost",
+      AHU_7_Clg_Sig: "ok",
+      AHU_07_Oa_Temp: "ok",
       AHU_7_Frz_Alm: "buffer_not_full",
       AHU_7_Zero_Temp: "ok",
-      AHU_7_Silent_10d: "data_lost",
-      AHU_8_Slow: "data_lost",
-      AHU_8_Zn_Press: "data_lost",
-      AHU_8_History_Gone: "data_lost",
+      AHU_7_Silent_10d: "ok",
+      AHU_8_Slow: "ok",
+      AHU_8_Zn_Press: "at_risk",
+      AHU_8_History_Gone: "at_risk",
       AHU_7_Ra_Fan_DP_1: "never_collected",
       AHU_7_Ra_Fan_DP_2: "never_collected",
       AHU_7_Never_Asked: "never_collected",
-      AHU_8_Clg_Sig: "data_lost",
+      AHU_8_Clg_Sig: "at_risk",
     });
-    expect(result.totals.pointsAtRisk).toBe(10);
+    expect(result.totals.riskCounts.data_lost).toBe(0);
+    expect(result.totals.pointsAtRisk).toBe(6);
     expect(result.totals.pointsStoppedAtStation).toBe(0);
     expect(result.stopped).toEqual([]);
   });
@@ -743,13 +764,17 @@ describe("what must not be hidden", () => {
     expect(result.plausibility.notChecked.hidden).toBe(3);
   });
 
-  it("a point silent 10 days is not hidden yet, and is still reported: Data lost, at risk, in the report's scope", async () => {
+  it("a point silent 10 days is not hidden yet, and is still in the report's scope for Data Health to report", async () => {
     await runStoppedPass();
     expect(await stateOf("AHU_7_Silent_10d")).toMatchObject({ visible: true, source: null, reason: null });
     const result = await health();
     const row = result.points.find((p) => p.pointId === id("AHU_7_Silent_10d").toString())!;
-    expect(row.risk).toBe("data_lost");
-    expect(isAtRisk(row.risk)).toBe(true);
+    // Not Data lost and not at risk (2026-12-09): the station answered five
+    // minutes ago and has nothing newer, so nothing is being lost. That it
+    // has been silent for ten days is the report's finding (offline / stale),
+    // which is why it must stay shown and in scope.
+    expect(row.risk).toBe("ok");
+    expect(isAtRisk(row.risk)).toBe(false);
     const scope = await resolveScope(
       { site: { siteId, name: `${PREFIX}SITE`, timezone: "America/New_York" }, stationIds: [] } as unknown as DefinitionForRun,
       { start: now.getTime() - 7 * DAY, end: now.getTime() },
@@ -760,7 +785,9 @@ describe("what must not be hidden", () => {
   it("nothing qualifies on a station whose passes are failing", async () => {
     await runStoppedPass();
     expect(await stateOf("AHU_8_Clg_Sig")).toMatchObject({ visible: true, source: null, reason: null });
-    expect(await riskOf("AHU_8_Clg_Sig")).toBe("data_lost");
+    // The collector has not reached it for 30 hours, past half its 49.5 h
+    // horizon: at risk, and - with no pass to show an overwrite - not lost.
+    expect(await riskOf("AHU_8_Clg_Sig")).toBe("at_risk");
 
     // And the station that qualified: fail its latest pass, and nothing does.
     await drop();
@@ -771,7 +798,7 @@ describe("what must not be hidden", () => {
     });
     expect(await runStoppedPass()).toEqual({ changes: [], error: null });
     expect(await hiddenNow()).toEqual([]);
-    expect((await health()).totals.pointsAtRisk).toBe(10);
+    expect((await health()).totals.pointsAtRisk).toBe(6);
   });
 
   it("nothing qualifies when the station's last pass is more than a day old, or never finished", async () => {
@@ -884,7 +911,7 @@ describe("a hidden history that records again", () => {
 });
 
 describe("a person's choice always wins", () => {
-  it("a person unhid an auto-hidden point: it stays shown, pass after pass, and reads Data lost again", async () => {
+  it("a person unhid an auto-hidden point: it stays shown, pass after pass, and loses the status", async () => {
     await runStoppedPass();
     await setVisible(id("AHU_7_Clg_Sig"), true);
     expect(await stateOf("AHU_7_Clg_Sig")).toMatchObject({ visible: true, source: "manual", reason: null, since: null });
@@ -896,11 +923,13 @@ describe("a person's choice always wins", () => {
     expect(await runNow(stationA)).toMatchObject({ stoppedHidden: 0 });
     expect(await stateOf("AHU_7_Clg_Sig")).toMatchObject({ visible: true, source: "manual", reason: null, since: null });
 
-    // It is the person's point now: at risk again, and counted.
+    // It is the person's point now: no longer "stopped at the station", and
+    // judged like any other point. The station still answers and has nothing
+    // newer, so that is ok - not Data lost, which needs evidence (2026-12-09).
     const result = await health();
-    expect(result.points.find((p) => p.pointId === id("AHU_7_Clg_Sig").toString())?.risk).toBe("data_lost");
+    expect(result.points.find((p) => p.pointId === id("AHU_7_Clg_Sig").toString())?.risk).toBe("ok");
     expect(result.totals.pointsStoppedAtStation).toBe(2);
-    expect(result.totals.pointsAtRisk).toBe(8);
+    expect(result.totals.pointsAtRisk).toBe(5);
 
     // The person's row says what it had been hidden as.
     const [row] = await auditFor("bas.point_visibility_changed", "AHU_7_Clg_Sig");
@@ -916,8 +945,9 @@ describe("a person's choice always wins", () => {
     const pass = await runStoppedPass();
     expect(pass.changes.map((c) => c.pointId)).not.toContain(id("AHU_07_Oa_Temp").toString());
     expect(await stateOf("AHU_07_Oa_Temp")).toMatchObject({ visible: false, source: "manual", reason: null, since: null });
-    // A person's hide is not the status: it still reads Data lost and counts.
-    expect(await riskOf("AHU_07_Oa_Temp")).toBe("data_lost");
+    // A person's hide is not the status: the point is judged like any other,
+    // and with the station answering and nothing newer on it, that is ok.
+    expect(await riskOf("AHU_07_Oa_Temp")).toBe("ok");
 
     await newReading("AHU_07_Oa_Temp");
     expect(await runStoppedPass()).toEqual({ changes: [], error: null });
@@ -961,16 +991,19 @@ describe("Collection Health and the Projects card", () => {
     await runStoppedPass();
     const result = await health();
 
-    // 10 at risk before; the three are no longer among them.
-    expect(result.totals.pointsAtRisk).toBe(7);
+    // 6 at risk before - three behind, three never collected - and the empty
+    // history is no longer among them. The two stopped ones read ok before the
+    // pass (2026-12-09) and now say what they are.
+    expect(result.totals.pointsAtRisk).toBe(5);
     expect(result.totals.pointsAtRisk).toBe(atRiskCount(result.totals.riskCounts));
     expect(result.totals.riskCounts).toMatchObject({
-      data_lost: 5,
+      data_lost: 0,
+      at_risk: 3,
       never_collected: 2,
       stopped_at_station: 2,
       empty_at_station: 1,
       buffer_not_full: 1,
-      ok: 1,
+      ok: 3,
     });
     expect(result.totals.pointsStoppedAtStation).toBe(3);
     expect(result.totals.pointsStoppedAtStation).toBe(stoppedAtStationCount(result.totals.riskCounts));
@@ -979,7 +1012,7 @@ describe("Collection Health and the Projects card", () => {
     expect(result.totals.hiddenPoints).toBe(3);
     expect(result.totals.hiddenPointsAtRisk).toBe(0);
     // Neither "reporting" nor at risk.
-    expect(reportingPoints(result.points)).toBe(SPECS.length - 7 - 3);
+    expect(reportingPoints(result.points)).toBe(SPECS.length - 5 - 3);
 
     // The per-point rows carry the status, never Data lost or Never collected.
     for (const name of STOPPED) {
@@ -1048,7 +1081,7 @@ describe("Collection Health and the Projects card", () => {
     await runStoppedPass();
     const card = (await getDashboard(viewer)).projects.find((p) => p.projectId === projectId.toString())!;
     const filtered = await getCollectionHealth(viewer, { projectId });
-    expect(card.health!.pointsAtRisk).toBe(7);
+    expect(card.health!.pointsAtRisk).toBe(5);
     expect(card.health!.pointsAtRisk).toBe(filtered.totals.pointsAtRisk);
     expect(card.health!.riskCounts).toEqual(filtered.totals.riskCounts);
     expect(card.health!.riskCounts).toMatchObject({ stopped_at_station: 2, empty_at_station: 1 });
