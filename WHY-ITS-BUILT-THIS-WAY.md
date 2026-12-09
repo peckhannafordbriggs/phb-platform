@@ -2500,7 +2500,9 @@ neither falls back to the other, and in Azure each is its own Key Vault
 secret behind its own boolean (`CO-ANTHROPIC-API-KEY`,
 `coAnthropicApiKeyInKeyVault`), the same shape as § 62. Nothing in the
 change-order code calls the API yet - Phase 12 Part D will - so the change
-is the door and the wiring, not a call site.
+is the door and the wiring, not a call site. *(True when written, on
+2026-10-16. Since 2026-10-29 the classifier in `phb-co-engine` is the call
+site: § 75. The web app still never reads this key.)*
 
 **Why two keys.** One key is one bill, one rate limit and one revocation.
 A BAS key that runs out of prepaid credit (it has, `runbook.md` → *Analyze
@@ -2991,6 +2993,27 @@ item in `docs/PHASE-14.md` that updates the live spec and prompt. A shadow
 run that failed on them would be measuring the decision, not the code; a
 scorer that quietly passed them would be hiding a difference a bid leader
 will see on the PDF.
+
+**Why `claude-opus-5-5` at `high`, and no fallback (owner's decision,
+2026-10-28; `EFFORT = "high"` and `MAX_TOKENS = 4096` read back from
+`co_classifier/constants.py` on 2026-12-07).** `output_config.effort: "high"`, adaptive thinking left at
+its default (the `thinking` parameter omitted), structured outputs,
+`max_tokens` 4096, non-streaming, no tools, the Python SDK pinned
+(`anthropic==2.3.0`), the client built as
+`anthropic.Anthropic(api_key=os.environ["CO_ANTHROPIC_API_KEY"])` and
+nothing else. The bar is "the laptop is right until proven otherwise", and
+the laptop's model is recorded nowhere that could be read. The stronger
+generally available tier at `high` effort means a Part E disagreement is
+about the prompt or the data, not model capacity, which is the only thing
+the window can act on. Cost is not a factor at this volume. Not Sonnet 5.5
+yet: probably as good on the label and cents cheaper, and the place to
+find out is the Part E window's data, after the window. Not Fable 5.1:
+different API behaviour, a 30-day retention requirement, and a price the
+task does not need. `stop_reason == "refusal"` is a decline. No server-side
+fallback model is configured: a second model answering a classification
+silently is exactly what the log would not show. Structured output is
+`output_config.format`, because assistant prefill is gone and a forced
+`tool_choice` is a 400 on this model.
 
 **What breaks if you undo it.** Let a client be built without `api_key=`
 and the pipeline bills to BAS Analyze's key with no error anywhere (§ 68).

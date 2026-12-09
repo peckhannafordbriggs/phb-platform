@@ -44,7 +44,7 @@ understood — *not when it runs*.
 3. **No sentinel is ever written where a flow watches.** The four names are
    written by the shadow only where Part C and Part D already write them: in
    the scratch copy, a sibling top-level folder outside every watched folder
-   (`docs/phase-12-part-c-plan.md` → *Before cutover: the flow-trigger
+   (`docs/phase-12-part-c-verification.md` → *Before cutover: the flow-trigger
    decision*, *What the eleven watch*). `classification_result.json` is
    doubly load-bearing — a trigger and the live classifier's "already read"
    marker — and § 6 holds it to the copy.
@@ -573,7 +573,7 @@ $3, so about **4 cents a call** at list prices with the hour-long cache; an
 item takes one classify call, one Q&A call when it is not `other`, one match
 call when neither deterministic signal found a row, and a bid-leader call
 only on an ambiguous master match — three calls on the worst item. A pass's
-first call writes the cached system block, about a dime (plan § 10).
+first call writes the cached system block, about a dime.
 
 | | per weekday | per week | basis |
 |---|---|---|---|
@@ -615,7 +615,8 @@ is written up, except where § 12 says this plan's PR changes a line.
    Change Orders has its own key since 2026-10-16, `CO-ANTHROPIC-API-KEY`,
    and it reaches the **job** as a Key Vault reference under the platform's
    identity; `coAnthropicApiKeyInKeyVault` stays false because the web app
-   never reads it (plan § 11b). Both keys are personal keys linked to Jim by
+   never reads it (`runbook.md` → *The Change Orders Anthropic key, the same
+   way*). Both keys are personal keys linked to Jim by
    the owner's decision of 2026-10-29 (`docs/PHASE-14.md` 0.6).
 4. **"Job configuration lives in the Bicep … Nothing clicked together in
    the portal."** Part C's and Part D's jobs were YAML specs filled by hand
@@ -664,7 +665,8 @@ laptop dependency is out of scope.
 - No alerting (Phase 13 Part B), no cutover (Phase 14), no platform UI or
   platform code beyond the Bicep flag the owner may choose and the
   documentation: `PHASE-12.md`'s rule holds.
-- No model change during the window. Plan § 10 said *revisit with Part E
+- No model change during the window. The owner's decision 4 of 2026-10-28
+  (`docs/phase-12-part-d-verification.md`, at the top) said *revisit with Part E
   data*; that is after the window, with its data, not inside it.
 - No attachment content anywhere in the copy; no scrambling of what is
   there (the Part C decision stands and its reasons apply unchanged).
@@ -932,7 +934,6 @@ make plain:
 - `docs/phase-12-part-d-verification.md` — the replay scorer, its verdict
   words and the three tracker-moved-on rules the shadow inherits; *What
   Part E inherits*
-- `docs/phase-12-part-d-plan.md` § 9b–9c, § 10, § 11b
 - `docs/PHASE-13.md`, with § 10 above beside it
 - `docs/PHASE-14.md` 0.2–0.5, 1.7, 1.10, 3.1–3.5
 - `docs/12-ai-layer-inventory.md` § 1 (the two tasks and their crons), § 2,
