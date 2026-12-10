@@ -9687,8 +9687,8 @@ this symptom does not appear. What follows still describes any machine
 scheduled task is stopped — and the diagnosis is unchanged.
 
 **Symptom.** On a development machine, *Since newest reading* climbs past 30
-minutes, then past 60, and eventually every point moves to `at_risk` and then to
-`data_lost`. Nothing is broken.
+minutes, then past 60, and eventually every point moves to `at_risk` (and,
+until 2026-12-09, on to `data_lost`). Nothing is broken.
 
 **Cause.** The collector writes to the **standalone** `bas` database at
 `C:\dev\bas-db`. The platform's `bas_*` tables are a copy taken by
@@ -11507,6 +11507,107 @@ the change is the real off switch. `WHY-ITS-BUILT-THIS-WAY.md` § 95.
 
 ---
 
+## A point reads "Data lost", or read it every quiet night and no longer does
+
+**What "Data lost" means since 2026-12-09.** There is evidence that the
+station overwrote records nobody collected, and the collector has not yet
+collected past the loss. The evidence is what the collector itself records on
+every pass, one of two things:
+
+- the oldest record the station still held at the last check
+  (`bas_sync_checkpoints.station_start`) is **later** than the newest record
+  the platform holds (`last_record_ts`); or
+- `bas_data_gaps` holds a `roll_overwrite` row for the point that ends after
+  `last_record_ts`. The collector writes that row before it fetches, so a pass
+  that found the loss and then failed leaves exactly this.
+
+The view's new column `loss_evidence` says which. Nothing else makes a point
+*Data lost* - not the age of its newest reading, not the length of its
+history at the station.
+
+**What it meant before.** *More time has passed since the newest record we
+hold than the station keeps.* That is also true of a history that is simply
+quiet. `Unit_Status_Mode` is a change-of-value trend whose 500-record buffer
+once filled in about two hours, so its measured roll horizon is about two
+hours; when the unit sat in one mode for three hours its newest record was
+three hours old and the screen said *Data lost*, counted it at risk and read
+*No headroom left*, while the collector had read the station twelve times in
+that time and held every record it had.
+
+**Symptom: a point that read "Data lost" on and off now reads "OK".** That
+is the fix. Check it is the quiet case and not a collector that stopped:
+
+```sql
+SELECT point_name, roll_risk, loss_evidence,
+       last_record_ts,
+       round(seconds_since_last_record / 3600.0, 1) AS hours_since_it_recorded,
+       round(seconds_behind / 60.0)                 AS minutes_collector_is_behind,
+       round(horizon_s / 3600.0, 1)                 AS horizon_h, horizon_state,
+       completeness_checked_at
+  FROM bas_v_collection_health
+ WHERE point_name ILIKE '%Unit_Status_Mode%';
+```
+
+*Hours since it recorded* may be large. *Minutes the collector is behind*
+should be about one poll (15). The second number is what *At risk* and the
+headroom badge are judged on: it counts from the last check at which the
+station's newest record was already held here (`behind_since`).
+
+**Symptom: the collector was down for days and the points read "At risk",
+not "Data lost".** By design. *At risk* is "the collector has been behind for
+more than half of what the station keeps", and it no longer turns into *Data
+lost* by waiting: with no pass, nothing has been recorded that shows an
+overwrite. The loss is very likely real. The first pass that reaches the
+station compares its oldest record with the checkpoint, writes a
+`roll_overwrite` row for exactly what is missing, and collects from there -
+so the loss appears in the *Recorded data gaps* table (and Home's *new data
+gaps* line for a module admin) with its true start and end, and the point
+goes back to *OK* in the same pass. *Collection Health shows a red banner: no
+collector pass has completed* and the *collector silent* email are what say
+the collector is down while it is down.
+
+**Symptom: a point stays "Data lost" with the collector running.** The
+collector found an overwrite and cannot get past it. Read why:
+
+```sql
+SELECT h.point_name, h.loss_evidence, c.last_record_ts, c.station_start, c.station_end,
+       c.last_status, c.consecutive_failures, c.last_error, c.completeness_checked_at,
+       (SELECT max(g.gap_end) FROM bas_data_gaps g
+         WHERE g.point_id = h.point_id AND g.cause = 'roll_overwrite') AS newest_overwrite_ends
+  FROM bas_v_collection_health h
+  JOIN bas_sync_checkpoints c USING (point_id)
+ WHERE h.roll_risk = 'data_lost' AND h.is_active;
+```
+
+- `last_status = 'error'` with a `last_error`: the pass records the gap and
+  then fails to fetch or to write. Fix what the error names (*The collector
+  stops on "permission denied" for a bas_\* table or sequence*; the station
+  entries). The status clears on the first pass that writes a record.
+- `last_status = 'ok'` and `station_start` later than `last_record_ts`, pass
+  after pass: the station answers, says it holds records, and returns none.
+  That is a station or collector fault, not a display one - run the collector
+  for that point by hand (phb-bas `RUNBOOK.md`) and read its log.
+
+Nothing on the platform clears *Data lost* by hand, and nothing should: it
+goes when the collector's newest record is past the loss. The gap row stays
+for good, which is the record of what was lost.
+
+**Grafana, `healthcheck.py` and Analyze give the same answer as the
+screens.** The rule is in the view (`bas_v_collection_health.roll_risk`,
+migration `20261209150000_bas_data_lost_needs_evidence`), not in the
+platform's code. `healthcheck.py` *(phb-bas)* raises *DATA ALREADY LOST* from
+`roll_risk = 'data_lost'`, so it now raises it only on evidence, and its
+wording - "the station overwrote records before we collected them" - is true
+whenever it fires.
+
+**After the deployment: nothing to run by hand.** The migration replaces one
+view. A replaced view keeps its grants, so `setup-bas-analyze-role.sql`,
+`setup-bas-collector-role.sql` and the phb-bas read-only role script do
+**not** need a re-run; `tests/bas-views.test.ts` proves it with the
+migration's own statement. Nothing in phb-bas needs updating.
+
+---
+
 ## A point was hidden automatically and should not have been
 
 Built 2026-12-07. The scheduler's point pass (every fifteen minutes,
@@ -11576,11 +11677,16 @@ way to read these.
 **Fix:** **Unhide** on its row in Settings → Points (or tick its *Shown*
 box). That is a person's choice: the point is stamped `hidden_source =
 'manual'`, and **no automatic step ever hides it again**. Know what you get
-back: until the history records again the point reads *Data lost* (or *Never
-collected*) and **counts in points at risk**, as it did before 2026-12-07.
-That is correct for a point you believe should be recording - it is the
-alarm you are asking for. If the history really is dead on the station and
-somebody simply wants it out of the way, leave it hidden.
+back: the point loses the *Stopped at the station* status and is judged like
+any other. Since 2026-12-09 that is **not** *Data lost* - a stopped history
+whose station still answers has lost nothing, so it reads *OK* in the risk
+column (*A point reads "Data lost", or read it every quiet night and no
+longer does*). A history that never had a reading reads *Never collected* and
+**counts in points at risk**. What you do get back is the point in reports,
+Analyze and the stuck-value check: the weekly report's Data Health lists it
+as offline or stale, which is the alarm for a point you believe should be
+recording. If the history really is dead on the station and somebody simply
+wants it out of the way, leave it hidden.
 
 To hand a point back to the platform after a person has shown or hidden it:
 `UPDATE bas_points SET hidden_source = NULL, is_visible = true WHERE point_id
@@ -11632,10 +11738,15 @@ card on Collection Health owns it (*Collection Health says a value has
 stopped changing*). This step hides a history that has stopped being
 written, never one that is written flat.
 
-**Symptom: Grafana or the office PC's health check still says `data_lost`
-for these points.** By design. `bas_v_collection_health` was not changed;
-the status is the platform's screens' (`lib/modules/bas/shown-risk.ts`), like
-labels and Hidden. `healthcheck.py` *(phb-bas)* will keep listing them.
+**Symptom: Grafana or Analyze shows `stopped_at_station` or
+`empty_at_station` in `roll_risk`.** Since 2026-12-09 the view says what the
+screens say (migration `20261209150000_bas_data_lost_needs_evidence`); from
+2026-12-07 until then the status was the platform's screens' alone and the
+view said `data_lost` / `never_collected` for these points. `healthcheck.py`
+*(phb-bas)* looks up `data_lost`, `at_risk` and `short_horizon` by name, so
+it no longer lists these points and needs no change. The Grafana dashboard
+*(phb-bas)* has no colour for the two new words; they show as plain text
+until somebody adds a mapping there.
 
 **Symptom: a scheduler execution reads Failed and its log says "the
 stopped-at-the-station step failed; see the line above".** The line above is
@@ -11646,8 +11757,8 @@ automatic steps write them, and all clear both together. *Run assignment
 now* on a station runs the same code for that station and shows the error.
 
 **There is no switch.** In an emergency, this puts back every point the step
-hid and keeps them shown - they read *Data lost* / *Never collected* and
-count at risk again:
+hid and keeps them shown - they are judged like any other point again
+(*Never collected*, and at risk, for the empty ones):
 
 ```sql
 UPDATE bas_points

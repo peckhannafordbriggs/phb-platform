@@ -696,10 +696,12 @@ measured horizons, and the collector's own record that the station was asked
 for that history and answered within a day - and shows it again when a new
 reading arrives. A history listed over 30 days that never had a record, with
 a station count of zero, is `empty_at_station`. One column,
-`bas_points.stopped_since`; no table; **no view changed**, so Grafana and
-`healthcheck.py` still say `data_lost`. What a screen shows is decided in
-one relation, `HEALTH_AS_SHOWN` (`lib/modules/bas/shown-risk.ts`), and holds
-only while the checkpoint's newest record still equals `stopped_since`.
+`bas_points.stopped_since`; no table. Until 2026-12-09 no view changed and
+Grafana and `healthcheck.py` went on saying `data_lost`; since then
+`bas_v_collection_health.roll_risk` says the two statuses itself (next
+entry). The status holds only while the checkpoint's newest record still
+equals `stopped_since`; the services read it through one relation,
+`HEALTH_AS_SHOWN` (`lib/modules/bas/shown-risk.ts`).
 Neither status is in `AT_RISK_ROLL_RISKS`: Collection Health draws *N points
 stopped at the station* under the at-risk figure, with the list; Settings →
 General shows *N hidden: stopped at the station* per station, and the Points
@@ -707,6 +709,25 @@ list filters to them, each with Unhide. A person's show or hide outranks the
 step for good, as for duplicate copies. `tests/bas-stopped-points.test.tsx`;
 `runbook.md` → *A point was hidden automatically and should not have been*;
 `WHY-ITS-BUILT-THIS-WAY.md` § 106.
+
+**"Data lost" needs evidence (2026-12-09).** `roll_risk` said `data_lost`
+when the newest record held was older than the station keeps, which is also
+true of a change-of-value history that has not changed: `Unit_Status_Mode`,
+two hours of measured horizon, read *Data lost* every quiet night with the
+collector up to date. `bas_v_collection_health` is replaced by one migration
+(`20261209150000_bas_data_lost_needs_evidence`, a view and its comments,
+nothing else). `data_lost` now means the collector's record shows an
+overwrite it has not collected past - the station's oldest record at the
+last check is later than our newest, or a `roll_overwrite` gap row ends
+after it (`loss_evidence`). `at_risk` is judged on `seconds_behind`, counted
+from the last check that found the collector up to date (`behind_since`),
+and no longer becomes `data_lost` by waiting. The headroom badge counts from
+the same number. `stopped_at_station` and `empty_at_station` are produced by
+the view, so every reader of it - Analyze, the read-only role, Grafana,
+`healthcheck.py` - gets the screens' answer. Owned by this repository; no
+collector change, no role script re-run. `tests/bas-views.test.ts`;
+`runbook.md` → *A point reads "Data lost", or read it every quiet night and
+no longer does*; `WHY-ITS-BUILT-THIS-WAY.md` § 109.
 
 ### Reports — `/bas/reports` (Phase 1, 2026-11-10)
 

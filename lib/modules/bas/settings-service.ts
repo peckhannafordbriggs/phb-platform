@@ -848,8 +848,7 @@ export async function getStationPoints(
       LEFT JOIN bas_stations         dst ON dst.station_id  = dq.station_id
       -- The horizon in its three states, from the one place that decides them.
       -- Cheap: the view reads checkpoints, never bas_readings.
-      -- As the screens read it: the stopped / empty status in place of the
-      -- view's own risk (lib/modules/bas/shown-risk.ts).
+      -- As the screens read it (lib/modules/bas/shown-risk.ts).
       LEFT JOIN ${HEALTH_AS_SHOWN} h ON h.point_id    = p.point_id
       -- The flat facts, LEFT and LATERAL: NULL for every point the role says
       -- not to check, four index probes for each that it does.

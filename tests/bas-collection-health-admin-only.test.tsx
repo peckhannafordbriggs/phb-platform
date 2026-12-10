@@ -228,7 +228,13 @@ async function seed(): Promise<Fixture> {
   await site(stationless.projectId, "Lonely");
 
   const now = Date.now();
-  const point = async (stationId: bigint, name: string, agoMs: number, visible = true) => {
+  const point = async (
+    stationId: bigint,
+    name: string,
+    agoMs: number,
+    visible = true,
+    lostStationStartAgoMs?: number,
+  ) => {
     const row = await testDb.basPoint.create({
       data: {
         stationId,
@@ -243,6 +249,10 @@ async function seed(): Promise<Fixture> {
             lastRecordTs: new Date(now - agoMs),
             lastRunAt: new Date(now - agoMs),
             lastStatus: "ok",
+            // Evidence of an overwrite, where the fixture means "lost": the
+            // station's oldest record is newer than our newest. Since
+            // 2026-12-09 the age of the newest record alone is only at_risk.
+            stationStart: lostStationStartAgoMs === undefined ? null : new Date(now - lostStationStartAgoMs),
           },
         },
       },
@@ -252,7 +262,7 @@ async function seed(): Promise<Fixture> {
 
   const healthy = await point(northStation.stationId, "Healthy", 5 * 60_000);
   const overdue = await point(northStation.stationId, "Overdue", 100 * HOUR);
-  await point(southStation.stationId, "LostHidden", 200 * HOUR, false);
+  await point(southStation.stationId, "LostHidden", 200 * HOUR, false, 120 * HOUR);
 
   await testDb.basReading.createMany({
     data: [

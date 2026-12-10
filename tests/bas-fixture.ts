@@ -335,11 +335,16 @@ export async function expectBasTablesEmpty(): Promise<void> {
  * Five active points, one per `roll_risk` state, plus four collector runs with
  * a deliberate hole in the middle.
  *
- * The risk states are produced by moving `last_record_ts`, never by writing
- * `roll_risk` - that column is computed by `bas_v_collection_health` and the
- * whole point of these tests is to check the view's arithmetic, not to restate
- * it. Horizon is capacity 500 x interval 900 = 450,000 s = 125 h, so half is
- * 62.5 h.
+ * The risk states are produced by what the collector would have left on the
+ * checkpoint, never by writing `roll_risk` - that column is computed by
+ * `bas_v_collection_health` and the whole point of these tests is to check the
+ * view's arithmetic, not to restate it. Horizon is capacity 500 x interval
+ * 900 = 450,000 s = 125 h, so half is 62.5 h.
+ *
+ * `data_lost` is EVIDENCE since 2026-12-09, never a clock: FanCmd's station
+ * reports its oldest record at 120 h while the newest we hold is 200 h old,
+ * so 80 hours of records were overwritten uncollected. Its newest record
+ * being 200 h old would, on its own, only make it `at_risk`.
  */
 export async function createHealthFixture(): Promise<HealthFixture> {
   const base = await testDb.$transaction(
@@ -357,7 +362,7 @@ export async function createHealthFixture(): Promise<HealthFixture> {
 
   await checkpoint(base.sat, ago(5 * MINUTE)); // ok
   await checkpoint(base.satSp, ago(100 * HOUR)); // at_risk: past half of 125 h
-  await checkpoint(base.fanCmd, ago(200 * HOUR)); // data_lost: past 125 h
+  await checkpoint(base.fanCmd, ago(200 * HOUR)); // data_lost, with the evidence below
   await checkpoint(base.unknown, ago(5 * MINUTE)); // roll_horizon_unknown
 
   // The completeness check's verdicts (add_bas_completeness), one point per
@@ -385,6 +390,11 @@ export async function createHealthFixture(): Promise<HealthFixture> {
   await verdict(base.sat, "complete", 500, 500);
   await verdict(base.satSp, "incomplete", 500, 430);
   await verdict(base.fanCmd, "backfilling", 2500, 1000);
+  // The evidence: the station's oldest record is newer than our newest.
+  await testDb.basSyncCheckpoint.update({
+    where: { pointId: base.fanCmd },
+    data: { stationStart: ago(120 * HOUR), stationEnd: ago(5 * MINUTE) },
+  });
   // base.fanStatus gets no checkpoint at all -> never_collected.
 
   await testDb.basReading.createMany({

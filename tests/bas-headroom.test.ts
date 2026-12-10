@@ -29,6 +29,7 @@ function point(over: Partial<PointHealthRow> = {}): PointHealthRow {
     risk: "ok",
     lastReadingAt: "2026-08-28T12:00:00.000Z",
     minutesAgo: 60,
+    minutesBehind: 60,
     rollHorizonHours: 41.7,
     horizonSource: "configured",
     horizon: {
@@ -50,8 +51,8 @@ function point(over: Partial<PointHealthRow> = {}): PointHealthRow {
 }
 
 describe("the number itself", () => {
-  it("is the horizon less the time since collection", () => {
-    // 41.7 h horizon, collected an hour ago.
+  it("is the horizon less how long the collector has been behind", () => {
+    // 41.7 h horizon, an hour behind.
     expect(computeHeadroom([point()]).hours).toBeCloseTo(40.7, 5);
   });
 
@@ -61,9 +62,9 @@ describe("the number itself", () => {
      * would report comfort while one sensor was minutes from the edge.
      */
     const result = computeHeadroom([
-      point({ pointId: "a", minutesAgo: 60 }),
-      point({ pointId: "b", minutesAgo: 40 * 60 }),
-      point({ pointId: "c", minutesAgo: 120 }),
+      point({ pointId: "a", minutesBehind: 60 }),
+      point({ pointId: "b", minutesBehind: 40 * 60 }),
+      point({ pointId: "c", minutesBehind: 120 }),
     ]);
 
     expect(result.hours).toBeCloseTo(1.7, 5);
@@ -73,15 +74,15 @@ describe("the number itself", () => {
   it("goes negative when a point is already past its horizon", () => {
     // Not clamped to zero: "already losing" is a different fact from "just ran
     // out", and the caller decides how to say it.
-    const result = computeHeadroom([point({ minutesAgo: 50 * 60 })]);
+    const result = computeHeadroom([point({ minutesBehind: 50 * 60 })]);
 
     expect(result.hours).toBeLessThan(0);
   });
 
   it("handles differing horizons across points", () => {
     const result = computeHeadroom([
-      point({ pointId: "a", rollHorizonHours: 41.7, minutesAgo: 60 }),
-      point({ pointId: "b", rollHorizonHours: 6, minutesAgo: 60 }),
+      point({ pointId: "a", rollHorizonHours: 41.7, minutesBehind: 60 }),
+      point({ pointId: "b", rollHorizonHours: 6, minutesBehind: 60 }),
     ]);
 
     expect(result.hours).toBeCloseTo(5, 5);
@@ -94,7 +95,7 @@ describe("what does NOT contribute", () => {
    */
   it("excludes a point whose horizon is unknown", () => {
     const result = computeHeadroom([
-      point({ pointId: "known", minutesAgo: 60 }),
+      point({ pointId: "known", minutesBehind: 60 }),
       point({ pointId: "unknown", rollHorizonHours: null, risk: "roll_horizon_unknown" }),
     ]);
 
@@ -107,7 +108,7 @@ describe("what does NOT contribute", () => {
   it("excludes a point that has never been collected", () => {
     // No "time since" to subtract, so there is no headroom to compute - not zero.
     const result = computeHeadroom([
-      point({ pointId: "never", minutesAgo: null, lastReadingAt: null, risk: "never_collected" }),
+      point({ pointId: "never", minutesAgo: null, minutesBehind: null, lastReadingAt: null, risk: "never_collected" }),
     ]);
 
     expect(result.known).toBe(0);
@@ -147,7 +148,7 @@ describe("what does NOT contribute", () => {
    */
   it("counts a not-full buffer on its own line, never as unknown", () => {
     const result = computeHeadroom([
-      point({ pointId: "known", minutesAgo: 60 }),
+      point({ pointId: "known", minutesBehind: 60 }),
       notFull("nf"),
     ]);
 
@@ -161,7 +162,7 @@ describe("what does NOT contribute", () => {
   it("does not let a not-full buffer contribute a number", () => {
     // Even with a stale checkpoint - nothing has rolled, so there is nothing
     // to count down towards.
-    const result = computeHeadroom([notFull("a", { minutesAgo: 400 * 24 * 60 })]);
+    const result = computeHeadroom([notFull("a", { minutesBehind: 400 * 24 * 60 })]);
 
     expect(result.hours).toBeNull();
     expect(result.notFull).toBe(1);
@@ -191,9 +192,9 @@ describe("the badge never hides an unknown behind a clean number", () => {
 
   it("says how much of the set the number covers when part is unknown", () => {
     const points = [
-      point({ pointId: "a", minutesAgo: 60 }),
-      point({ pointId: "b", minutesAgo: 60 }),
-      point({ pointId: "c", minutesAgo: 60 }),
+      point({ pointId: "a", minutesBehind: 60 }),
+      point({ pointId: "b", minutesBehind: 60 }),
+      point({ pointId: "c", minutesBehind: 60 }),
       point({ pointId: "d", rollHorizonHours: null, risk: "roll_horizon_unknown" }),
     ];
 
@@ -227,7 +228,7 @@ describe("the badge never hides an unknown behind a clean number", () => {
   });
 
   it("says there is none left rather than a negative number", () => {
-    const text = describeHeadroom(computeHeadroom([point({ minutesAgo: 50 * 60 })]));
+    const text = describeHeadroom(computeHeadroom([point({ minutesBehind: 50 * 60 })]));
 
     expect(text).toBe("No headroom left");
     expect(text).not.toContain("-");
@@ -235,7 +236,7 @@ describe("the badge never hides an unknown behind a clean number", () => {
 
   it("still names the unknown share when there is no headroom left", () => {
     const points = [
-      point({ pointId: "a", minutesAgo: 50 * 60 }),
+      point({ pointId: "a", minutesBehind: 50 * 60 }),
       point({ pointId: "b", rollHorizonHours: null, risk: "roll_horizon_unknown" }),
     ];
 
@@ -249,7 +250,7 @@ describe("the badge never hides an unknown behind a clean number", () => {
   });
 
   it("names a not-full buffer as what it is, not as unknown", () => {
-    const text = describeHeadroom(computeHeadroom([point({ minutesAgo: 60 }), notFull("b")]));
+    const text = describeHeadroom(computeHeadroom([point({ minutesBehind: 60 }), notFull("b")]));
 
     expect(text).toBe("40.7 h headroom across 1 of 2 points, 1 not full yet");
     expect(text).not.toContain("unknown");
@@ -257,7 +258,7 @@ describe("the badge never hides an unknown behind a clean number", () => {
 
   it("names both shares when a set has an unknown and a not-full point", () => {
     const points = [
-      point({ pointId: "a", minutesAgo: 60 }),
+      point({ pointId: "a", minutesBehind: 60 }),
       point({ pointId: "b", rollHorizonHours: null, risk: "roll_horizon_unknown" }),
       notFull("c"),
     ];
@@ -283,5 +284,58 @@ describe("the badge never hides an unknown behind a clean number", () => {
     expect(describeHeadroom(computeHeadroom(points))).toBe(
       "Headroom unknown, 1 not full yet",
     );
+  });
+});
+
+describe("behind is not the age of the newest record (2026-12-09)", () => {
+  /**
+   * Unit_Status_Mode: a change-of-value history with a measured horizon of two
+   * hours. Overnight the unit sits in one mode, the newest record is five
+   * hours old, and the collector has read the station every fifteen minutes
+   * and holds everything it has. Counting down from the newest record's age
+   * read "No headroom left" for a point that had lost nothing.
+   */
+  it("counts a quiet history from the collector's last up-to-date check, not from its newest record", () => {
+    const quiet = point({ rollHorizonHours: 2, minutesAgo: 5 * 60, minutesBehind: 10 });
+
+    const result = computeHeadroom([quiet]);
+
+    expect(result.hours).toBeCloseTo(2 - 10 / 60, 5);
+    expect(describeHeadroom(result)).not.toMatch(/no headroom/i);
+  });
+
+  it("never reads minutesAgo: the newest record's age alone changes nothing", () => {
+    const a = computeHeadroom([point({ minutesAgo: 1, minutesBehind: 30 })]);
+    const b = computeHeadroom([point({ minutesAgo: 100_000, minutesBehind: 30 })]);
+
+    expect(a).toEqual(b);
+  });
+
+  it("gives a point with EVIDENCE of loss no headroom, whatever its clock says", () => {
+    // data_lost is the collector's record of an overwrite it has not collected
+    // past. A point can be minutes behind by the clock and still be losing.
+    const lost = point({ risk: "data_lost", rollHorizonHours: 41.7, minutesBehind: 10 });
+
+    const result = computeHeadroom([lost, point({ pointId: "fine" })]);
+
+    expect(result.hours).toBe(0);
+    expect(result.known).toBe(2);
+    expect(describeHeadroom(result)).toMatch(/no headroom left/i);
+  });
+
+  it("keeps the deficit when a losing point is also past its horizon by the clock", () => {
+    const lost = point({ risk: "data_lost", rollHorizonHours: 2, minutesBehind: 5 * 60 });
+
+    expect(computeHeadroom([lost]).hours).toBeCloseTo(-3, 5);
+  });
+
+  it("counts a losing point with no horizon as known and out of headroom, not as unknown", () => {
+    const lost = point({ risk: "data_lost", rollHorizonHours: null, minutesBehind: 10 });
+
+    const result = computeHeadroom([lost]);
+
+    expect(result.hours).toBe(0);
+    expect(result.known).toBe(1);
+    expect(result.unknown).toBe(0);
   });
 });

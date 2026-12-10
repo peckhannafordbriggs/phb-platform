@@ -1,5 +1,8 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { disconnectDb, testDb } from "./db";
+import { EMPTY_AT_STATION, STOPPED_AT_STATION } from "@/lib/modules/bas/stopped-points";
 import {
   COLLECTOR_POLL_INTERVAL_MINUTES,
   ROLL_SAFETY_FACTOR,
@@ -163,6 +166,12 @@ describe("every view runs and returns rows with the expected columns", () => {
       "shortest_full_span_s",
       "current_full_span_s",
       "horizon_state",
+      // bas_data_lost_needs_evidence (2026-12-09). How long the collector has
+      // been behind (not how old the newest record is), and why a point is
+      // data_lost.
+      "behind_since",
+      "seconds_behind",
+      "loss_evidence",
     ],
     bas_v_data_dictionary: [
       "object_name",
@@ -413,8 +422,12 @@ describe("bas_v_collection_health classifies roll risk", () => {
    * before we collected them, permanently - and `roll_horizon_unknown`, which is
    * an absence of knowledge and must never render green.
    *
-   * The fixture horizon is 500 x 900 = 450000s = 5.2 days, so the boundaries are
-   * 2.6 days (at_risk) and 5.2 days (data_lost).
+   * The fixture horizon is 500 x 900 = 450000s = 5.2 days, so `at_risk` begins
+   * at 2.6 days behind. There is no second boundary at 5.2 (2026-12-09):
+   * `data_lost` is evidence of an overwrite, never a length of time, and has
+   * its own describe block below. These tests move `last_record_ts` on a
+   * checkpoint with no recorded check, which is "behind since the newest
+   * record held".
    */
   async function riskAfter(tx: Tx, pointId: bigint, interval: string) {
     await tx.$executeRawUnsafe(
@@ -445,13 +458,15 @@ describe("bas_v_collection_health classifies roll risk", () => {
     });
   });
 
-  it("reads data_lost past the whole horizon", async () => {
+  it("reads at_risk, not data_lost, past the whole horizon when nothing shows an overwrite", async () => {
     await inRollback(async (tx) => {
       const f = await withData(tx);
 
-      // 10 days against a 5.2-day horizon. Those records are gone from the
-      // station and exist nowhere - no alarm, no log entry, no gap marker.
-      expect(await riskAfter(tx, f.sat, "10 days")).toBe("data_lost");
+      // 10 days against a 5.2-day horizon. Until 2026-12-09 this read
+      // data_lost, from the clock alone. Records are very likely gone - and
+      // the first pass that reaches the station records exactly which, as a
+      // gap row, which is the evidence data_lost now waits for.
+      expect(await riskAfter(tx, f.sat, "10 days")).toBe("at_risk");
     });
   });
 
@@ -583,7 +598,7 @@ describe("bas_v_collection_health classifies roll risk", () => {
     });
   });
 
-  it("judges at_risk and data_lost against the measured two hours, not against unknown", async () => {
+  it("judges at_risk against the measured two hours, not against unknown", async () => {
     await inRollback(async (tx) => {
       const f = await withData(tx);
 
@@ -592,11 +607,17 @@ describe("bas_v_collection_health classifies roll risk", () => {
         (await measured(tx, f.unknown, { capacity: 500, count: 500, spanS: 7200, ago: "90 minutes" }))
           ?.roll_risk,
       ).toBe("at_risk");
-      // 3 hours: the station has rolled records we never collected.
+      // 3 hours behind, with no check recorded since: still at_risk. Whether
+      // the station has rolled records is a question for evidence
+      // (2026-12-09), and 50 minutes - inside half - is ok.
       expect(
         (await measured(tx, f.unknown, { capacity: 500, count: 500, spanS: 7200, ago: "3 hours" }))
           ?.roll_risk,
-      ).toBe("data_lost");
+      ).toBe("at_risk");
+      expect(
+        (await measured(tx, f.unknown, { capacity: 500, count: 500, spanS: 7200, ago: "50 minutes" }))
+          ?.roll_risk,
+      ).toBe("ok");
     });
   });
 
@@ -667,8 +688,9 @@ describe("bas_v_collection_health classifies roll risk", () => {
     await inRollback(async (tx) => {
       const f = await withData(tx);
 
-      // Stored shortest 2 h, station reporting 10 h today. Collected 3 h ago:
-      // inside 10 h, past 2 h. The 2 h governs, so this is data_lost.
+      // Stored shortest 2 h, station reporting 10 h today. 3 h behind: past
+      // half of 2 h, inside half of 10 h. The 2 h governs, so this is at_risk
+      // - under the 10 h span it would read ok.
       const row = await measured(tx, f.unknown, {
         capacity: 500, count: 500, spanS: 36_470, ago: "3 hours", shortestS: 7200,
       });
@@ -679,7 +701,7 @@ describe("bas_v_collection_health classifies roll risk", () => {
       expect(row?.horizon_s).toBe(7200);
       expect(row?.horizon_source).toBe("measured");
       expect(row?.horizon_state).toBe("measured");
-      expect(row?.roll_risk).toBe("data_lost");
+      expect(row?.roll_risk).toBe("at_risk");
     });
   });
 
@@ -958,14 +980,15 @@ describe("bas_v_collection_health classifies roll risk", () => {
 
       // sat is configured at 500 x 900 = 450000 s. The station says its full
       // buffer spans 7200 s - the interval in Workbench is wrong, or the point
-      // was reconfigured. The measurement wins, and says so.
+      // was reconfigured. The measurement wins, and says so: 3 h behind is
+      // at_risk against 7200 s and would be ok against 450000 s.
       const row = await measured(tx, f.sat, {
         capacity: 500, count: 500, spanS: 7200, ago: "3 hours",
       });
 
       expect(row?.horizon_source).toBe("measured");
       expect(row?.horizon_s).toBe(7200);
-      expect(row?.roll_risk).toBe("data_lost");
+      expect(row?.roll_risk).toBe("at_risk");
     });
   });
 
@@ -1068,5 +1091,483 @@ describe("bas_v_collection_health classifies roll risk", () => {
         590,
       );
     });
+  });
+});
+
+/**
+ * `data_lost` needs evidence (2026-12-09, the
+ * 20261209150000_bas_data_lost_needs_evidence migration).
+ *
+ * THE RULE BEFORE: now() - last_record_ts > horizon_s. The age of the newest
+ * record held, against what the station keeps. It cannot tell a collector
+ * that is behind from a history that is quiet, and Unit_Status_Mode - a
+ * change-of-value trend with two hours of horizon - read "Data lost" every
+ * night the unit sat in one mode, with the collector up to date.
+ *
+ * THE RULE NOW: the collector's own record shows an overwrite it has not
+ * collected past. Either the oldest record the station still held at the last
+ * check is newer than the newest record held here, or a roll_overwrite gap
+ * row ends after it. And `at_risk` counts from when the collector was last up
+ * to date (`behind_since`), not from the newest record.
+ *
+ * MUTATIONS, each applied to the TEST database's view and restored,
+ * 2026-12-09, with this file and tests/bas-at-risk-predicate.test.ts run
+ * after each (84 tests; 84 passed again once restored). What failed:
+ *   E1  data_lost back to the clock (now() - last_record_ts > horizon_s)
+ *         -> 13: "a quiet change-of-value history ...", "stays ok for a
+ *            quiet history ...", "past the whole horizon with no evidence
+ *            ...", both "a real overwrite ..." and eight more
+ *   E2  the station_start evidence removed
+ *         -> 7: both "a real overwrite ..." here, and five surfaces in the
+ *            predicate file (its lost point is lost by this evidence)
+ *   E3  the open-gap evidence removed
+ *         -> 2: "an overwrite the collector recorded ...", "another point's
+ *            gap ..."
+ *   E4  the gap test without `gap_end > last_record_ts` (any gap, for ever)
+ *         -> 1: "is no longer data_lost once the collector has collected
+ *            past it ..."
+ *   E5  the gap test without `cause = 'roll_overwrite'`
+ *         -> 1: "a gap of another cause is not evidence ..."
+ *   E6  behind_since := last_record_ts always (the old clock for at_risk)
+ *         -> 4: "a quiet change-of-value history ...", "stays ok ...", "a
+ *            horizon under four polls ...", "counts behind from the last
+ *            check ..."
+ *   E7  the two stopped branches removed
+ *         -> 11: "reads stopped_at_station ...", "reads empty_at_station
+ *            ..." here, and nine in the predicate file
+ *   E8  the stopped branch without `last_record_ts IS NOT DISTINCT FROM
+ *       stopped_since`
+ *         -> 1: "only while the newest record is still the one it was
+ *            hidden on"
+ */
+describe("bas_v_collection_health: data lost needs evidence", () => {
+  interface Evidence {
+    roll_risk: string;
+    loss_evidence: string | null;
+    seconds_behind: bigint | null;
+    seconds_since_last_record: bigint | null;
+    behind_since: Date | null;
+    horizon_s: number | null;
+  }
+  const read = async (tx: Tx, pointId: bigint) =>
+    (
+      await tx.$queryRaw<Evidence[]>`
+        SELECT roll_risk, loss_evidence, seconds_behind, seconds_since_last_record,
+               behind_since, horizon_s
+          FROM bas_v_collection_health WHERE point_id = ${pointId}`
+    )[0]!;
+
+  /**
+   * What one collector pass leaves on a checkpoint, as offsets from now().
+   * `null` clears a column. The collector writes station_start / station_end /
+   * completeness_checked_at together, only when the station answers.
+   */
+  async function checkpoint(
+    tx: Tx,
+    pointId: bigint,
+    c: { last: string | null; stationStart?: string | null; stationEnd?: string | null; checked?: string | null },
+  ) {
+    const at = (v: string | null | undefined) => (v == null ? "NULL" : `now() - interval '${v}'`);
+    await tx.$executeRawUnsafe(
+      `INSERT INTO bas_sync_checkpoints
+         (point_id, last_record_ts, last_run_at, last_status, station_start, station_end, completeness_checked_at)
+       VALUES ($1, ${at(c.last)}, now(), 'ok', ${at(c.stationStart)}, ${at(c.stationEnd)}, ${at(c.checked)})
+       ON CONFLICT (point_id) DO UPDATE
+         SET last_record_ts = EXCLUDED.last_record_ts,
+             station_start = EXCLUDED.station_start,
+             station_end = EXCLUDED.station_end,
+             completeness_checked_at = EXCLUDED.completeness_checked_at`,
+      pointId,
+    );
+  }
+  const gap = (tx: Tx, pointId: bigint, start: string, end: string, cause = "roll_overwrite") =>
+    tx.$executeRawUnsafe(
+      `INSERT INTO bas_data_gaps (point_id, gap_start, gap_end, cause)
+       VALUES ($1, now() - interval '${start}', now() - interval '${end}', $2)`,
+      pointId,
+      cause,
+    );
+  /** Unit_Status_Mode: capacity 500, no interval, a full buffer once seen to span two hours. */
+  async function twoHourCov(tx: Tx, pointId: bigint) {
+    await tx.$executeRaw`UPDATE bas_points SET capacity = 500, collection_interval_s = NULL WHERE point_id = ${pointId}`;
+    await tx.$executeRaw`
+      UPDATE bas_sync_checkpoints
+         SET station_count = 500, observed_span_s = 36470, shortest_full_span_s = 7200
+       WHERE point_id = ${pointId}`;
+  }
+
+  // ---- the three the change was asked to prove ------------------------------
+
+  it("a real overwrite: the station's oldest record is newer than our newest, and that is data_lost", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+
+      // sat keeps 5.2 days. Our newest record is 6 hours old - far inside the
+      // horizon, so the old clock rule said ok - but at its last check the
+      // station's OLDEST record was 2 hours old. Four hours of records were
+      // written and overwritten without being collected.
+      await checkpoint(tx, f.sat, { last: "6 hours", stationStart: "2 hours", stationEnd: "1 minute", checked: "1 minute" });
+
+      const row = await read(tx, f.sat);
+      expect(row.roll_risk).toBe("data_lost");
+      expect(row.loss_evidence).toBe("station_start_past_checkpoint");
+    });
+  });
+
+  it("a real overwrite is data_lost whether or not the history's size is known", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+
+      // `unknown` has no capacity, no interval and no count: no horizon at
+      // all. The clock rule could never call it lost. Evidence can.
+      await checkpoint(tx, f.unknown, { last: "6 hours", stationStart: "2 hours", stationEnd: "1 minute", checked: "1 minute" });
+
+      const row = await read(tx, f.unknown);
+      expect(row.horizon_s).toBeNull();
+      expect(row.roll_risk).toBe("data_lost");
+    });
+  });
+
+  it("a quiet change-of-value history with a short horizon has lost nothing: ok, not data_lost", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+
+      // Unit_Status_Mode overnight. The newest record is five hours old -
+      // two and a half times the two-hour horizon - because the unit has sat
+      // in one mode. The collector read the station ten minutes ago and the
+      // station's newest record is the one already held.
+      await checkpoint(tx, f.unknown, { last: "5 hours", stationStart: "15 hours", stationEnd: "5 hours", checked: "10 minutes" });
+      await twoHourCov(tx, f.unknown);
+
+      const row = await read(tx, f.unknown);
+      expect(row.horizon_s).toBe(7200);
+      expect(row.loss_evidence).toBeNull();
+      expect(row.roll_risk).toBe("ok");
+      // The two clocks, side by side: five hours since it last recorded, ten
+      // minutes behind.
+      expect(Number(row.seconds_since_last_record)).toBeGreaterThanOrEqual(5 * 3600 - 5);
+      expect(Number(row.seconds_behind)).toBeGreaterThanOrEqual(595);
+      expect(Number(row.seconds_behind)).toBeLessThan(700);
+    });
+  });
+
+  it("stays ok for a quiet history however long it is quiet", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+
+      for (const quiet of ["3 hours", "2 days", "40 days", "400 days"]) {
+        await checkpoint(tx, f.unknown, { last: quiet, stationStart: "500 days", stationEnd: quiet, checked: "10 minutes" });
+        await twoHourCov(tx, f.unknown);
+        expect((await read(tx, f.unknown)).roll_risk, `quiet for ${quiet}`).toBe("ok");
+      }
+    });
+  });
+
+  it("a horizon under four polls is still short_horizon for a quiet history - red, and not data_lost", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await checkpoint(tx, f.unknown, { last: "5 hours", stationStart: "6 hours", stationEnd: "5 hours", checked: "10 minutes" });
+      await twoHourCov(tx, f.unknown);
+      await tx.$executeRaw`UPDATE bas_sync_checkpoints SET shortest_full_span_s = 3000 WHERE point_id = ${f.unknown}`;
+
+      const row = await read(tx, f.unknown);
+      expect(row.horizon_s).toBe(3000);
+      expect(row.roll_risk).toBe("short_horizon");
+    });
+  });
+
+  it("a point with no pass yet is never_collected, with no evidence and nothing to be behind of", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+
+      // fanCmd: discovered, no checkpoint row at all.
+      const none = await read(tx, f.fanCmd);
+      expect(none.roll_risk).toBe("never_collected");
+      expect(none.loss_evidence).toBeNull();
+      expect(none.behind_since).toBeNull();
+      expect(none.seconds_behind).toBeNull();
+
+      // A checkpoint row with no record - the station answered and the
+      // history is empty - is the same, even beside a stray gap row.
+      await checkpoint(tx, f.fanCmd, { last: null, stationStart: null, stationEnd: null, checked: "5 minutes" });
+      await gap(tx, f.fanCmd, "3 days", "1 day");
+      const empty = await read(tx, f.fanCmd);
+      expect(empty.roll_risk).toBe("never_collected");
+      expect(empty.loss_evidence).toBeNull();
+      expect(empty.seconds_behind).toBeNull();
+    });
+  });
+
+  // ---- the gap row as evidence ----------------------------------------------
+
+  it("an overwrite the collector recorded and has not collected past is data_lost", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+
+      // The collector writes the gap row BEFORE it fetches. This is a pass
+      // that found the loss - records between 6 h and 2 h ago overwritten -
+      // and then failed: the checkpoint is where it was, and no check was
+      // recorded, so station_start says nothing.
+      await checkpoint(tx, f.sat, { last: "6 hours" });
+      await gap(tx, f.sat, "6 hours", "2 hours");
+
+      const row = await read(tx, f.sat);
+      expect(row.roll_risk).toBe("data_lost");
+      expect(row.loss_evidence).toBe("overwrite_gap_open");
+    });
+  });
+
+  it("is no longer data_lost once the collector has collected past it, and the gap row stays", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await gap(tx, f.sat, "6 hours", "2 hours");
+
+      // The next pass collected from the station's oldest record to its
+      // newest. The loss is history now: in bas_data_gaps, not in roll_risk.
+      await checkpoint(tx, f.sat, { last: "1 minute", stationStart: "2 hours", stationEnd: "1 minute", checked: "1 minute" });
+
+      const row = await read(tx, f.sat);
+      expect(row.loss_evidence).toBeNull();
+      expect(row.roll_risk).toBe("ok");
+      expect(await countRows(tx, `bas_data_gaps WHERE point_id = ${f.sat}`)).toBe(1);
+    });
+  });
+
+  it("a gap of another cause is not evidence of an overwrite", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await checkpoint(tx, f.sat, { last: "6 hours" });
+      await gap(tx, f.sat, "6 hours", "2 hours", "collector_down");
+
+      const row = await read(tx, f.sat);
+      expect(row.loss_evidence).toBeNull();
+      expect(row.roll_risk).toBe("ok");
+    });
+  });
+
+  it("another point's gap is not this point's evidence", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await checkpoint(tx, f.sat, { last: "6 hours" });
+      await checkpoint(tx, f.satSp, { last: "6 hours" });
+      await gap(tx, f.satSp, "6 hours", "2 hours");
+
+      expect((await read(tx, f.sat)).roll_risk).toBe("ok");
+      expect((await read(tx, f.satSp)).roll_risk).toBe("data_lost");
+    });
+  });
+
+  // ---- behind, without evidence ---------------------------------------------
+
+  it("past the whole horizon with no evidence is at_risk, at any staleness - never data_lost", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+
+      // 5.2 days of horizon; the collector has not been seen for 10, 40, 400.
+      // Records are very likely being overwritten. Nothing recorded says so
+      // yet, and the first pass that reaches the station will.
+      for (const behind of ["10 days", "40 days", "400 days"]) {
+        await checkpoint(tx, f.sat, { last: behind });
+        const row = await read(tx, f.sat);
+        expect(row.roll_risk, `behind ${behind}`).toBe("at_risk");
+        expect(row.loss_evidence, `behind ${behind}`).toBeNull();
+      }
+    });
+  });
+
+  it("counts behind from the last check that found the collector up to date, when that check is old", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+
+      // Up to date four days ago, and not checked since: four days behind
+      // (past half of 5.2), though the newest record is four days old either
+      // way. Then the same record with a check ten minutes ago: ok.
+      await checkpoint(tx, f.sat, { last: "4 days", stationStart: "9 days", stationEnd: "4 days", checked: "4 days" });
+      expect((await read(tx, f.sat)).roll_risk).toBe("at_risk");
+
+      await checkpoint(tx, f.sat, { last: "4 days", stationStart: "9 days", stationEnd: "4 days", checked: "10 minutes" });
+      const row = await read(tx, f.sat);
+      expect(row.roll_risk).toBe("ok");
+      expect(Number(row.seconds_behind)).toBeLessThan(700);
+    });
+  });
+
+  it("is behind since its newest record when the last check left records on the station uncollected", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+
+      // Checked ten minutes ago, but the station's newest record is newer
+      // than ours: the check did not find the collector up to date, so it
+      // does not reset the clock.
+      await checkpoint(tx, f.sat, { last: "4 days", stationStart: "5 days", stationEnd: "11 minutes", checked: "10 minutes" });
+
+      const row = await read(tx, f.sat);
+      expect(row.roll_risk).toBe("at_risk");
+      expect(Number(row.seconds_behind)).toBeGreaterThanOrEqual(4 * 86_400 - 5);
+    });
+  });
+
+  it("is behind since its newest record when no check has ever been recorded", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await checkpoint(tx, f.sat, { last: "4 days" });
+
+      const row = await read(tx, f.sat);
+      expect(row.roll_risk).toBe("at_risk");
+      expect(Number(row.seconds_behind)).toBe(Number(row.seconds_since_last_record));
+    });
+  });
+});
+
+describe("bas_v_collection_health: the two stopped states are the view's own", () => {
+  /**
+   * 2026-12-07 gave the platform's screens `stopped_at_station` and
+   * `empty_at_station` for a point the automatic pass had hidden, while the
+   * view went on saying `data_lost` / `never_collected` to Analyze's SQL, the
+   * read-only role, Grafana and healthcheck.py. Since 2026-12-09 the view
+   * says it, by the screens' own test.
+   */
+  const riskOf = async (tx: Tx, pointId: bigint) =>
+    (await tx.$queryRaw<Array<{ roll_risk: string }>>`
+      SELECT roll_risk FROM bas_v_collection_health WHERE point_id = ${pointId}`)[0]?.roll_risk;
+  /** As lib/modules/bas/auto-hide-stopped.ts leaves a point it hid as stopped. */
+  const hideAsStopped = (tx: Tx, pointId: bigint) =>
+    tx.$executeRaw`
+      UPDATE bas_points p
+         SET is_visible = false, hidden_source = 'auto', hidden_reason = 'stopped_at_station',
+             stopped_since = (SELECT last_record_ts FROM bas_sync_checkpoints c WHERE c.point_id = p.point_id)
+       WHERE p.point_id = ${pointId}`;
+
+  it("uses the platform's two words, letter for letter", () => {
+    // The view spells them as literals; shown-risk.ts used to build them from
+    // these constants. If either constant changes, the view must too.
+    expect(STOPPED_AT_STATION).toBe("stopped_at_station");
+    expect(EMPTY_AT_STATION).toBe("empty_at_station");
+  });
+
+  it("reads stopped_at_station for a point the platform hid as stopped", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await tx.$executeRaw`
+        UPDATE bas_sync_checkpoints SET last_record_ts = now() - interval '334 days' WHERE point_id = ${f.sat}`;
+      await hideAsStopped(tx, f.sat);
+
+      expect(await riskOf(tx, f.sat)).toBe("stopped_at_station");
+    });
+  });
+
+  it("only while the newest record is still the one it was hidden on", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await tx.$executeRaw`
+        UPDATE bas_sync_checkpoints SET last_record_ts = now() - interval '334 days' WHERE point_id = ${f.sat}`;
+      await hideAsStopped(tx, f.sat);
+
+      // The collector writes a newer record. The mark is still on the point -
+      // the pass that clears it has not run - and the status is already gone.
+      await tx.$executeRaw`
+        UPDATE bas_sync_checkpoints SET last_record_ts = now() - interval '1 minute' WHERE point_id = ${f.sat}`;
+
+      expect(await riskOf(tx, f.sat)).toBe("ok");
+    });
+  });
+
+  it("reads empty_at_station for a point hidden as empty, until its first record", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await tx.$executeRaw`
+        UPDATE bas_points
+           SET is_visible = false, hidden_source = 'auto', hidden_reason = 'empty_at_station'
+         WHERE point_id = ${f.fanCmd}`;
+      expect(await riskOf(tx, f.fanCmd)).toBe("empty_at_station");
+
+      await tx.$executeRaw`
+        INSERT INTO bas_sync_checkpoints (point_id, last_record_ts, last_status)
+        VALUES (${f.fanCmd}, now() - interval '1 minute', 'ok')`;
+      expect(await riskOf(tx, f.fanCmd)).not.toBe("empty_at_station");
+    });
+  });
+
+  it("gives no status to a point a person hid, or one hidden as a duplicate copy", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await tx.$executeRaw`
+        UPDATE bas_points SET is_visible = false, hidden_source = 'manual' WHERE point_id = ${f.sat}`;
+      await tx.$executeRaw`
+        UPDATE bas_points
+           SET is_visible = false, hidden_source = 'auto', hidden_reason = 'duplicate_copy', duplicate_of = ${f.sat}
+         WHERE point_id = ${f.fanCmd}`;
+
+      expect(await riskOf(tx, f.sat)).toBe("ok");
+      expect(await riskOf(tx, f.fanCmd)).toBe("never_collected");
+    });
+  });
+
+  it("still returns a row for every point: hiding filters nothing out of the view", async () => {
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      const before = await countRows(tx, `bas_v_collection_health WHERE site_id = ${f.siteId}`);
+      await tx.$executeRaw`UPDATE bas_points SET is_visible = false, hidden_source = 'manual' WHERE point_id = ${f.sat}`;
+      expect(await countRows(tx, `bas_v_collection_health WHERE site_id = ${f.siteId}`)).toBe(before);
+    });
+  });
+});
+
+describe("the 2026-12-09 view change needs no role script re-run", () => {
+  /**
+   * The claim at the top of the migration, proved with the migration's own
+   * statement: CREATE OR REPLACE VIEW keeps every grant on the view, the three
+   * appended columns are readable under the grant a role already holds, and
+   * the view reads bas_data_gaps as its owner, so a reader needs no grant on
+   * that table.
+   */
+  it("a role holding only SELECT on the view still reads it, new columns included, after the view is replaced", async () => {
+    const sql = (
+      await readFile(
+        path.join(process.cwd(), "prisma/migrations/20261209150000_bas_data_lost_needs_evidence/migration.sql"),
+        "utf8",
+      )
+    ).replace(/\r\n/g, "\n");
+    const start = sql.indexOf("CREATE OR REPLACE VIEW bas_v_collection_health AS");
+    const end = sql.indexOf(") ev;", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const createView = sql.slice(start, end + ") ev;".length);
+
+    await inRollback(async (tx) => {
+      const f = await withData(tx);
+      await tx.$executeRawUnsafe(`CREATE ROLE zztest_health_reader NOLOGIN`);
+      await tx.$executeRawUnsafe(`GRANT SELECT ON bas_v_collection_health TO zztest_health_reader`);
+
+      // The migration's statement, run over a view that already has a grantee.
+      await tx.$executeRawUnsafe(createView);
+
+      const [priv] = await tx.$queryRaw<Array<{ view: boolean; col: boolean; gaps: boolean; points: boolean }>>`
+        SELECT has_table_privilege('zztest_health_reader', 'bas_v_collection_health', 'SELECT') AS view,
+               has_column_privilege('zztest_health_reader', 'bas_v_collection_health', 'loss_evidence', 'SELECT') AS col,
+               has_table_privilege('zztest_health_reader', 'bas_data_gaps', 'SELECT') AS gaps,
+               has_table_privilege('zztest_health_reader', 'bas_points', 'SELECT') AS points`;
+      expect(priv).toEqual({ view: true, col: true, gaps: false, points: false });
+
+      // And it really reads: as that role, with no grant on any table under it.
+      await tx.$executeRawUnsafe(`SET LOCAL ROLE zztest_health_reader`);
+      const rows = await tx.$queryRaw<Array<{ roll_risk: string; loss_evidence: string | null; seconds_behind: bigint | null }>>`
+        SELECT roll_risk, loss_evidence, seconds_behind FROM bas_v_collection_health WHERE point_id = ${f.sat}`;
+      await tx.$executeRawUnsafe(`RESET ROLE`);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.roll_risk).toBe("ok");
+    });
+  });
+
+  it("describes every appended column, for the dictionary the model reads", async () => {
+    const rows = await testDb.$queryRaw<Array<{ column_name: string; column_description: string | null }>>`
+      SELECT column_name, column_description FROM bas_v_data_dictionary
+       WHERE object_name = 'bas_v_collection_health'
+         AND column_name IN ('behind_since', 'seconds_behind', 'loss_evidence', 'roll_risk', 'seconds_since_last_record')`;
+    expect(rows).toHaveLength(5);
+    for (const row of rows) expect(row.column_description ?? "", row.column_name).not.toBe("");
+    const roll = rows.find((r) => r.column_name === "roll_risk")!.column_description!;
+    expect(roll).toContain("stopped_at_station");
+    expect(roll).toContain("evidence");
   });
 });

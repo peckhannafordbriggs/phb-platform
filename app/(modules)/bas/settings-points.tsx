@@ -1619,7 +1619,7 @@ function PointRow({
                   size="sm"
                   disabled={busy}
                   onClick={() => void onUnhide(point)}
-                  title="Show this point again. It becomes a person's choice, and is never hidden automatically again. It will read Data lost or Never collected, and count at risk, until it records again."
+                  title="Show this point again. It becomes a person's choice, and is never hidden automatically again. A stopped history then reads OK, because nothing is being lost; an empty one reads Never collected and counts at risk until it records."
                 >
                   Unhide
                 </Button>
