@@ -16,7 +16,6 @@ import {
 } from "@/lib/modules/bas/service";
 import { exportPointReadings } from "@/lib/modules/bas/readings";
 import { refreshMeasuredIntervals } from "@/lib/modules/bas/measured-interval";
-import { basFigure } from "@/lib/home/bas-figure";
 import { describeHistoryLine } from "@/app/(modules)/bas/point-explorer-parts";
 import { GET as explorerRoute } from "@/app/api/modules/bas/point-explorer/route";
 import { GET as csvRoute } from "@/app/api/modules/bas/point-readings/csv/route";
@@ -198,16 +197,17 @@ describe("the scheduler's interval step", () => {
   });
 });
 
-describe("the history size, and the split on the card and the hero", () => {
+describe("the history size, and the split on the hero", () => {
   it("reads unknown before anything is measured: muted, beside the figure, never in it", async () => {
     const page = await explore(fx.spaceTemp);
     expect(page.history?.risk).toBe("roll_horizon_unknown");
     expect(describeHistoryLine(page.history!).text).toBe("History size unknown");
 
-    const c = await card();
-    expect(c.health?.pointsAtRisk).toBe(0);
-    expect(c.health?.pointsHistoryUnknown).toBe(5);
-    expect(basFigure(c.health!)).toMatchObject({ state: "none", value: "No points at risk" });
+    // The Projects card says nothing about either since 2026-12-10: the
+    // split is Collection Health's, and the card carries no risk figure.
+    expect(Object.keys(await card()).sort()).toEqual(
+      ["buildings", "name", "newestReading", "orgName", "projectId", "stations"],
+    );
 
     const health = await getCollectionHealth(viewer, { projectId: fx.projectId });
     expect(health.totals.pointsAtRisk).toBe(0);
@@ -226,7 +226,7 @@ describe("the history size, and the split on the card and the hero", () => {
       "Station keeps about 10.4 days of history (assumed 500 records × measured 30 min)",
     );
     // Only the change-of-value point is still unknown - no count, no interval.
-    expect((await card()).health?.pointsHistoryUnknown).toBe(1);
+    expect((await getCollectionHealth(viewer, { projectId: fx.projectId })).totals.pointsHistoryUnknown).toBe(1);
   });
 
   it("counts a horizon under four polls as a real risk, in the alert colour, and nothing else", async () => {
@@ -239,10 +239,9 @@ describe("the history size, and the split on the card and the hero", () => {
       where: { pointId: { in: [fx.spaceTemp, fx.spaceTempSp, fx.damper] } },
       data: { lastRecordTs: new Date() },
     });
-    const c = await card();
-    expect(c.health?.riskCounts.short_horizon).toBe(3);
-    expect(c.health?.pointsAtRisk).toBe(3);
-    expect(basFigure(c.health!)).toMatchObject({ value: "3 points at risk of data loss", alarm: true });
+    const health = await getCollectionHealth(viewer, { projectId: fx.projectId });
+    expect(health.totals.riskCounts.short_horizon).toBe(3);
+    expect(health.totals.pointsAtRisk).toBe(3);
     const page = await explore(fx.spaceTemp);
     expect(page.history?.risk).toBe("short_horizon");
     expect(describeHistoryLine(page.history!)).toMatchObject({ tone: "bad" });

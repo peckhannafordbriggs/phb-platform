@@ -621,7 +621,7 @@ describe("assigning a judged role", () => {
     const still = (dashboard: Awaited<ReturnType<typeof getDashboard>>) =>
       dashboard.projects.map((p) => ({
         ...p,
-        health: p.health === null ? null : { ...p.health, minutesSinceNewestReading: null },
+        newestReading: p.newestReading === null ? null : { minutesAgo: null },
       }));
     const before = await getDashboard(viewer);
     await patch(fixture.unknown.toString(), { role: ROLES.sat });

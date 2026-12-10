@@ -1,6 +1,7 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui";
 import type {
   AnalyzeResult,
@@ -19,12 +20,14 @@ import {
   describeUnclassified,
   describeHiddenInScope,
   describeUnknownHorizon,
+  evidenceCaveats,
   fetchAnalyzeStatus,
   gapsTone,
   isAbortError,
   rateLimitMessage,
   resultHeading,
   resultTone,
+  sourceCaveats,
   type AnalyzeStatus,
 } from "./analyze-client";
 import {
@@ -66,7 +69,14 @@ import { TONE_INK, TONE_STYLE } from "./tone";
  * answer must LOOK DIFFERENT from a right one. So the result is rendered from
  * its `kind`, not from an `answer` string with decorations, and the provenance
  * panel - what was queried, how many rows, which points, how many hours of the
- * period nobody was watching - is not collapsible and not optional.
+ * period nobody was watching - is not optional.
+ *
+ * IT IS A DROPDOWN, CLOSED BY DEFAULT (2026-12-10, by the owner's request;
+ * until then "not collapsible"). What the old rule protected is protected
+ * another way: a closed section must not hide a warning, so its header
+ * carries one line naming every caveat the section holds, in the section's
+ * own warning colour - see `EvidenceDisclosure` and `evidenceCaveats`. Open
+ * or closed is each answer's own and is remembered nowhere.
  *
  * The SQL of a SUCCESSFUL answer is not rendered, by decision on 2026-09-21.
  * It is in the `bas.question_asked` audit row and the `bas.analyze.question`
@@ -844,7 +854,9 @@ export function Result({
 
     Below the headline, everything that is evidence rather than answer - the
     provenance panel, the rows, the no-query label - is one inset block,
-    quieter than the answer. The footnote, not the headline.
+    quieter than the answer. The footnote, not the headline. Where that
+    block is headed "What was actually queried" it is a dropdown, closed
+    until its header is pressed (2026-12-10); the header names its caveats.
 
     THREE LINES OF META TEXT WERE REMOVED ON 2026-10-12, by decision: the
     plan's interpretation ("How the question was read"), the caveat that the
@@ -943,31 +955,32 @@ export function Result({
 
         {result.kind === "no_data" && (
           <>
-            <Footnote>
+            <EvidenceDisclosure caveats={evidenceCaveats(result.provenance, result.table)}>
               <ProvenancePanel provenance={result.provenance} table={result.table} durationMs={result.durationMs} />
               {/* Always rendered: zero rows gets its own sentence, an all-NULL
                   row is shown AS the NULL row, so what the database returned is
                   never left to be inferred from an absence. */}
               <RowsTable table={result.table} nullOnly={result.reason === "all_null"} folded={compact} />
-            </Footnote>
+            </EvidenceDisclosure>
           </>
         )}
 
         {result.kind === "from_prior" && (
           <>
-            <Footnote>
+            {/* The no-query label is outside the fold: whether the database
+                was consulted is said whether or not anything is opened. */}
+            <EvidenceDisclosure caveats={sourceCaveats()} always={<NoQueryLabel result={result} />}>
               <SourcePanel source={result.source} ordinal={sourceOrdinal} />
-              <NoQueryLabel result={result} />
-            </Footnote>
+            </EvidenceDisclosure>
           </>
         )}
 
         {result.kind === "answered" && (
           <>
-            <Footnote>
+            <EvidenceDisclosure caveats={evidenceCaveats(result.provenance, result.table)}>
               <ProvenancePanel provenance={result.provenance} table={result.table} durationMs={result.durationMs} />
               <RowsTable table={result.table} folded={compact} />
-            </Footnote>
+            </EvidenceDisclosure>
           </>
         )}
 
@@ -1043,6 +1056,86 @@ function Footnote({ children }: { children: React.ReactNode }) {
 }
 
 /**
+ * "What was actually queried", as a dropdown: the same tinted card as
+ * `Footnote`, with the heading as its button and everything under the
+ * heading folded away until the button is pressed (2026-12-10).
+ *
+ * CLOSED EVERY TIME. The state is this component's own `useState(false)`:
+ * a new answer, an earlier answer in a reopened chat and the same answer
+ * after a reload all mount it afresh, so all start closed, and nothing -
+ * not the URL, not storage, not the saved turn - remembers a choice.
+ *
+ * A CLOSED SECTION MUST NOT HIDE A WARNING. `caveats` is one short fragment
+ * per line the section sets in its warning colour (analyze-client.ts,
+ * `evidenceCaveats`), printed beside the heading in that same colour, inside
+ * the button so a screen reader hears it with the heading. No caveats, no
+ * extra words. The line stays when the section is open: the header is then
+ * a summary of what is below it, and it does not move under the pointer.
+ *
+ * The button is a real one - Enter and Space work, `aria-expanded` says
+ * which way it is, `aria-controls` names the region - on the pattern
+ * Settings' project cards use, with one chevron turned a quarter when open.
+ * The region is kept in the document and `hidden`, not unmounted, so what is
+ * inside is exactly what was always rendered; only whether it is shown
+ * changed. `always` is drawn under the fold whatever its state.
+ */
+function EvidenceDisclosure({
+  caveats,
+  always,
+  children,
+}: {
+  caveats: readonly string[];
+  always?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const regionId = useId();
+  return (
+    <div
+      className="mt-3 ml-4 rounded-[24px] bg-[var(--phb-teal-tint)] px-5 py-4"
+      data-testid="bas-analyze-evidence"
+      data-open={open ? "true" : "false"}
+    >
+      <button
+        type="button"
+        className="flex w-full items-start gap-1.5 text-left"
+        aria-expanded={open}
+        aria-controls={regionId}
+        onClick={() => setOpen((current) => !current)}
+        data-testid="bas-analyze-evidence-toggle"
+      >
+        <ChevronRight
+          size={14}
+          aria-hidden="true"
+          className={
+            "mt-px shrink-0 text-[var(--phb-purple)] transition-transform motion-reduce:transition-none" +
+            (open ? " rotate-90" : "")
+          }
+        />
+        <span className="min-w-0">
+          <span className="font-display text-[0.6875rem] font-semibold uppercase tracking-[0.07em] text-[var(--phb-purple)]">
+            What was actually queried
+          </span>
+          {caveats.length > 0 && (
+            <span
+              className="ml-2 text-xs font-medium"
+              style={{ color: TONE_INK.warn }}
+              data-testid="bas-analyze-evidence-summary"
+            >
+              {caveats.join(" · ")}
+            </span>
+          )}
+        </span>
+      </button>
+      <div id={regionId} hidden={!open} data-testid="bas-analyze-evidence-region">
+        <div className="space-y-4">{children}</div>
+      </div>
+      {always !== undefined && <div className="mt-3">{always}</div>}
+    </div>
+  );
+}
+
+/**
  * The single most important thing a skeptical reader can learn about a
  * result that is not an answer: whether the database was consulted at
  * all. Decided by `databaseQueried` - the same function the audit row
@@ -1060,12 +1153,14 @@ function NoQueryLabel({ result }: { result: AnalyzeResult }) {
 }
 
 /**
- * The provenance panel of a from-memory answer: the same heading as every
- * other result's, because the question it answers is the same - what was
- * actually queried - and the answer here is "nothing new, and here is what
- * it was read from instead". Always rendered, never collapsible. The Rows
- * line is amber every time (2026-12-07): the model has an earlier answer's
- * words and never its rows, so no figure here was worked out afresh.
+ * The provenance panel of a from-memory answer: under the same heading as
+ * every other result's, because the question it answers is the same - what
+ * was actually queried - and the answer here is "nothing new, and here is
+ * what it was read from instead". Always rendered, inside the dropdown
+ * (`EvidenceDisclosure`, which carries the heading). The Rows line is amber
+ * every time (2026-12-07): the model has an earlier answer's words and never
+ * its rows, so no figure here was worked out afresh - and the closed header
+ * says so every time.
  */
 function SourcePanel({
   source,
@@ -1077,7 +1172,6 @@ function SourcePanel({
   const rows = describeSourceRows();
   return (
     <div data-testid="bas-analyze-source">
-      <PanelHeading />
       <dl className="divide-y divide-[var(--phb-teal-tint-line)]">
         <Row label="Read from">{describeSource(source, ordinal)}</Row>
         <Row label="Rows" tone={rows.tone}>
@@ -1089,8 +1183,9 @@ function SourcePanel({
 }
 
 /**
- * Always rendered, never collapsible. Gaps first, because docs/BAS-B5.md says
- * that is the one that matters most.
+ * Always rendered, inside the dropdown (`EvidenceDisclosure`, which carries
+ * the heading and, closed, a line for every caveat below). Gaps first,
+ * because docs/BAS-B5.md says that is the one that matters most.
  */
 function ProvenancePanel({
   provenance,
@@ -1108,8 +1203,6 @@ function ProvenancePanel({
 
   return (
     <div>
-      <PanelHeading />
-
       <dl className="divide-y divide-[var(--phb-teal-tint-line)]">
         <Row label="Gaps in the period" tone={gTone}>
           {describeGaps(provenance)}
@@ -1198,15 +1291,6 @@ function ProvenancePanel({
         </Row>
       </dl>
     </div>
-  );
-}
-
-/** The one heading both evidence panels carry, set as the footnote's eyebrow. */
-function PanelHeading() {
-  return (
-    <p className="font-display text-[0.6875rem] font-semibold uppercase tracking-[0.07em] text-[var(--phb-purple)]">
-      What was actually queried
-    </p>
   );
 }
 
