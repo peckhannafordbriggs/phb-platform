@@ -20,17 +20,24 @@ import { BasError } from "./errors";
  *
  *   A PAGE A PERSON OPENS ON PURPOSE AND WAITS FOR gets 20 seconds
  *   (`BAS_PAGE_READ_LIMIT`): Collection Health, Point Explorer, the readings
- *   table. Twenty against three numbers - the slowest load seen was 8.5 s, so
- *   it clears that more than twice over; Collection Health polls every 60 s,
- *   so a request cut off at 20 s is never still running when its successor
- *   starts; and it is a ceiling for a cold start, not a target.
+ *   table, and Projects. Twenty against three numbers - the slowest load seen
+ *   was 8.5 s, so it clears that more than twice over; Collection Health and
+ *   Projects poll every 60 s, so a request cut off at 20 s is never still
+ *   running when its successor starts; and it is a ceiling for a cold start,
+ *   not a target.
  *
  *   A CARD ON A LANDING PAGE GIVES UP EARLY AND FAILS SOFT (`BAS_CARD_READ_LIMIT`,
- *   5 seconds): Home's Building Automation card, Home's "new data gaps" line,
- *   and the Projects cards. Five is what all three ran on before this file
+ *   5 seconds): Home's Building Automation card and Home's "new data gaps"
+ *   line, AND NOTHING ELSE. Five is what both ran on before this file
  *   existed. Nobody opened Home to wait for a BAS figure: a slow read there
  *   is caught by its caller and the card says the figure is unavailable,
  *   while the rest of the page is drawn.
+ *
+ *   Projects is the module's own first tab - a person opened Building
+ *   Automation to see it, and nothing catches its failure but "That did not
+ *   load" - so it is a page, whatever its tiles look like. For a few hours on
+ *   2026-12-10 it had the card's limit; production then measured that read at
+ *   4.57 s, past the card's 4.5 s database stop, and the owner moved it.
  *
  * Every caller names its limit. There is no default, on purpose: the defect
  * this file answers was a limit nobody had chosen.

@@ -452,8 +452,11 @@ what the other tabs read and nothing more.
 a button - *What was actually queried* - and beside it, in amber, a few words
 for every warning inside: *18 gaps, 971.8 hours with no readings · results
 cut off at 200 rows*. Nothing beside it means nothing inside is a warning.
-Open or closed is per answer and is not remembered. The answer, the *No data
-matched* label and the no-query label are outside the fold. `runbook.md` →
+Open or closed is per answer and is not remembered. One answer starts open:
+the fixed sentence written when no summary could be written (*…Read the
+table directly.*), because the table it points to is inside the section. The
+answer, the *No data matched* label and the no-query label are outside the
+fold. `runbook.md` →
 *An Analyze answer shows one line, "What was actually queried", and the gaps
 and rows are not on screen*; `WHY-ITS-BUILT-THIS-WAY.md` § 110.
 

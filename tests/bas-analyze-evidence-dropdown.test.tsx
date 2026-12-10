@@ -8,6 +8,7 @@ import path from "node:path";
 import { Result } from "@/app/(modules)/bas/analyze";
 import { evidenceCaveats, sourceCaveats } from "@/app/(modules)/bas/analyze-client";
 import { TONE_INK } from "@/app/(modules)/bas/tone";
+import { SUMMARY_FALLBACK_ANSWER, isSummaryFallback } from "@/lib/modules/bas/analyze/types";
 import type { AnalyzeResult, Provenance, ResultTable } from "@/lib/modules/bas/analyze/types";
 
 /**
@@ -31,6 +32,10 @@ import type { AnalyzeResult, Provenance, ResultTable } from "@/lib/modules/bas/a
  *      closed; only whether it is shown changes.
  *   6. NOTHING IS REMEMBERED: a re-mount is closed again, and the browser's
  *      storage is not written.
+ *   7. ONE ANSWER STARTS OPEN (2026-12-10, later the same day): the fixed
+ *      sentence the platform writes when no summary could be written - "Read
+ *      the table directly" - because the table is inside the section. Every
+ *      other answer starts closed, including one that merely quotes it.
  *
  * An earlier answer in a reopened saved chat being closed too is held in
  * tests/bas-analyze-chats-ui.test.tsx, which has the chat server.
@@ -549,5 +554,120 @@ describe("6. open or closed is not remembered", () => {
     expect(Object.keys(window.sessionStorage)).toEqual([]);
     expect(Object.keys(window.localStorage)).toEqual([]);
     expect(window.location.href).toBe(before);
+  });
+});
+
+// =============================================================================
+// 7. The one answer that starts open
+// =============================================================================
+
+describe("7. the answer that says 'read the table directly' starts open; every other answer starts closed", () => {
+  /** What core.ts returns when the summariser fails: real rows, the fixed sentence. */
+  const fallback = (provenance: Provenance = clean, t: ResultTable = table()): AnalyzeResult => ({
+    ...(answered(provenance, t) as Extract<AnalyzeResult, { kind: "answered" }>),
+    answer: SUMMARY_FALLBACK_ANSWER,
+  });
+
+  it("is the sentence the platform writes, word for word", () => {
+    // Pinned: saved chats hold this text, and it is how a reopened turn is
+    // recognised. A reworded constant would leave those turns closed.
+    expect(SUMMARY_FALLBACK_ANSWER).toBe(
+      "The rows below were retrieved, but no summary could be written for them. Read the table directly.",
+    );
+
+    // One place writes it and one place recognises it, both from the constant.
+    const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+    const core = read("lib/modules/bas/analyze/core.ts");
+    expect(core).toContain("answer = SUMMARY_FALLBACK_ANSWER;");
+    expect(core).not.toContain("no summary could be written");
+    const screen = read("app/(modules)/bas/analyze.tsx");
+    expect(screen.match(/startOpen=/g)).toHaveLength(1);
+    expect(screen).toContain("startOpen={isSummaryFallback(result)}");
+  });
+
+  it("starts open, with the table it points to on screen", async () => {
+    const host = await mount(fallback());
+
+    expect(host.textContent).toContain("Read the table directly.");
+    expect(toggle(host).getAttribute("aria-expanded")).toBe("true");
+    expect(region(host).hidden).toBe(false);
+    expect(q(host, "bas-analyze-evidence")!.getAttribute("data-open")).toBe("true");
+    expect(toggle(host).querySelector("svg")!.getAttribute("class")).toContain("rotate-90");
+
+    // The table is inside the open region, unfolded, with its row.
+    const rows = region(host).querySelector<HTMLElement>('[data-testid="bas-analyze-rows"]')!;
+    expect(rows).not.toBeNull();
+    expect(rows.getAttribute("data-folded")).toBe("false");
+    expect(rows.textContent).toContain("Rows the database returned (1)");
+    expect(rows.textContent).toContain("71.5");
+  });
+
+  it("is still a dropdown: it closes and opens, and its warnings are on the header either way", async () => {
+    const host = await mount(fallback({ ...clean, gaps: gaps(18, 971.8) }));
+
+    expect(isOpen(host)).toBe(true);
+    expect(summary(host)!.textContent).toBe("18 gaps, 971.8 hours with no readings");
+
+    await press(toggle(host));
+    expect(isOpen(host)).toBe(false);
+    expect(region(host).hidden).toBe(true);
+    expect(summary(host)!.textContent).toBe("18 gaps, 971.8 hours with no readings");
+
+    await press(toggle(host));
+    expect(isOpen(host)).toBe(true);
+    expect(region(host).hidden).toBe(false);
+  });
+
+  it("starts open again when shown again: the rule is the answer's, and nothing was remembered", async () => {
+    const result = fallback();
+    const host = await mount(result);
+    await press(toggle(host));
+    expect(isOpen(host)).toBe(false);
+    await unmount(host);
+
+    const again = await mount(result);
+    expect(isOpen(again)).toBe(true);
+    expect(Object.keys(window.sessionStorage)).toEqual([]);
+    expect(Object.keys(window.localStorage)).toEqual([]);
+  });
+
+  it("an earlier turn in the thread starts open too, its rows behind the one line every earlier turn has", async () => {
+    const host = await mount(fallback(), { compact: true });
+
+    expect(isOpen(host)).toBe(true);
+    const rows = region(host).querySelector('[data-testid="bas-analyze-rows"]')!;
+    expect(rows.tagName).toBe("DETAILS");
+    expect(rows.getAttribute("data-folded")).toBe("true");
+  });
+
+  it("every other answer starts closed", async () => {
+    const answeredWith = (answer: string): AnalyzeResult => ({
+      ...(answered() as Extract<AnalyzeResult, { kind: "answered" }>),
+      answer,
+    });
+    const others: Array<[string, AnalyzeResult]> = [
+      ["an ordinary answer", answered()],
+      ["an ordinary answer with warnings", answered({ ...clean, gaps: gaps(18, 971.8) })],
+      ["an answer that quotes the sentence", answeredWith(`The earlier turn said: "${SUMMARY_FALLBACK_ANSWER}" It has 3 rows.`)],
+      ["an answer that only sounds like it", answeredWith("No summary could be written. Read the table directly.")],
+      ["an answer about reading a table", answeredWith("Read the table directly: VAV-8 is the highest.")],
+      ["no data", noData],
+      ["an answer from an earlier answer, whatever its words", { ...fromPrior, answer: SUMMARY_FALLBACK_ANSWER } as AnalyzeResult],
+    ];
+
+    for (const [name, result] of others) {
+      expect(isSummaryFallback(result), name).toBe(false);
+      const host = await mount(result);
+      expect(isOpen(host), name).toBe(false);
+      expect(region(host).hidden, name).toBe(true);
+      await unmount(host);
+    }
+  });
+
+  it("is recognised with stray white space around it, as a stored turn might carry", () => {
+    expect(isSummaryFallback(fallback())).toBe(true);
+    expect(
+      isSummaryFallback({ ...(fallback() as Extract<AnalyzeResult, { kind: "answered" }>), answer: `${SUMMARY_FALLBACK_ANSWER}\n` }),
+    ).toBe(true);
   });
 });

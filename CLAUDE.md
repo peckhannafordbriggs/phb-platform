@@ -2588,7 +2588,11 @@ Interface only; no migration, no API change to Analyze or Collection Health.
 button (`EvidenceDisclosure` in `analyze.tsx`: native `<button>`,
 `aria-expanded`, `aria-controls`, the kit's chevron; the content stays in
 the DOM under `hidden`, unchanged). Open or closed is per answer and **not
-remembered**. This reverses B5's "never collapsible", and what keeps the
+remembered**. **One answer starts open** (same day, the owner's): the fixed
+sentence written when no summary could be written - *…Read the table
+directly.* - because the table is inside the section; recognised by its
+exact text, new or reopened (`SUMMARY_FALLBACK_ANSWER`, `isSummaryFallback`
+in `analyze/types.ts`, the one constant `core.ts` writes). This reverses B5's "never collapsible", and what keeps the
 reason for that rule is the **closed header's summary**: one fragment, in the
 section's amber, for every line inside that is amber - *18 gaps, 971.8 hours
 with no readings · readings do not cover the whole period · results cut off
@@ -2637,9 +2641,16 @@ is written per read. **The rule, the owner's: a page a person opens on
 purpose and waits for gets 20 seconds; a card on a landing page gives up at 5
 and fails soft.** Two named limits and no default - `BAS_PAGE_READ_LIMIT`
 (20 s, the database stopping at 18.5): Collection Health, Point Explorer, the
-readings table, the trend summary's Point Explorer read;
-`BAS_CARD_READ_LIMIT` (5 s, stopping at 4.5): the Projects cards and Home's
-two reads. **Home no longer runs the Collection Health read**: since #176 its
+readings table, the trend summary's Point Explorer read, and Projects;
+`BAS_CARD_READ_LIMIT` (5 s, stopping at 4.5): **Home's two reads and nothing
+else**, held by a walk of the source. Projects is the tab a person opens the
+module on: it had the card's limit for a few hours, the live read measured
+4.57 s against the 4.5 s stop, and the owner moved it. Its *newest reading*
+per project is now each point's newest reading through the primary key and
+the newest of those - Home's lookup - not `max(ts)` over the join to
+`bas_readings` (synthetic data, 2.88 million readings: about 560 ms to about
+3 ms); a test holds each project's age to the old statement's answer, an
+uncollected and a hidden point included. **Home no longer runs the Collection Health read**: since #176 its
 card shows only the newest reading's age, so `lib/modules/bas/home-reads.ts`
 asks for that in one statement (each point's newest reading through the
 primary key, not a scan of `bas_readings`) and, for module admins, counts the

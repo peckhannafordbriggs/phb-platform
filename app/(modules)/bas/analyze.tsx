@@ -57,7 +57,7 @@ import {
   type ScreenTurn,
 } from "./analyze-chats-client";
 import { ChatsPanel, type ChatListState } from "./analyze-chats";
-import { databaseQueried } from "@/lib/modules/bas/analyze/types";
+import { databaseQueried, isSummaryFallback } from "@/lib/modules/bas/analyze/types";
 import { ApiError, formatTimestamp } from "./health-client";
 import { isNearBottom, metricsOf, scrollToBottom } from "./analyze-scroll";
 import { TONE_INK, TONE_STYLE } from "./tone";
@@ -76,7 +76,9 @@ import { TONE_INK, TONE_STYLE } from "./tone";
  * another way: a closed section must not hide a warning, so its header
  * carries one line naming every caveat the section holds, in the section's
  * own warning colour - see `EvidenceDisclosure` and `evidenceCaveats`. Open
- * or closed is each answer's own and is remembered nowhere.
+ * or closed is each answer's own and is remembered nowhere. One answer
+ * starts open: the fixed sentence that says no summary could be written and
+ * to read the table, because the table is inside the section.
  *
  * The SQL of a SUCCESSFUL answer is not rendered, by decision on 2026-09-21.
  * It is in the `bas.question_asked` audit row and the `bas.analyze.question`
@@ -977,7 +979,12 @@ export function Result({
 
         {result.kind === "answered" && (
           <>
-            <EvidenceDisclosure caveats={evidenceCaveats(result.provenance, result.table)}>
+            {/* The one answer that starts OPEN: its text says "read the
+                table directly", and the table is in here. */}
+            <EvidenceDisclosure
+              caveats={evidenceCaveats(result.provenance, result.table)}
+              startOpen={isSummaryFallback(result)}
+            >
               <ProvenancePanel provenance={result.provenance} table={result.table} durationMs={result.durationMs} />
               <RowsTable table={result.table} folded={compact} />
             </EvidenceDisclosure>
@@ -1060,10 +1067,20 @@ function Footnote({ children }: { children: React.ReactNode }) {
  * `Footnote`, with the heading as its button and everything under the
  * heading folded away until the button is pressed (2026-12-10).
  *
- * CLOSED EVERY TIME. The state is this component's own `useState(false)`:
- * a new answer, an earlier answer in a reopened chat and the same answer
- * after a reload all mount it afresh, so all start closed, and nothing -
- * not the URL, not storage, not the saved turn - remembers a choice.
+ * CLOSED EVERY TIME, WITH ONE EXCEPTION. The state is this component's own
+ * `useState`: a new answer, an earlier answer in a reopened chat and the same
+ * answer after a reload all mount it afresh, so all start the same way, and
+ * nothing - not the URL, not storage, not the saved turn - remembers a
+ * choice.
+ *
+ * THE EXCEPTION (2026-12-10, the owner's): `startOpen`. When the model could
+ * not write a summary, the answer is one fixed sentence ending "Read the
+ * table directly" (`SUMMARY_FALLBACK_ANSWER`), and the table it points to is
+ * inside this section. An answer that sends the reader to something folded
+ * away is a dead end, so that answer - and only that one, decided by
+ * `isSummaryFallback` from the answer's own text, new or reopened - starts
+ * open. It still closes and opens with the button like any other, and a
+ * re-mount starts it open again: the rule is about the answer, not a memory.
  *
  * A CLOSED SECTION MUST NOT HIDE A WARNING. `caveats` is one short fragment
  * per line the section sets in its warning colour (analyze-client.ts,
@@ -1082,13 +1099,16 @@ function Footnote({ children }: { children: React.ReactNode }) {
 function EvidenceDisclosure({
   caveats,
   always,
+  startOpen = false,
   children,
 }: {
   caveats: readonly string[];
   always?: React.ReactNode;
+  /** Only the summary-fallback answer passes true. See the comment above. */
+  startOpen?: boolean;
   children: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const regionId = useId();
   return (
     <div

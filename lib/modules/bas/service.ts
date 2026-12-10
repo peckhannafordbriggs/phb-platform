@@ -68,7 +68,7 @@ import {
   type PlausibilitySummary,
 } from "./plausibility";
 import { plausibilityLateral } from "./plausibility-sql";
-import { BAS_CARD_READ_LIMIT, BAS_PAGE_READ_LIMIT, timedRead } from "./timed-read";
+import { BAS_PAGE_READ_LIMIT, timedRead } from "./timed-read";
 import { orderStationTree } from "./station-tree";
 import { loadSeriesStats } from "./auto-hide";
 import { decodeNiagaraName } from "./suggestions";
@@ -1439,9 +1439,18 @@ function projectScope(entitled: bigint[] | null): Prisma.Sql {
  * answer for everyone: there is no narrower card for a non-admin any more,
  * because there is nothing left on the full one to narrow.
  *
- * The newest-reading age is the Collection Health "Since newest reading"
- * query, project-scoped - `now() - max(ts)` over the readings the project's
- * points hold - so the card and that tile cannot disagree about it.
+ * The newest-reading age is `now()` less the newest reading the project's
+ * points hold - the figure Collection Health's "Since newest reading" tile
+ * shows, project-scoped. HOW IT IS FOUND CHANGED ON 2026-12-10, the figure
+ * did not: until then it was `max(ts)` over the join to `bas_readings`, which
+ * walks every reading of every point of the project on every load (measured
+ * at 4.57 s in production that day). Now each point is asked for its newest
+ * reading through the primary key (point_id, ts) - one backward index probe -
+ * and the project takes the newest of those: the same maximum, by the lookup
+ * Home's card uses (home-reads.ts). A collected point, an uncollected one
+ * and a hidden one all still count, exactly as before; a project whose
+ * points hold no reading is still NULL. tests/bas-read-limits.test.ts holds
+ * each project's age to the old statement's answer.
  *
  * `has_active_point` is whether there is anything whose reading could be new
  * or old: one collected point under the project's buildings. It reads
@@ -1461,12 +1470,13 @@ export async function getDashboard(
   const scope = await basSiteScope(viewer);
   const entitled = scope.entitled;
 
-  // A CARD'S LIMIT, 5 SECONDS (2026-12-10): the Projects tab is a landing page
-  // of cards, and five is what this read ran on before it had a chosen limit.
-  // Every statement in a named section, as in getCollectionHealth - see
+  // A PAGE'S LIMIT, 20 SECONDS (2026-12-10, the owner's): Projects is the tab
+  // a person opens Building Automation on and waits for, not a card on a
+  // landing page. Only Home's two reads have the card's limit. Every
+  // statement in a named section, as in getCollectionHealth - see
   // timed-read.ts for the rule, the database-side stop and the timing line.
   const result = await timedRead(
-    { route: read.route ?? INTERNAL_DASHBOARD_ROUTE, limit: BAS_CARD_READ_LIMIT },
+    { route: read.route ?? INTERNAL_DASHBOARD_ROUTE, limit: BAS_PAGE_READ_LIMIT },
     async (tx, section) => {
     const observedAt = firstRow(
       await section("now", () => tx.$queryRaw<Array<{ now: Date }>>`SELECT now() AS now`),
@@ -1496,11 +1506,16 @@ export async function getDashboard(
             AND ap.is_active
             AND ${siteFilter(entitled, Prisma.sql`asi.site_id`)}) AS has_active_point,
         -- Collection Health's "Since newest reading", scoped to the project.
-        (SELECT (EXTRACT(EPOCH FROM (now() - max(r.ts))) / 60.0)::float8
-           FROM bas_readings r
-           JOIN bas_points rp USING (point_id)
+        -- One backward probe of the primary key per point, then the newest of
+        -- those: max() over a single point_id is an index scan with LIMIT 1,
+        -- where max() over the join read every reading the project holds.
+        (SELECT (EXTRACT(EPOCH FROM (now() - max(newest.ts))) / 60.0)::float8
+           FROM bas_points rp
            JOIN bas_stations rst USING (station_id)
            JOIN bas_sites rs ON rs.site_id = rst.site_id
+           CROSS JOIN LATERAL (
+             SELECT max(r.ts) AS ts FROM bas_readings r WHERE r.point_id = rp.point_id
+           ) newest
           WHERE rs.project_id = pr.project_id
             AND ${siteFilter(entitled, Prisma.sql`rs.site_id`)}) AS minutes_since
       FROM bas_projects pr

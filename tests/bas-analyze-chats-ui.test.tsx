@@ -636,6 +636,46 @@ describe("reopening a chat", () => {
     ]);
   });
 
+  /**
+   * 2026-12-10, later the same day: one answer starts OPEN. When no summary
+   * could be written the answer is a fixed sentence ending "Read the table
+   * directly", and the table is inside the section. A saved chat holds that
+   * sentence as the turn's answer, so a reopened chat opens that turn's
+   * section and no other's.
+   */
+  it("a saved turn whose answer is 'read the table directly' is reopened with its section open; the others stay closed", async () => {
+    const fallback = answered(
+      "The rows below were retrieved, but no summary could be written for them. Read the table directly.",
+      68.2,
+    );
+    haveChat(summary("7", "A saved chat"), [
+      storedTurn("41", 1, "first question?", answered("First answer.")),
+      storedTurn("42", 2, "second question?", fallback),
+      storedTurn("43", 3, "third question?", answered("Third answer.")),
+    ]);
+    haveChat(summary("8", "Another"), [storedTurn("50", 1, "other?", answered("Other."))]);
+    const host = await render();
+    await click(openRow(host, "7"));
+
+    const expanded = () => all(host, "bas-analyze-evidence-toggle").map((t) => t.getAttribute("aria-expanded"));
+    const regions = () => all(host, "bas-analyze-evidence-region") as HTMLElement[];
+    expect(expanded()).toEqual(["false", "true", "false"]);
+    expect(regions().map((r) => r.hidden)).toEqual([true, false, true]);
+    // What it points to is there to read: the stored row, inside the open region.
+    expect(regions()[1]!.textContent).toContain("68.2");
+
+    // Closed by hand, then the chat left and reopened: open again, by the
+    // answer's own rule. Nothing was kept, and nothing was asked.
+    await click(all(host, "bas-analyze-evidence-toggle")[1]!);
+    expect(expanded()).toEqual(["false", "false", "false"]);
+    await click(openRow(host, "8"));
+    await click(openRow(host, "7"));
+    expect(expanded()).toEqual(["false", "true", "false"]);
+    expect(Object.keys(window.sessionStorage)).toEqual([]);
+    expect(Object.keys(window.localStorage)).toEqual([]);
+    expect(posts()).toHaveLength(0);
+  });
+
   it("a reload reopens the chat the address bar names, with no question asked", async () => {
     haveChat(summary("7", "A saved chat"), [first, second]);
     const host = await render({ initialChatId: "7" });
