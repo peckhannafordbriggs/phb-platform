@@ -180,7 +180,10 @@ Notes that save an hour each:
 
 - **Use `127.0.0.1`, not `localhost`**, in the three URLs. On Windows,
   `localhost` tries IPv6 first and every connection from `psql` waits two
-  seconds for it to fail.
+  seconds for it to fail. Since 2026-12-09 the test suite spells it that way
+  for itself whatever `.env.local` says (`tests/loopback.ts`), and
+  `.env.example` carries `127.0.0.1`; `psql` by hand and the npm scripts
+  still use the URL as you wrote it.
 - **`TEST_DATABASE_URL` takes no `?schema=public`.** A few tests hand that URL
   to `psql`, and `psql` refuses the parameter. With it there, and `psql`
   installed, four tests fail with `invalid URI query parameter: "schema"`.

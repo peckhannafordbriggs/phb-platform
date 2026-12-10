@@ -631,7 +631,7 @@ replaced on the day and the Cowork task is not edited (disagreements 7 and
 8). The rollback is written for someone with no background (`runbook.md` →
 *Rolling the change-order engine back to the laptop*), owned by whoever
 currently owns the platform, Jim Schwarz the person to ask if nobody does.
-`WHY-ITS-BUILT-THIS-WAY.md` § 109. **Brought up to `main` on 2026-12-09:**
+`WHY-ITS-BUILT-THIS-WAY.md` § 111. **Brought up to `main` on 2026-12-09:**
 the two jobs are named by variables and carry a failure and a silence rule
 like every job (Phase 13's guard; their bands are not back-tested), and the
 classifier's Azure name is `<baseName>-co-resp-classifier` - the laptop
@@ -860,7 +860,9 @@ until a test tried it. Statement timeout 15s, row cap 200, six questions a
 minute per employee. **Provenance is computed by our code after the query
 runs** — gap hours clipped to the resolved range from `bas_data_gaps`,
 unknown-horizon points from `horizon_state = 'unknown'`, coverage from
-`bas_readings` — and rendered on every result, never collapsible. **Zero
+`bas_readings` — and rendered on every result, never collapsible (until
+2026-12-10: a dropdown since, closed by default, its warnings on the closed
+header - that entry, below). **Zero
 rows is not zero:** a result with no rows, or one row that is all NULL, is
 its own `no_data` kind, the summariser is never called for it, and the
 explanation is written from coverage. Every question is one audit row
@@ -1043,8 +1045,9 @@ runs in both states: `evaluateChecks` is the one place either verdict is
 decided, and *pass* is stricter than *green* (a filtered zero with vanished
 points elsewhere fails). The Home tile leads with the state — *No points at
 risk*, or *3 points at risk* in a maroon **mark on** the cyan fill, never a
-recoloured fill — over the newest reading's age; headroom is Collection
-Health's alone. Units are symbols everywhere (°F, %, inWC) from ONE formatter,
+recoloured fill — over the newest reading's age (until 2026-12-10: the tile
+is the age alone since, in the same mark once over an hour old); headroom is
+Collection Health's alone. Units are symbols everywhere (°F, %, inWC) from ONE formatter,
 `lib/modules/bas/units.ts`, driven by the unit column and leaving the stored
 value untouched. Every table in the module scrolls in the same seven-row box
 with the count in its heading. About a dozen sentences of meta-commentary
@@ -1061,7 +1064,8 @@ Collection Health moved to `/bas/health` and is the one deep link that changed
 (Home's *new data gaps* line points there; Home's card itself opens Point
 Explorer since 2026-10-13, its figure still Collection Health's). One card per row of
 `bas_projects`, never hardcoded: name, the Home tile's health line via the same
-`basFigure`, newest-reading age, *N buildings · N JACEs*. **The per-project
+`basFigure`, newest-reading age, *N buildings · N JACEs* (the health line and
+`basFigure` went on 2026-12-10; that entry, below). **The per-project
 at-risk number is the one predicate scoped to the project** — per-state counts
 over the view, `atRiskCount` over `AT_RISK_ROLL_RISKS`, hidden points in — and
 `tests/bas-at-risk-predicate.test.ts` now holds the card to Collection Health
@@ -1459,8 +1463,8 @@ PostgreSQL 17 and a fake of both Azure endpoints (`npm run
 db:backup:verify`, 26 checks); `tests/deploy-guards.test.ts` and
 `tests/db-backup-script.test.ts` pin it. **Found on the way: the server's
 point-in-time retention is 7 days on live, not 35**, and the template said
-`7` as a literal; it is `postgresBackupRetentionDays` now (default 7), read
-live before a deployment like `containerImage`. `runbook.md` → *Nightly
+`7` as a literal; it is `postgresBackupRetentionDays` now (default 7 until
+2026-12-09, 35 since), read live before a deployment like `containerImage`. `runbook.md` → *Nightly
 database backup* has turning it on, the nightly check, the restore steps
 and the cost; `WHY-ITS-BUILT-THIS-WAY.md` § 72.
 
@@ -1482,7 +1486,8 @@ pgvector); it now uses `pgvector/pgvector:pg17`, **holds the backup container
 to less memory than the dump**, restores the uploaded bytes with the
 runbook's command, and runs in CI (job `db-backup-image`). Live on
 2026-12-04: point-in-time retention reads **35 days** (the template default
-is still 7; the owner's parameters file carries 35), and the dump must fit
+was 7 until 2026-12-09 and is 35 since; the owner's parameters file carries
+35), and the dump must fit
 the job's 2 GiB of temporary disk - raise the job's CPU before it does not.
 **First dump written 2026-12-04** (an execution started by hand); the
 scheduled nights of 5, 6 and 7 December ended Succeeded.
@@ -2342,6 +2347,25 @@ break the drawn line, and are not missing. No threshold in
 render as before; `TREND_SUMMARY_VERSION` 3 → 4. `WHY-ITS-BUILT-THIS-WAY.md`
 § 103; `runbook.md` → *How trend coverage is decided*.
 
+**The collector finds new and renamed histories itself (phb-bas, 2026-12-04).**
+Every `sync` pass lists each station first (one request): a history with no
+point is registered and collected in that pass; a collected point the listing
+lacks is marked `no_longer_reported` only after three listings in a row and
+only if the station has stopped answering for it. The count rides in
+`bas_ingest_runs.errors` as an entry with `"stage": "discovery"` - no schema
+change - and **that entry is a note, not an error**: since 2026-12-09
+Collection Health counts it apart and shows *N notes* in grey beside the run
+(until then it read *1 error* in red on a healthy pass), and only a discovery
+entry carrying an `error` key is an error. `AUTO_DISCOVER=0` switches it off.
+Same day, for the same reason: `couldBeRenamed` lets the new point be first
+seen up to **30 minutes** (two collector passes, `RENAME_CLOCK_TOLERANCE_MS`)
+before the old point's last reading, because the two times are read off
+different clocks and a new name is now registered within minutes of the
+rename - a station clock running ahead (the office's measured 22 minutes) hid
+the pair for good. phb-bas `RUNBOOK.md` → *A history was added or renamed on
+the station*; `runbook.md` → *A collector run reads "1 note"*, *A renamed
+pair that is never offered*.
+
 **The BAS and Change Orders screens state facts, reports have one Run now,
 and a saved report is activated from the top (2026-12-07).** Interface only,
 no migration. (1) **Static helper text is gone** from every Building
@@ -2403,7 +2427,10 @@ risk - and the *new data gaps* line is not built for them at all; an admin's
 Home is unchanged; the page never asks who is reading. **The switch that
 grants the flag reads *Module admin: Settings and Collection Health* for
 Building Automation** (`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`) and
-*Can change settings* for every other module, as before.
+*Can change settings* for every other module, as before. **Since 2026-12-10
+the two shapes and Home's two figures are gone** - every BAS user gets the
+non-admin's card; who can open Collection Health is unchanged (that entry,
+below).
 `WHY-ITS-BUILT-THIS-WAY.md` § 105; `runbook.md` → *A user says Collection
 Health is missing*; `tests/bas-collection-health-admin-only.test.tsx`.
 
@@ -2435,12 +2462,13 @@ shows is `shown_risk` from ONE relation, `HEALTH_AS_SHOWN`
 (`lib/modules/bas/shown-risk.ts`), which holds the status only while the
 checkpoint's newest record still equals `stopped_since`; **no service reads
 the view's `roll_risk` directly**, held by `tests/bas-at-risk-predicate.test.ts`.
-**The `bas_v_*` views are unchanged** - Grafana and `healthcheck.py` still say
-`data_lost`. Collection Health: *N points stopped at the station* under the
+**The `bas_v_*` views were unchanged until 2026-12-09** (the entry below):
+the view now says the two statuses itself. Collection Health: *N points stopped at the station* under the
 at-risk figure, with the list; out of the reporting ratio and the headroom
 badge. Settings → General: *N hidden: stopped at the station*; the Points
 list's *Hidden: stopped at the station (N)*, each with Unhide - which makes
-the point the person's, *Data lost* and at risk again. Reports: counted in
+the point the person's and judged like any other (since 2026-12-09 *OK* for
+a stopped history, not *Data lost*). Reports: counted in
 the Point Inventory's existing hidden-points line. Migration
 `20261207140000_bas_auto_hide_stopped_points` is one column and two CHECKs;
 **neither role script needs a re-run** (table-level grants). Dry run on
@@ -2551,6 +2579,122 @@ backup missing email*, *Sending a test alert*, *An alert was due and no
 email arrived*, *Turning the platform alerts off for maintenance*,
 *Deploying the alert settings, once, after the merge*;
 `tests/platform-alerts.test.ts`.
+
+**"Data lost" needs evidence, "at risk" counts from when the collector was
+last up to date, and the view says what the screens say (2026-12-09).** For
+`Unit_Status_Mode`, a change-of-value trend with a two-hour measured horizon
+that read *Data lost* every time the unit sat in one mode for longer than
+that. The rule was `now() - last_record_ts > horizon_s` - the age of the
+newest record, which cannot tell a late collector from a quiet history. One
+migration, `20261209150000_bas_data_lost_needs_evidence`, replaces
+`bas_v_collection_health` and nothing else (no table, no column, no schema
+change): **`data_lost` only when the collector's own record shows an
+overwrite it has not collected past** - `bas_sync_checkpoints.station_start`
+later than `last_record_ts`, or a `roll_overwrite` row in `bas_data_gaps`
+ending after it; the new column `loss_evidence` says which, and a loss the
+collector HAS collected past is history in `bas_data_gaps`, not a status.
+**`at_risk` is judged on `seconds_behind`**, counted from `behind_since`: the
+last check that found the station's newest record already held
+(`completeness_checked_at`), else `last_record_ts` as before. **A collector
+behind for longer than the whole horizon is `at_risk`, not `data_lost`**,
+until the first pass writes the gap rows; the collector-silent banner and
+email say it is down. The headroom badge counts down from `minutesBehind`,
+and a `data_lost` point has none. **The two stopped states are the view's
+own**, by the screens' test, so Analyze's SQL, the read-only role, Grafana
+and `healthcheck.py` give the screens' answer; `HEALTH_AS_SHOWN` is now
+`roll_risk AS shown_risk` and a test refuses it a `CASE`. A stopped point a
+person unhides reads *OK*, not *Data lost*. **No role script needs a re-run**
+(a replaced view keeps its grants; proved with the migration's own statement
+in `tests/bas-views.test.ts`) and nothing in phb-bas changes. Eight
+mutations of the view each fail a named test. **Production was not read**:
+the shape is the one this repository recorded in September.
+`WHY-ITS-BUILT-THIS-WAY.md` § 109; `runbook.md` → *A point reads "Data
+lost", or read it every quiet night and no longer does*.
+
+**Analyze's "What was actually queried" is a dropdown, and "points at risk"
+is on Collection Health alone (2026-12-10, both by the owner's request).**
+Interface only; no migration, no API change to Analyze or Collection Health.
+(1) **The evidence section under every Analyze answer is closed by default**
+- a new answer and every earlier answer of a saved chat - behind a real
+button (`EvidenceDisclosure` in `analyze.tsx`: native `<button>`,
+`aria-expanded`, `aria-controls`, the kit's chevron; the content stays in
+the DOM under `hidden`, unchanged). Open or closed is per answer and **not
+remembered**. **One answer starts open** (same day, the owner's): the fixed
+sentence written when no summary could be written - *…Read the table
+directly.* - because the table is inside the section; recognised by its
+exact text, new or reopened (`SUMMARY_FALLBACK_ANSWER`, `isSummaryFallback`
+in `analyze/types.ts`, the one constant `core.ts` writes). This reverses B5's "never collapsible", and what keeps the
+reason for that rule is the **closed header's summary**: one fragment, in the
+section's amber, for every line inside that is amber - *18 gaps, 971.8 hours
+with no readings · readings do not cover the whole period · results cut off
+at 200 rows* - and nothing when nothing warns. `evidenceCaveats`
+(`analyze-client.ts`) builds it from the object the section draws, with no
+arithmetic. **Never folded:** the answer, *No data matched*, and *No
+database query was run for this answer.* (2) **No Projects card and no Home
+card says anything about points at risk, for anyone.** Module admins get the
+card everyone else had since 2026-12-07: name, newest reading's age,
+building and JACE counts. `basFigure`, `narrowDashboard`, the two response
+shapes and the cards' *history size unknown* line are deleted;
+`getDashboard` no longer reads the health view and
+`/api/modules/bas/dashboard` sends one answer. **Collection Health, its
+route, the view and who may open it are untouched**, and Home's *new data
+gaps* line is still a module admin's alone. **The card colour was and is
+creation order** (`projectFills`); it never followed the figure. **New: a
+stale reading is marked.** Neither card warned on an old reading before -
+*newest reading 13.0 days ago* was printed plain. Past **60 minutes** (the
+collector-silent alert's constant, imported as
+`NEWEST_READING_STALE_AFTER_MINUTES` in `lib/home/bas-figure.ts`; past, not
+at) a Projects card reads *No new readings for 2 h 5 min* in the maroon
+`.card-mark`, and Home's card boxes its age through `FigureBlock`'s `alarm`.
+It is a reading's age from the source each card already used, not a
+collector pass's, so a project whose only points log on change can be marked
+on a quiet hour. Sixteen mutations run, all caught, recorded in the two test
+headers. **Not verified: neither screen was opened in a browser.**
+`WHY-ITS-BUILT-THIS-WAY.md` § 110; `runbook.md` → *An Analyze answer shows
+one line, "What was actually queried", and the gaps and rows are not on
+screen*, *A Projects card says "No new readings for …" in a maroon box, or
+the Home card's age is boxed*; `tests/bas-analyze-evidence-dropdown.test.tsx`,
+`tests/bas-collection-health-admin-only.test.tsx`.
+
+**Every BAS read has a chosen limit, the database stops before it, and
+every read says where its time went (2026-12-10).** Production, 9 December:
+two first loads of Collection Health said *That did not load* and worked on
+reload - `getCollectionHealth`'s one transaction (sixteen statements, eighteen
+under a filter; a transaction for one `now()`, not for a snapshot) overran
+Prisma's DEFAULT 5,000 ms at 5,525 and 8,529 ms, at two different statements.
+`lib/modules/bas/timed-read.ts` is now how a BAS read opens its transaction:
+each named `section` first sets a transaction-local `statement_timeout` to
+what is left of the budget, so PostgreSQL cancels the running statement
+itself - without it Prisma waits for that statement to finish, measured - and
+one line, **`bas.route_timing`** (`route`, `outcome`, `durationMs`, `limitMs`,
+`sectionsMs`, `failedSection` on a failure; numbers and section names only),
+is written per read. **The rule, the owner's: a page a person opens on
+purpose and waits for gets 20 seconds; a card on a landing page gives up at 5
+and fails soft.** Two named limits and no default - `BAS_PAGE_READ_LIMIT`
+(20 s, the database stopping at 18.5): Collection Health, Point Explorer, the
+readings table, the trend summary's Point Explorer read, and Projects;
+`BAS_CARD_READ_LIMIT` (5 s, stopping at 4.5): **Home's two reads and nothing
+else**, held by a walk of the source. Projects is the tab a person opens the
+module on: it had the card's limit for a few hours, the live read measured
+4.57 s against the 4.5 s stop, and the owner moved it. Its *newest reading*
+per project is now each point's newest reading through the primary key and
+the newest of those - Home's lookup - not `max(ts)` over the join to
+`bas_readings` (synthetic data, 2.88 million readings: about 560 ms to about
+3 ms); a test holds each project's age to the old statement's answer, an
+uncollected and a hidden point included. **Home no longer runs the Collection Health read**: since #176 its
+card shows only the newest reading's age, so `lib/modules/bas/home-reads.ts`
+asks for that in one statement (each point's newest reading through the
+primary key, not a scan of `bas_readings`) and, for module admins, counts the
+new gaps in one more, over Collection Health's own list of the newest 100 -
+that list's cap kept, so the line says what it said. A slow Home read is
+*Status unavailable* on the card and no gaps line, the rest of Home drawn, as
+before. **No Collection Health query changed and nothing is cached.** Not yet
+known: which section is slow in production - `reading_totals` counts every
+row of `bas_readings` on every load and is the first suspect. The CSV export
+streams outside a transaction and is not on the helper. `runbook.md` →
+*Collection Health says "That did not load" on a first load and works on
+reload* (the rule and the table of limits); `tests/bas-health-read-timing.test.ts`,
+`tests/bas-read-limits.test.ts`, `tests/bas-home-soft-failure.test.ts`.
 
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 

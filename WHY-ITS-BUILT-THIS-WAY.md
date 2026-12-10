@@ -1407,6 +1407,15 @@ dangerous rather than odd — and fails the run on either fault.
 questions the model answered with a clarifying question where the spec
 expected a number, and why that was the right answer over two buildings.
 
+**Amended 2026-12-10: the section folds, and its closed header carries the
+warnings (§ 110).** "Rendered on every result" meant always open until this
+date. By the owner's request *What was actually queried* is a dropdown,
+closed by default. What this section protects still holds, in the form that
+matters: the closed header lists, in amber, a few words for every line
+inside that is amber, so an answer with 971.8 hours of gaps does not look
+like an answer with none. What is computed, and that the model cannot
+suppress it, is unchanged.
+
 ## 53 · A long range is averaged out loud, in the building's zone, and the band is not optional
 
 **Decision.** The Point Explorer takes a custom date range — two calendar
@@ -1795,6 +1804,12 @@ cards existed to prevent, and the quiet-UI test fails on the healthy fixture.
 Rendering the Home tile from a second at-risk count, or tinting its fill,
 breaks the two tests named above.
 
+**Amended 2026-12-10 (§ 110).** The Home tile no longer leads with *No points
+at risk* / *N points at risk*; that figure is Collection Health's alone. The
+tile's figure is the newest reading's age, and its loud state is that age in
+the same maroon mark once it is over an hour old. Quiet when fine, loud when
+broken still describes it; what counts as broken on that tile changed.
+
 ---
 
 ## 59 · The Projects card's number is Collection Health's, and "nothing loaded" had to become sayable
@@ -1870,6 +1885,12 @@ people to a 404. Dropping `selectPoint` and letting a card arrive with an
 absent `point` draws the first point under a URL that never asked for it, and
 the "nothing loaded" tests fail.
 
+**Amended 2026-12-10 (§ 110).** The card has no number to hold to Collection
+Health any more: the at-risk figure left the Projects cards for everyone.
+The predicate test now asserts the opposite of its old card case - that the
+card's payload carries no risk field at all. The second half of this
+section, "nothing loaded", is unchanged.
+
 ---
 
 ## 60 · The Projects cards are filled in brand colours, and the colour is allowed to mean nothing
@@ -1922,6 +1943,11 @@ the mutation run was `decorativeCardFill(pointsAtRisk)` — fails the
 test by name. Putting the mark's colours back inline, or dropping its edge,
 fails the stylesheet-rule test. Tinting the text fails the contrast test on
 the first ink fill it is measured against.
+
+**Amended 2026-12-10 (§ 110).** The mark now holds *No new readings for …*
+where it held *N points at risk*. The fill is still creation order and
+nothing else; the mutation was re-run with the fill taken from the reading's
+age and the same two tests fail, under their new names.
 
 ---
 
@@ -4993,6 +5019,27 @@ double click merges a removed point, or a dismissed pair is merged anyway.
 Write a second gap and every gap total counts the office's loss twice.
 Delete trend summaries and the Usage page under-reports what was spent.
 
+**Amended 2026-12-09: "first seen after the last reading" allows 30 minutes.**
+The rule compared `first_seen_at`, stamped by the database, with the old
+point's last reading, stamped by the station, as if they were one clock.
+While a renamed history waited days for a hand-run `discover` that never
+mattered. Since the collector registers a new name within one pass (phb-bas,
+2026-12-04), a station clock running ahead by more than those few minutes -
+the office's measured 22 - put the old point's last reading after the moment
+the new one was first seen, and the pair was refused for good. The new point
+may now have been first seen up to two collector passes before it
+(`RENAME_CLOCK_TOLERANCE_MS`). Two passes, because the collection interval is
+the only unit the rule can reason in: it covers a clock up to half an hour
+ahead wherever in the pass the rename fell, and a point first seen earlier
+than that was collected beside the old one pass after pass, which is the
+case the rule exists to refuse. **If you undo it**, every rename on a station
+whose clock is ahead goes back to being unmergeable from the screen. **If you
+widen it** far past a pass or two, a point added shortly before another was
+removed starts being offered as its rename; a person still has to confirm,
+but the list stops being trustworthy. The station's measured
+`clock_offset_s` was not used: it is the offset now, not at the rename, and
+a fixed allowance can be tested on both sides.
+
 ## 103 · One coverage rule for the reports, the point page and the trend summary: no value is carried across a hole, and a point nobody can judge is "not judged", never 100%
 
 **The decision (2026-12-04).** Where a point's value is known, what a hole
@@ -5382,6 +5429,14 @@ failure with a new audience. Add a sentence that names Collection Health to a
 screen everybody opens and the sweep fails until somebody decides who it is
 for.
 
+**Amended 2026-12-10 (§ 110): the non-admin's card is everyone's card.** The
+two response shapes, `narrowDashboard` and Home's two figures are gone: a
+module admin's Projects card and Home card are now the ones this section
+gave everyone else. Collection Health is still the module admins' screen,
+enforced in the same three places, and Home's *new data gaps* line still
+follows the flag. "Never told *No points at risk*" now holds for every
+reader the simplest way: no card has such a line.
+
 ## 106 · A history that stopped at the station is its own status, hidden by the platform and never counted at risk; the evidence is what the collector recorded, and the views are not changed
 
 **Decision (2026-12-07).** Thirteen points on CEI's two air-handler
@@ -5475,7 +5530,10 @@ never *Stopped since January* beside a reading from today. The date is
 copied in SQL because a timestamp that has been through JavaScript has lost
 its microseconds and would never compare equal.
 
-**Why the views are not changed.** `bas_v_collection_health` still says
+**Why the views are not changed.** *(Reversed on 2026-12-09, § 109: the
+view now says `stopped_at_station` / `empty_at_station` itself, and
+`data_lost` needs evidence. What follows is the reasoning of 2026-12-07.)*
+`bas_v_collection_health` still says
 `data_lost` for these points, and Grafana, `healthcheck.py` *(phb-bas)* and
 the Analyze model's SQL still read it. The stopped status depends on
 `is_visible`, which § 54 and § 92 keep out of every view on purpose: a view
@@ -5789,7 +5847,223 @@ tick - could each send the same email once: there is no lock, by decision,
 because the cost is one duplicate email and the alternative is a lock that
 can be left held.
 
-## 109 · At cutover the fence moves from the store to the shadow, and the repoint is a flag
+---
+
+## 109 · "Data lost" is evidence the collector recorded, never the age of a reading; "at risk" counts from when the collector was last up to date; and the view says what the screens say
+
+**Decision (2026-12-09).** `bas_v_collection_health.roll_risk` said
+`data_lost` when `now() - last_record_ts > horizon_s`: more time has passed
+since the newest record held than the station keeps. It was an inference from
+one clock and it was wrong in an ordinary situation. `Unit_Status_Mode` is a
+change-of-value trend whose buffer once filled in two hours, so its measured
+horizon (§ 48: the shortest full span ever seen) is two hours. Every time the
+unit sat in one mode for longer than that, its newest record was older than
+its horizon and the screen said *Data lost*, counted the point at risk and
+read *No headroom left* - with the collector reading the station every
+fifteen minutes and holding every record it had.
+
+Three changes, all in the view
+(`20261209150000_bas_data_lost_needs_evidence`):
+
+1. **`data_lost` needs evidence.** Either the oldest record the station
+   still held at the last check (`station_start`) is later than the newest
+   record held (`last_record_ts`), or a `roll_overwrite` row in
+   `bas_data_gaps` ends after it. Both are things the collector already
+   writes; the first is its own test for recording a gap (`since < earliest`
+   in phb-bas `sync.py`), read from the two columns it leaves behind. The
+   new column `loss_evidence` says which.
+2. **`at_risk` counts from `behind_since`.** When the last check found the
+   station's newest record already held (`last_record_ts >= station_end`),
+   the collector was up to date at that check, and the point is behind since
+   `completeness_checked_at` - this database's clock. Otherwise it is behind
+   since `last_record_ts`, as before. `seconds_behind` is its age, and the
+   headroom badge counts down from it.
+3. **The two stopped states (§ 106) are the view's own.**
+   `stopped_at_station` and `empty_at_station`, by the test the platform's
+   screens already used: the platform has the point hidden for that reason
+   and the checkpoint's newest record is still the one it was hidden on.
+
+**Why evidence and not a better clock.** A clock can say how long the
+collector has been away; it cannot say what the station did in that time. A
+change-of-value history writes when the value changes, so "longer than the
+horizon" may be one record or none. The collector, when it arrives, reads the
+station's oldest record and knows. So the two questions are split: *how far
+behind is the collector* is a clock (`at_risk`), and *did the station
+overwrite something* is a record (`data_lost`).
+
+**Why "open" - a gap the collector has collected past is not `data_lost`.**
+`roll_risk` is a statement about now, and it feeds a figure - points at risk -
+that has to be able to return to zero. A gap row is permanent. A point that
+lost two hours in September and has been collected every fifteen minutes
+since is not losing data; its loss is in `bas_data_gaps`, which is what the
+gap tables on Collection Health and Point Explorer, Home's *new data gaps*
+line, the reports' coverage rule and Analyze's provenance all read.
+
+**What this gives up, knowingly.** A collector that has been down for longer
+than a whole horizon used to turn every point red, *Data lost*. It now leaves
+them amber, *At risk*, until the first pass that reaches the station writes
+the gap rows. That is the owner's instruction - say *Data lost* only with
+evidence - and it is covered from the other side: the banner on Collection
+Health when no pass has completed (§ 90), the *collector silent* email
+(§ 108), and `healthcheck.py`. The one case with no second voice is a single
+point whose requests fail on a station that otherwise answers: it sits at
+*At risk* with its `last_status` in error, where it used to go red. If that
+proves too quiet, the place to change is a third state for "behind by more
+than the whole horizon" - not putting the clock back into `data_lost`.
+
+**Why the stopped states moved into the view, reversing § 106's "the views
+are not changed".** § 106 kept them out because they depend on `is_visible`,
+and a view that hid risk because a platform flag said so could make the
+office PC's health check look better than the data. With change 1 that
+concern has no object: a stopped history whose station answers reads `ok`
+from the evidence alone, with or without the flag, so the flag no longer
+removes anything from a risk figure - it only names the state. What was left
+was two answers to one question: the screens said *Stopped at the station*
+while Analyze's SQL, the read-only role, Grafana and `healthcheck.py` said
+`data_lost`. The view still filters nothing on `is_visible`; every point is a
+row.
+
+**`HEALTH_AS_SHOWN` stays, as a rename.** The services still read
+`shown_risk` from one relation (`lib/modules/bas/shown-risk.ts`), which is
+now `roll_risk AS shown_risk` and nothing else, and
+`tests/bas-at-risk-predicate.test.ts` fails if it grows a `CASE` or if a
+service reads `roll_risk` directly. One door, in case a screen ever needs to
+differ from the view again.
+
+**No role script re-run.** `CREATE OR REPLACE VIEW` keeps the view's grants,
+the appended columns are covered by them, and the view reads `bas_data_gaps`
+as its owner. `tests/bas-views.test.ts` replays the migration's statement
+over a view with a grantee and reads it as that role.
+
+**What breaks if you undo it.**
+
+- *Put the clock back in `data_lost`:* `Unit_Status_Mode` reads *Data lost*
+  every quiet night. Thirteen tests fail by name (mutation E1 in
+  `tests/bas-views.test.ts`).
+- *Count any `roll_overwrite` row, open or not:* every point that ever lost
+  a record is *Data lost* for good and points at risk never returns to zero.
+- *Judge `at_risk` from `last_record_ts` again:* the same quiet point reads
+  *At risk* instead - a milder false alarm, in the same figure.
+- *Feed the headroom badge the newest record's age:* *No headroom left*
+  beside *None at risk*, the two-definitions defect of § 49.
+- *Drop the `last_record_ts IS NOT DISTINCT FROM stopped_since` test:* a
+  point reads *Stopped since January* beside a reading from today until the
+  next pass.
+
+**Not verified.** Production was not read for this change (no access was
+used). `Unit_Status_Mode`'s shape is the one recorded in this repository on
+2026-09-17/18 (500 records, a two-hour shortest span, ten hours on a quiet
+day). The first Collection Health load after the deployment is the check:
+the query in `runbook.md` → *A point reads "Data lost", or read it every
+quiet night and no longer does*.
+
+---
+
+## 110 · "What was actually queried" folds and "points at risk" lives on Collection Health alone; each got one honest line in exchange
+
+**Decision (2026-12-10, both the owner's).** Two things earlier sections
+defended were changed on request. Neither was removed for nothing: each left
+one line behind that keeps the reason the old rule existed.
+
+**1. Analyze: the evidence section is a dropdown, closed by default.** § 52
+had it always open, because a wrong or partial answer must look different
+from a right one and the evidence is what shows the difference. A fold on
+its own breaks that: 971.8 hours of gaps behind a closed heading looks like
+a clean answer. So the closed header carries a summary.
+
+- **One fragment for each line the section prints in amber**, in amber, in
+  the section's order: *18 gaps, 971.8 hours with no readings · readings do
+  not cover the whole period · results cut off at 200 rows*. A clean
+  answer's header is the heading alone. So the two still look different
+  while closed.
+- **The figures are the section's own.** `evidenceCaveats`
+  (`app/(modules)/bas/analyze-client.ts`) reads the object the section draws
+  and does no arithmetic; it asks `gapsTone` whether the gaps row is a
+  warning, the function the section asks. The API and the stored chat turns
+  are unchanged.
+- **A real button.** A native `<button>` with `aria-expanded` and
+  `aria-controls`, the arrow the Settings rows and the Employees table use,
+  no library. The content stays in the page with the `hidden` attribute, so
+  what is inside is the same markup open or closed.
+- **Per answer, and not remembered.** The state is the component's. A
+  reload, or leaving a chat and coming back, shows every answer closed. The
+  browser keeps nothing about Analyze since § 65's amendment, and this does
+  not start again.
+- **Three things are never folded:** the answer, the *No data matched*
+  label, and *No database query was run for this answer.* Whether the
+  database was consulted is not evidence to go looking for.
+- **The summary stays when the section is open**, so the header does not
+  change under the pointer.
+- **One answer starts open (same day, the owner's).** When the rows came
+  back and the model could not write a summary, the answer is a fixed
+  sentence that ends *Read the table directly* - and the table is inside the
+  section. An answer that sends the reader to something folded away is a dead
+  end, so that answer alone starts open, new or reopened from a saved chat.
+  It is recognised by its exact text, from the one constant that
+  `analyze/core.ts` writes (`SUMMARY_FALLBACK_ANSWER`,
+  `lib/modules/bas/analyze/types.ts`), not by a new field: a saved turn holds
+  the sentence and nothing else that says so. **If you reword the sentence,
+  keep recognising the old one**, or turns saved under it go back to closed.
+  An answer that merely quotes it stays closed.
+
+**2. Projects and Home: no at-risk figure for anyone.** § 105 took it from
+everyone but module admins; this takes it from them too. It is on Collection
+Health, unchanged, for the people who can open that screen.
+
+- **What went with it:** `basFigure`, `narrowDashboard`, the two response
+  shapes of `/api/modules/bas/dashboard`, the per-state counts in
+  `getDashboard` (which no longer reads the health view), and the cards'
+  *history size unknown* line, which sat under the figure and was one of the
+  same counts.
+- **What it would have left behind:** a card with no loud state at all. The
+  age was printed plain however old - § 105 relied on *13.0 days* being
+  readable - and § 58's rule needs a loud half.
+- **So a stale reading is marked.** Past 60 minutes a Projects card reads
+  *No new readings for 2 h 5 min* in the maroon mark that held the at-risk
+  count, and Home's card boxes its age the same way. Sixty is the
+  collector-silent email's constant, imported and not retyped
+  (`lib/alerts/thresholds.ts`), so the card and the email cannot drift. The
+  mark is past 60, not at it.
+- **Same source as before.** The Projects age is the project's newest
+  reading; Home's is Collection Health's total. It is a reading's age, not a
+  collector pass's, so a project whose only points log on change can be
+  marked on a quiet hour. Accepted and written in the runbook: a second
+  source for the cards was not asked for, and a collector's pass times are
+  Collection Health's.
+- **The colour did not change and never followed the figure.** Creation
+  order, § 60.
+
+**What breaks if you undo it.** Each was applied, the tests run and the file
+restored on 2026-12-10; the records are in the headers of
+`tests/bas-analyze-evidence-dropdown.test.tsx` and
+`tests/bas-collection-health-admin-only.test.tsx`.
+
+- *Open the dropdown by default:* eleven tests fail. That is the decision's
+  record, not a defect; change them with it.
+- *Drop the summary from the closed header, or one fragment of it:* an
+  answer with gaps, or cut off at the row limit, looks clean until somebody
+  opens it. Eight tests fail for the line, seven for the gaps fragment, two
+  for the row limit.
+- *Fold the no-query label inside:* an answer that read nothing looks like
+  one that read the database.
+- *Mark at `>=` 60, at 120, or never:* the line tests fail from both sides,
+  on Projects and on Home.
+- *Put "No points at risk" back on a card:* seven tests fail, and it is
+  § 105's hazard again - a calm line on a screen that no longer carries the
+  alarm.
+- *Take the fill from the reading's age:* the two colour tests fail.
+
+**Not verified.** The two screens were not opened in a real browser for this
+change; the tests draw them in jsdom and as static markup. How the summary
+wraps on a narrow window, and how the maroon mark sits on each of the six
+fills with the longer words, are the first things to look at after the
+merge. `runbook.md` → *An Analyze answer shows one line, "What was actually
+queried", and the gaps and rows are not on screen*; *A Projects card says
+"No new readings for …" in a maroon box, or the Home card's age is boxed*.
+
+---
+
+## 111 · At cutover the fence moves from the store to the shadow, and the repoint is a flag
 
 **Decision (2026-11-02, built on hold until Part E passes).** Phase 14's one
 code change removes `GraphFileStore`'s by-name refusal of `CO Managment

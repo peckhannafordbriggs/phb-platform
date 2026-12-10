@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PointsTable, pointMatchesQuery } from "@/app/(modules)/bas/settings-points";
+import { PointsTable, describeHiddenState, pointMatchesQuery } from "@/app/(modules)/bas/settings-points";
 import { notCheckedPlausibility } from "@/lib/modules/bas/plausibility";
 import type {
   BasVocabularies,
@@ -194,6 +194,104 @@ describe("the pencil on a row", () => {
     // The unlabelled row says so; the labelled one does not.
     expect(editable.match(/Add label/g)).toHaveLength(1);
     expect(editable).not.toContain('data-testid="bas-point-drawer"');
+  });
+});
+
+// 2026-12-09. The panel said "Hidden" for every hidden point. A point the
+// platform hid now says why; a point a person hid is still plain "Hidden".
+describe("the drawer says why a point is hidden", () => {
+  const STOPPED = "2026-01-08T15:30:00.000Z";
+  const hiddenOption = (open: HTMLElement) =>
+    open.querySelectorAll<HTMLButtonElement>('[aria-label="Shown on the browsing screens"] button')[1]!;
+  const why = (open: HTMLElement) => open.querySelector('[data-testid="bas-point-drawer-hidden-why"]');
+  const openDrawer = async (p: SettingsPoint) => {
+    const { host, h } = await render([p]);
+    await click(host.querySelector(`button[aria-label="Edit the label for ${NIAGARA}"]`));
+    return { open: drawer(host)!, h, host };
+  };
+
+  it("the words: the reason and the date for the platform's, plain Hidden for a person's, nothing for a shown point", () => {
+    expect(describeHiddenState(point())).toBeNull();
+    expect(describeHiddenState(point({ visible: false, hiddenSource: "manual" }))).toEqual({
+      label: "Hidden",
+      detail: null,
+      automatic: false,
+    });
+    expect(
+      describeHiddenState(
+        point({ visible: false, hiddenSource: "auto", hiddenReason: "stopped_at_station", stoppedSince: STOPPED }),
+        "en-US",
+        "America/New_York",
+      ),
+    ).toEqual({
+      label: "Stopped at the station",
+      detail: "Stopped at the station since Jan 8, 2026. Hidden automatically; shown again when a new reading arrives.",
+      automatic: true,
+    });
+    expect(describeHiddenState(point({ visible: false, hiddenSource: "auto", hiddenReason: "empty_at_station" }))).toEqual({
+      label: "Empty at the station",
+      detail: "Empty at the station: it has never held a record. Hidden automatically; shown again when a reading arrives.",
+      automatic: true,
+    });
+    expect(
+      describeHiddenState(
+        point({
+          visible: false,
+          hiddenSource: "auto",
+          hiddenReason: "duplicate_copy",
+          duplicateOf: { pointId: "99", stationId: "2", stationName: "CEI_AHU_7", name: "AHU_7_Ma_Temp" },
+        }),
+      ),
+    ).toMatchObject({ label: "Duplicate copy", detail: "Hidden automatically: copy of CEI_AHU_7/AHU_7_Ma_Temp.", automatic: true });
+    // A person's hide outranks an old reason: the reason is cleared with it, and this reads the reason.
+    expect(describeHiddenState(point({ visible: false, hiddenSource: "manual", hiddenReason: null, stoppedSince: null }))!.label).toBe("Hidden");
+  });
+
+  it("a history stopped at the station: the control and the line under it say so, with the date", async () => {
+    const { open } = await openDrawer(
+      point({ visible: false, hiddenSource: "auto", hiddenReason: "stopped_at_station", stoppedSince: STOPPED }),
+    );
+    expect(hiddenOption(open).textContent).toBe("Stopped at the station");
+    expect(hiddenOption(open).getAttribute("aria-checked")).toBe("true");
+    expect(why(open)!.textContent).toMatch(/^Stopped at the station since Jan \d{1,2}, 2026\. Hidden automatically; shown again when a new reading arrives\./);
+    expect(why(open)!.textContent).toContain("never hidden automatically again");
+    // The control's two options are the only place the bare state is named, and neither says "Hidden".
+    expect([...open.querySelectorAll('[aria-label="Shown on the browsing screens"] button')].map((b) => b.textContent)).toEqual([
+      "Shown",
+      "Stopped at the station",
+    ]);
+  });
+
+  it("an empty history and a duplicate copy say which", async () => {
+    const empty = await openDrawer(point({ visible: false, hiddenSource: "auto", hiddenReason: "empty_at_station" }));
+    expect(hiddenOption(empty.open).textContent).toBe("Empty at the station");
+    expect(why(empty.open)!.textContent).toContain("it has never held a record");
+
+    const copy = await openDrawer(point({ visible: false, hiddenSource: "auto", hiddenReason: "duplicate_copy" }));
+    expect(hiddenOption(copy.open).textContent).toBe("Duplicate copy");
+    expect(why(copy.open)!.textContent).toContain("Hidden automatically");
+  });
+
+  it("a point a person hid is plain Hidden, with no reason line; so is a shown point's other option", async () => {
+    const person = await openDrawer(point({ visible: false, hiddenSource: "manual" }));
+    expect(hiddenOption(person.open).textContent).toBe("Hidden");
+    expect(why(person.open)).toBeNull();
+    expect(person.open.textContent).toContain("Hidden leaves the browsing screens, reports, Analyze and the stuck-value check");
+
+    const shown = await openDrawer(point());
+    expect(hiddenOption(shown.open).textContent).toBe("Hidden");
+    expect(why(shown.open)).toBeNull();
+  });
+
+  it("choosing Shown on a stopped point still saves through the row's own handler", async () => {
+    const { open, h, host } = await openDrawer(
+      point({ visible: false, hiddenSource: "auto", hiddenReason: "stopped_at_station", stoppedSince: STOPPED }),
+    );
+    await click(open.querySelectorAll('[aria-label="Shown on the browsing screens"] button')[0]!);
+    await click([...open.querySelectorAll("button")].find((b) => b.textContent === "Save")!);
+    expect(h.onToggleVisible).toHaveBeenCalledTimes(1);
+    expect(h.onToggleVisible.mock.calls[0]![1]).toBe(true);
+    expect(drawer(host)).toBeNull();
   });
 });
 

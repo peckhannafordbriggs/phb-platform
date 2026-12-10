@@ -312,8 +312,11 @@ describe("the per-point table", () => {
     });
 
     it("guards on the shortest full span and carries today's span beside it", async () => {
-      // Unit_Status_Mode: seen at 2 h once, reporting 10.1 h today, last
-      // record 3 h ago. Inside today's span, past the shortest: data_lost.
+      // Unit_Status_Mode: seen at 2 h once, reporting 10.1 h today, and the
+      // collector 3 h behind (no check since, so behind since its newest
+      // record). Past half of the shortest span: at_risk. Had today's 10.1 h
+      // governed, 3 h would be inside half of it and this would read ok. And
+      // not data_lost, which since 2026-12-09 needs evidence of an overwrite.
       await testDb.basPoint.update({ where: { pointId: fixture.unknown }, data: { capacity: 500 } });
       await testDb.basSyncCheckpoint.update({
         where: { pointId: fixture.unknown },
@@ -327,7 +330,7 @@ describe("the per-point table", () => {
       const result = await health();
 
       const point = byName(result, "Unknown");
-      expect(point?.risk).toBe("data_lost");
+      expect(point?.risk).toBe("at_risk");
       expect(point?.horizon.state).toBe("measured");
       expect(point?.horizon.hours).toBe(2);
       expect(point?.rollHorizonHours).toBe(2);
@@ -405,6 +408,78 @@ describe("the collector runs", () => {
     expect(
       result.runs.filter((run) => run.status === "ok").every((run) => run.errorCount === 0),
     ).toBe(true);
+  });
+
+  // 2026-12-09. Since the collector update of 2026-12-04 a pass that
+  // registers, re-activates or marks a history leaves one entry with stage
+  // "discovery" in bas_ingest_runs.errors - what it did, and the count the
+  // next pass reads back. Every entry used to be counted, so a healthy run
+  // that had picked up a renamed history read "1 error" in red.
+  it("a collector's discovery note is a note, never an error; an entry with an `error` still is", async () => {
+    const note = {
+      stage: "discovery",
+      listing: "ok",
+      listed: 33,
+      summary: "REGISTERED 1 new history: ZZTEST_Note_History.",
+      added: ["ZZTEST_Note_History"],
+    };
+    const cases: Array<{ host: string; status: string; errors: unknown; errorCount: number; noteCount: number }> = [
+      // What the collector writes on the pass that marks a renamed history: ok, and one note.
+      { host: "ZZTEST-NOTE-ONLY", status: "ok", errors: [note], errorCount: 0, noteCount: 1 },
+      // A note beside a point that really failed: one of each.
+      {
+        host: "ZZTEST-NOTE-AND-ERROR",
+        status: "partial",
+        errors: [note, { point: "ZZTEST_SupplyTemp", stage: "history", error: "ZZTEST HTTP 500" }],
+        errorCount: 1,
+        noteCount: 1,
+      },
+      // Discovery that went wrong carries `error` (the collector's own rule): an error.
+      {
+        host: "ZZTEST-DISCOVERY-REFUSED",
+        status: "partial",
+        errors: [{ stage: "discovery", listing: "refused", summary: "x", error: "ZZTEST listing refused" }],
+        errorCount: 1,
+        noteCount: 0,
+      },
+      // `error: null` is no error text, so still a note.
+      { host: "ZZTEST-NULL-ERROR", status: "ok", errors: [{ ...note, error: null }], errorCount: 0, noteCount: 1 },
+      // Anything that is not a discovery note stays an error, whatever its shape.
+      { host: "ZZTEST-ODD-SHAPES", status: "failed", errors: ["a bare string", { stage: "history" }, 7], errorCount: 3, noteCount: 0 },
+      // A column that is not an array counts nothing, as before.
+      { host: "ZZTEST-NOT-AN-ARRAY", status: "ok", errors: { stage: "discovery" }, errorCount: 0, noteCount: 0 },
+    ];
+
+    const created: bigint[] = [];
+    try {
+      for (const [i, c] of cases.entries()) {
+        const row = await testDb.basIngestRun.create({
+          data: {
+            stationId: fixture.stationId,
+            startedAt: new Date(Date.now() - (i + 1) * 60_000),
+            finishedAt: new Date(Date.now() - (i + 1) * 60_000 + 5_000),
+            status: c.status,
+            errors: c.errors as never,
+            collectorHost: c.host,
+          },
+        });
+        created.push(row.runId);
+      }
+
+      const result = await health({ windowDays: 30 });
+      for (const c of cases) {
+        const run = result.runs.find((r) => r.collectorHost === c.host);
+        expect(run, c.host).toBeDefined();
+        expect({ errors: run!.errorCount, notes: run!.noteCount }, c.host).toEqual({ errors: c.errorCount, notes: c.noteCount });
+      }
+      // The fixture's own failed run is untouched: its discovery entry carries an error.
+      expect(result.runs.find((r) => r.collectorHost === "ZZTEST-HOST-B")).toMatchObject({ errorCount: 1, noteCount: 0 });
+      // Counts only, as for errors: no history name or summary reaches the browser.
+      expect(JSON.stringify(result.runs)).not.toContain("ZZTEST_Note_History");
+      expect(JSON.stringify(result.runs)).not.toContain("REGISTERED");
+    } finally {
+      await testDb.basIngestRun.deleteMany({ where: { runId: { in: created } } });
+    }
   });
 
   it("plots records per run against real time, not run number", async () => {

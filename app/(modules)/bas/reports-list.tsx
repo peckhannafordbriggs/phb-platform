@@ -173,9 +173,11 @@ export function ReportsTable({
     return (
       <section className="card p-8 text-center">
         <p className="text-sm font-medium">No reports yet</p>
-        <p className="mt-1 text-sm text-[var(--muted)]">
-          A report is a fixed set of questions asked of one building on a schedule. Create one to
-          start; it stays a draft until you activate it.
+        {/* 2026-12-09: the screen as it is since 2026-12-07 - New report in
+            the header, and the two buttons a saved draft gets. */}
+        <p className="mt-1 text-sm text-[var(--muted)]" data-testid="reports-empty-how">
+          Create one with New report at the top right. Once it is saved, Activate starts its schedule, and
+          Activate and run now also runs it once straight away.
         </p>
       </section>
     );

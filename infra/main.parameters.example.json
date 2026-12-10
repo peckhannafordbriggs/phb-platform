@@ -63,7 +63,7 @@
       "value": "Enabled"
     },
     "postgresBackupRetentionDays": {
-      "value": 7
+      "value": 35
     },
     "postgresAdminUsername": {
       "value": "<database-admin-login, not a person>"

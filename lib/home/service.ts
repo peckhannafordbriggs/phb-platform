@@ -10,8 +10,8 @@ import {
 } from "@/lib/modules/change-orders/mail/service";
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
 import { basDataAvailability } from "@/lib/modules/bas/route-helpers";
-import { getCollectionHealth } from "@/lib/modules/bas/service";
-import { basFigure, basFreshnessFigure } from "./bas-figure";
+import { countGapsDetectedSince, getNewestReadingAge } from "@/lib/modules/bas/home-reads";
+import { basFreshnessFigure } from "./bas-figure";
 
 /**
  * Everything Home shows, gathered in one place.
@@ -35,10 +35,10 @@ export type Figure =
       value: string;
       status: string;
       /**
-       * The value is a fault that needs acting on - "3 points at risk" - and
-       * the card marks it red. Set by the module's own figure builder from
-       * the same predicate its screen uses, never from the count alone. A
-       * card may never look calmer than the screen behind it.
+       * The value needs acting on - Building Automation's newest reading is
+       * more than an hour old - and the card marks it in maroon. Set by the
+       * module's own figure builder (lib/home/bas-figure.ts), never here. A
+       * card may never look calmer than the system behind it.
        */
       alarm?: true;
     }
@@ -149,18 +149,21 @@ export async function getHomeData(
   const granted = new Set(me.grantedModuleKeys);
 
   /**
-   * WHAT HOME SAYS ABOUT BUILDING AUTOMATION DEPENDS ON THIS, AND IT IS DECIDED
-   * HERE, ON THE SERVER (2026-12-07). Collection Health is the module admins'
-   * screen, and Home showed its two findings to every BAS user: the at-risk
-   * headline on the card, and the "new data gaps" line, which linked to a
-   * screen most of them can no longer open. For anyone who is not a BAS module
-   * admin the card now carries the newest reading's age and nothing about
-   * risk, and the gaps line is not built at all - `HomeData` for that person
-   * holds neither figure, so there is nothing for a page to hide.
+   * ONE LINE ON HOME DEPENDS ON THIS, AND IT IS DECIDED HERE, ON THE SERVER.
+   * Collection Health is the BAS module admins' screen (2026-12-07), and the
+   * "new data gaps" line counts rows of one of its tables and links to it. So
+   * the line is built for a module admin and for nobody else - `HomeData` for
+   * anyone else does not hold it, so there is nothing for a page to hide.
    *
-   * The check is the one Settings, Collection Health and the Projects route
-   * use: the flag on the grant, read from the database on this request. Not
-   * the platform-admin flag, which is a different thing and opens neither.
+   * THE CARD NO LONGER DEPENDS ON IT (2026-12-10). Until that day a module
+   * admin's Building Automation card led with the at-risk figure and
+   * everyone else's with the newest reading's age. The figure was taken off
+   * Home by the owner's decision - it is Collection Health's, and is shown
+   * there alone - and every BAS user now gets the same card.
+   *
+   * The check is the one Settings, Collection Health and its route use: the
+   * flag on the grant, read from the database on this request. Not the
+   * platform-admin flag, which is a different thing and opens neither.
    */
   const basModuleAdmin = granted.has(BAS_MODULE_KEY)
     ? await hasModuleAdmin(viewer.id, BAS_MODULE_KEY)
@@ -178,7 +181,7 @@ export async function getHomeData(
       ? changeOrdersCard(me.modules)
       : Promise.resolve(null),
     granted.has(BAS_MODULE_KEY)
-      ? basCardFor(viewer, me.modules, basModuleAdmin)
+      ? basCardFor(viewer, me.modules)
       : Promise.resolve(null),
     anchor === null
       ? Promise.resolve(null)
@@ -288,41 +291,37 @@ async function changeOrdersCard(modules: MeModule[]): Promise<HomeModuleCard> {
 // ------------------------------------------------------------------------ bas
 
 /**
- * Points at risk, and the age of the newest reading - see lib/home/bas-figure.ts
- * for the wording and the rule.
+ * The age of the newest reading - see lib/home/bas-figure.ts for the wording
+ * and the rule.
  *
- * Both come from the same service call Collection Health makes, so Home and
- * the BAS screen cannot disagree about either.
+ * THE SAME CARD FOR EVERY BAS USER, AND NOTHING ABOUT RISK (2026-12-10).
+ * `basFreshnessFigure`: the age as the headline, over "since the newest
+ * reading", and no word about risk - neither "3 points at risk" nor "No
+ * points at risk". Until that day a module admin's card led with the at-risk
+ * figure; it was taken off Home by the owner's decision and stays on
+ * Collection Health alone.
  *
- * FOR A BAS MODULE ADMIN ONLY (2026-12-07). Anyone else with the grant gets
- * `basFreshnessFigure`: the newest reading's age as the headline and no word
- * about risk, neither "3 points at risk" nor "No points at risk". The age is
- * read from the same totals, here on the server, and it is the only number
- * taken from them - the at-risk count never enters that person's `HomeData`.
- * The card's link and label are the same for both.
+ * The age comes from the same service call Collection Health makes - the
+ * source it always had - so Home and that screen's "Since newest reading"
+ * tile cannot disagree. It is the only number taken from the totals: the
+ * at-risk count never enters `HomeData`, for anybody.
  *
  * NO TONE COLOUR ON THE FILL. The card is filled in the module's identity cyan
  * and the fill never changes with state - teal, orange and maroon mean ok,
  * warn and bad on the BAS screen, and a fill in one of them would let the
- * card itself be read as a state. The at-risk headline is marked in maroon
- * ON the card instead (see FigureBlock in app/(platform)/page.tsx): a
- * semantic mark on an identity fill, the two kept distinct rather than one
- * standing in for the other.
+ * card itself be read as a state. A newest reading more than an hour old is
+ * marked in maroon ON the card instead (see FigureBlock in
+ * app/(platform)/figure-block.tsx): a semantic mark on an identity fill, the
+ * two kept distinct rather than one standing in for the other.
  */
-async function basCardFor(
-  viewer: Viewer,
-  modules: MeModule[],
-  isModuleAdmin: boolean,
-): Promise<HomeModuleCard> {
+async function basCardFor(viewer: Viewer, modules: MeModule[]): Promise<HomeModuleCard> {
   const registered = modules.find((m) => m.key === BAS_MODULE_KEY);
   const card = {
     key: BAS_MODULE_KEY,
     displayName: registered?.displayName ?? "Building Automation",
-    // Point Explorer, not the module root and no longer Collection Health
-    // (2026-10-13, by decision): the card's figure stays Collection Health's
-    // - the at-risk headline and the newest reading's age for a module admin,
-    // the age alone for anyone else - but the link goes to the screen people
-    // open to look at the data, and the label says so.
+    // Point Explorer, not the module root and not Collection Health
+    // (2026-10-13, by decision): the link goes to the screen people open to
+    // look at the data, and the label says so.
     href: `/${BAS_MODULE_KEY}/points`,
     action: "Open point explorer",
   };
@@ -336,13 +335,18 @@ async function basCardFor(
       };
     }
 
-    const health = await getCollectionHealth(viewer);
+    // ONE STATEMENT, NOT THE COLLECTION HEALTH READ (2026-12-10). The card
+    // shows the newest reading's age and nothing else, so that is all it asks
+    // for - lib/modules/bas/home-reads.ts. A card's limit, 5 seconds: slower
+    // than that and the catch below says the figure is unavailable while the
+    // rest of Home is drawn. `route` is the label on its timing line.
+    const minutesSinceNewestReading = await getNewestReadingAge(viewer, {
+      route: "home:bas-card",
+    });
 
     return {
       ...card,
-      figure: isModuleAdmin
-        ? basFigure(health.totals)
-        : basFreshnessFigure(health.totals.minutesSinceNewestReading),
+      figure: basFreshnessFigure(minutesSinceNewestReading),
     };
   } catch (error) {
     logger.warn("home.bas_figure_failed", {
@@ -444,23 +448,25 @@ async function newGapsSince(
     const availability = await basDataAvailability();
     if (!availability.available) return null;
 
-    const health = await getCollectionHealth(viewer);
-
     /**
      * Dated by `detectedAt`, never by `gapStart`. A gap is recorded once it is
      * discovered, so a silence from last month found this morning is new to the
      * reader - and filtering on when it happened would hide precisely that.
+     *
+     * ONE STATEMENT, NOT THE COLLECTION HEALTH READ (2026-12-10): the count,
+     * over the same list that screen shows, by the same comparison this made
+     * in JavaScript - lib/modules/bas/home-reads.ts. A card's limit, 5
+     * seconds; slower than that and the line is left out, as any failure here
+     * always was.
      */
-    const fresh = health.dataGaps.filter(
-      (gap) => new Date(gap.detectedAt).getTime() > since.getTime(),
-    );
-    if (fresh.length === 0) return null;
+    const fresh = await countGapsDetectedSince(viewer, since, { route: "home:new-gaps" });
+    if (fresh === 0) return null;
 
-    const noun = fresh.length === 1 ? "gap" : "gaps";
+    const noun = fresh === 1 ? "gap" : "gaps";
 
     return {
       key: "gaps",
-      text: `${fresh.length} new data ${noun} recorded in Building Automation`,
+      text: `${fresh} new data ${noun} recorded in Building Automation`,
       // The recorded gaps are a Collection Health table.
       href: `/${BAS_MODULE_KEY}/health`,
     };

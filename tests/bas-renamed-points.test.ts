@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readOfficeRenames } from "./bas-renamed-fixture";
 import {
   NO_LONGER_REPORTED,
+  RENAME_CLOCK_TOLERANCE_MS,
   couldBeRenamed,
   describeRenameMerge,
   describeRenameMergeResult,
@@ -13,6 +14,7 @@ import {
   type RenameMergePreview,
   type RenamePoint,
 } from "@/lib/modules/bas/renamed-points";
+import { COLLECTOR_POLL_INTERVAL_MINUTES } from "@/lib/modules/bas/types";
 
 /**
  * Renamed histories, the rules alone (lib/modules/bas/renamed-points.ts):
@@ -149,6 +151,48 @@ describe("what is not a pair", () => {
   it("a point that was on the station all along, before the old one stopped", () => {
     expect(couldBeRenamed(old(), neu({ role: "vav_damper_cmd", unit: "percent", firstSeenAt: new Date("2026-09-16T00:00:00Z") }))).toBeNull();
     expect(couldBeRenamed(old(), neu({ role: "vav_damper_cmd", unit: "percent" }))).toBe("equipment_role");
+  });
+
+  // 2026-12-09. first_seen_at is the database's clock and a reading's time is
+  // the station's. Since the collector registers a renamed history within one
+  // pass, a station clock that runs ahead puts the old point's last reading
+  // AFTER the moment the new point was first seen.
+  describe("the station's clock: first seen up to two collector passes before the last reading", () => {
+    const LAST = new Date("2026-11-06T13:15:00Z");
+    const MINUTE = 60_000;
+    const renamed = (firstSeenAt: Date) =>
+      couldBeRenamed(old({ lastReadingAt: LAST }), neu({ role: "vav_damper_cmd", unit: "percent", firstSeenAt }));
+
+    it("the tolerance is two 15-minute passes, and is read from the collector's interval", () => {
+      expect(COLLECTOR_POLL_INTERVAL_MINUTES).toBe(15);
+      expect(RENAME_CLOCK_TOLERANCE_MS).toBe(2 * COLLECTOR_POLL_INTERVAL_MINUTES * MINUTE);
+    });
+
+    it("proposes a pair whose new point was first seen 22 minutes before the old one's last reading (the office JACE's measured lead)", () => {
+      expect(renamed(new Date(LAST.getTime() - 22 * MINUTE))).toBe("equipment_role");
+      // And at the same instant, which the strict comparison refused.
+      expect(renamed(LAST)).toBe("equipment_role");
+    });
+
+    it("the two sides of the line: exactly two passes before is a pair, one second more is not", () => {
+      expect(renamed(new Date(LAST.getTime() - RENAME_CLOCK_TOLERANCE_MS))).toBe("equipment_role");
+      expect(renamed(new Date(LAST.getTime() - RENAME_CLOCK_TOLERANCE_MS - 1_000))).toBeNull();
+      expect(renamed(new Date(LAST.getTime() - RENAME_CLOCK_TOLERANCE_MS - 1))).toBeNull();
+    });
+
+    it("still refuses a point collected beside the old one for an hour, a day or all along", () => {
+      for (const before of [60 * MINUTE, 24 * 60 * MINUTE, 51 * 24 * 60 * MINUTE]) {
+        expect(renamed(new Date(LAST.getTime() - before)), `${before / MINUTE} minutes before`).toBeNull();
+      }
+    });
+
+    it("findRenamePairs proposes the pair inside the tolerance and nothing outside it", () => {
+      const o = old({ lastReadingAt: LAST });
+      const inside = neu({ role: "vav_damper_cmd", unit: "percent", firstSeenAt: new Date(LAST.getTime() - 22 * MINUTE) });
+      const outside = neu({ role: "vav_damper_cmd", unit: "percent", firstSeenAt: new Date(LAST.getTime() - 31 * MINUTE) });
+      expect(findRenamePairs([o, inside]).map((p) => [p.oldPointId, p.newPointId])).toEqual([[o.pointId, inside.pointId]]);
+      expect(findRenamePairs([o, outside])).toEqual([]);
+    });
   });
 
   it("an old point still collected, or inactive for another reason, or with no readings", () => {

@@ -81,6 +81,9 @@ export async function GET(request: Request) {
             siteId: parseSiteId(input.site),
             projectId: parseProjectId(input.project),
             stationId: parseStationId(input.station),
+            // For the `bas.route_timing` line this read writes, once per
+            // request, on success and on failure (lib/modules/bas/timed-read.ts).
+            route: ROUTE,
           }),
         );
       } catch (error) {

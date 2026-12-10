@@ -255,6 +255,7 @@ Base parts, in file order. The name is the entry's heading: search for it.
 | `npm test` fails four tests with `invalid URI query parameter: "schema"` | DEV |
 | The test suite refuses to start, naming `TEST_DATABASE_URL` | DEV |
 | One test file reports "failed" and every test in it passed | DEV |
+| Two tests that failed "at random": the collector-role script at 30 seconds, and the report-email scaler count | DEV |
 | `tests/deploy-guards.test.ts` loads no tests, or fails naming an id in a document | DEV |
 | Ten Knowledge Base tests fail on Windows with `Invalid factory url` | DEV |
 | `npm ci` or `npm install` cannot replace Next's compiler while the dev server runs | DEV |
@@ -6345,6 +6346,62 @@ build. If a database named `zz_migrate_guard_probe` is left behind, drop it.
 
 **Who can fix it.** DEV.
 
+## Two tests that failed "at random": the collector-role script at 30 seconds, and the report-email scaler count
+
+Both were fixed at the cause on 2026-12-09. Neither was random, and neither
+was a slow machine.
+
+**Symptom, first.** `tests/bas-migration-scripts.test.ts` →
+*setup-bas-collector-role.sql* → *creates a role that writes bas_\* and is
+refused everywhere else (fresh cluster only)* times out at 30 seconds (31.5 s
+measured). Only on a Windows machine, only when the test database server is
+new, and then every time.
+
+**Cause.** `TEST_DATABASE_URL` named `localhost`. Windows resolves `localhost`
+to the IPv6 address first; a test database in Docker is published on
+`127.0.0.1` only, so every NEW connection waits about two seconds for the
+IPv6 attempt to fail before it tries IPv4 (one `psql` login: 2.1 to 2.2 s to
+`localhost`, 0.1 s to `127.0.0.1`, measured 2026-12-04). That test starts
+about fourteen `psql` processes, one login each. The rest of the suite never
+showed it, because node-postgres pools its connections and pays once. It
+looked like chance because the test skips itself wherever the `bas_collector`
+role already exists, so it only runs on a fresh server.
+
+**Fix, in the suite.** `tests/setup.ts` hands every test file its
+`DATABASE_URL` through `tests/loopback.ts`, which spells the word `localhost`
+as `127.0.0.1` and touches nothing else; every `psql` the suite starts reads
+that variable. `.env.example` now says `127.0.0.1` too. The timeout was not
+raised. If this test times out again, it is new: time one login by hand,
+`psql "<the URL>" -c "select 1"`. A database that really listens on IPv6 only
+is spelled `[::1]`, which is left alone.
+
+**Symptom, second.** `tests/bas-reports-email.test.ts` → *the scheduler's
+guard fails a delivery due for an hour and never taken, and the scaler's
+count returns to zero* fails on its first assertion, *expected 0 to be 1*,
+once in many runs.
+
+**Cause: two clocks.** A delivery's due time (`next_attempt_at`) is stamped
+by the process that queues it; the worker job's scaler query judges it with
+`next_attempt_at <= now()`, the DATABASE's clock. The test asked the scaler
+within a millisecond or two of queueing. With the test database in Docker
+Desktop, its clock (the VM's) sits a few milliseconds either side of
+Windows' - measured +1 ms on 2026-12-09 on a fresh container - and whenever
+it was behind by more than the test took to ask, the delivery was "not due
+yet" and the count read 0.
+
+**Fix, in the test.** It waits until the database's own clock has passed the
+delivery's due time (`untilDatabaseClockPasses`, milliseconds), then counts;
+and a second test pins the mechanism - a delivery due 400 ms in the
+database's future is not counted, and is counted once that passes. No timeout
+changed. In production the same two clocks exist (the worker's and the
+server's, both kept by Azure): a few milliseconds of difference can only
+delay the scaler by one polling interval, never lose a delivery, so nothing
+in the product changed. If the helper throws *the test database's clock is
+still N ms short*, the container's clock is seconds behind - a laptop woken
+from sleep with Docker running; restart Docker Desktop.
+
+**Who can fix it.** DEV.
+
 ## `tests/deploy-guards.test.ts` loads no tests, or fails naming an id in a document
 
 **Symptom, first form.** The file reports zero tests on Windows. **Cause:**
@@ -6861,9 +6918,10 @@ and module header already. The semantic tones are teal / orange / maroon —
 anywhere in this platform.
 
 That only holds while **the fill of these cards never carries a semantic
-tone**. State on a Home card is said in words ("3 points at risk"), and a
+tone**. State on a Home card is said in words, and a
 fault is marked in maroon *on* the fill — a box around the headline
-(`app/(platform)/figure-block.tsx`, the `alarm` mark) — never by recolouring
+(`app/(platform)/figure-block.tsx`, the `alarm` mark; its one user today is
+Building Automation's newest reading being over an hour old) — never by recolouring
 the fill itself. A fill that changed with state would let the red card be read
 as an alarm; a maroon box on a cyan card reads as a mark on it. Decorative and
 semantic stay disjoint: cyan is never a state, maroon is never decoration.
@@ -9318,6 +9376,133 @@ Prisma alone passes either way, which is exactly how this survived four phases.
 
 ---
 
+## Collection Health says "That did not load" on a first load and works on reload
+
+**Symptom.** A module admin opens Collection Health and gets *That did not
+load*. Reloading the page works. Seen in production on 2026-12-09.
+
+**Cause.** The screen is one read, `getCollectionHealth`: sixteen statements
+(eighteen under a filter) inside one transaction, so every figure is measured
+from one `now()`. Until 2026-12-10 that transaction ran on Prisma's default
+limit of 5,000 ms. A first load took 5,525 ms and then 8,529 ms, each cut off
+at a different statement - the total ran over, not one query - and the log
+said `bas.route_failed` with *A query cannot be executed on an expired
+transaction*. A warm load takes about 3 seconds, which is why a reload worked.
+
+**What was changed (2026-12-10).** No Collection Health query, and no cache.
+
+- **The limit is 20 seconds**, chosen in `lib/modules/bas/timed-read.ts`: more
+  than twice the slowest load seen, and well inside the screen's 60-second
+  poll, so a cut-off request is never still running when the next one starts.
+- **PostgreSQL stops the work 1.5 seconds before that.** Each part of the read
+  first sets a transaction-local `statement_timeout` to what is left of 18.5
+  seconds. Without it Prisma does not cancel the statement that is running; it
+  waits for it. A read stopped this way fails with `57014`, *canceling
+  statement due to statement timeout*, or *BAS read timeout: the … database
+  budget was spent before section "…" started*.
+- **Every read writes one line, `bas.route_timing`**, on success and on
+  failure.
+
+**The rule for every Building Automation read, and the limit each has.** A
+page a person opens on purpose and waits for gets 20 seconds. A card on a
+landing page gives up at 5 seconds and fails soft: the card says its figure
+is unavailable and the rest of the page is drawn. **Only Home's two reads
+have the 5-second limit.**
+
+| Read | `route` on the timing line | Limit | PostgreSQL stops at |
+|---|---|---|---|
+| Collection Health | `/api/modules/bas/collection-health` | 20 s | 18.5 s |
+| Point Explorer | `/api/modules/bas/point-explorer` | 20 s | 18.5 s |
+| The readings table | `/api/modules/bas/point-readings` | 20 s | 18.5 s |
+| *Explain this trend* (its Point Explorer read) | `trend-summary:point-explorer` | 20 s | 18.5 s |
+| Projects | `/api/modules/bas/dashboard` | 20 s | 18.5 s |
+| Home's Building Automation card | `home:bas-card` | 5 s | 4.5 s |
+| Home's *new data gaps* line | `home:new-gaps` | 5 s | 4.5 s |
+
+The two limits are `BAS_PAGE_READ_LIMIT` and `BAS_CARD_READ_LIMIT` in
+`lib/modules/bas/timed-read.ts`; a read names one of them and there is no
+default. `tests/bas-read-limits.test.ts` holds each read to its row, and
+fails if anything but Home's two reads uses the 5-second limit. The CSV
+export of the readings table is not one of these: it streams, in chunks,
+outside a transaction.
+
+**Projects is a page, not a card.** It is the tab a person opens the module
+on and waits for. It had the 5-second limit for a few hours on 2026-12-10;
+the live read was then measured at 4.57 seconds, past the 4.5-second stop,
+and it was moved to 20. The same day its *newest reading* stopped walking
+every reading of the project: each point is asked for its newest reading
+through the readings table's primary key, and the project takes the newest
+of those - the lookup Home's card uses. On a test database with synthetic
+data (850 points, 2.88 million readings, three projects) the statement went
+from about 560 ms warm to about 3 ms. Each project's age is unchanged, held
+by `tests/bas-read-limits.test.ts` to the old statement's answer.
+
+**What a person sees at the limit.**
+
+- Collection Health, Point Explorer, the readings table, Projects: *That did
+  not load*, as for any failed request, and `bas.route_failed` in the log
+  beside the timing line.
+- Home's card: *Status unavailable* in place of the reading's age, with
+  `home.bas_figure_failed` in the log. Home's *new data gaps* line: left out.
+  The rest of Home is drawn either way. This is what Home did before.
+
+**Home does not run the Collection Health read (since 2026-12-10).** Its card
+shows the newest reading's age and nothing else, so it asks for that alone:
+one statement, the newest reading of each point through the readings table's
+primary key, section `newest_reading`. The *new data gaps* line, built for
+module admins only, is one count over the newest 100 recorded gaps - the list
+Collection Health shows, with that list's cap - section `new_gaps`. Both are
+in `lib/modules/bas/home-reads.ts`. Until that date Home ran the whole
+Collection Health read twice per page load for these two numbers.
+
+**How to read the timing line.**
+
+```
+{"level":"info","event":"bas.route_timing","route":"/api/modules/bas/collection-health","outcome":"ok","durationMs":374,"limitMs":20000,"sectionsMs":{"begin":109,"now":9,"selection":13,"totals":15,"reading_totals":129,"points":14,"vanished":7,"stopped":7,"plausibility":50,"runs":6,"newest_run":2,"collector_pass":2,"run_records":3,"run_gap":3,"data_gaps":3,"commit":2}}
+```
+
+(From a test database with synthetic readings. The numbers are not
+production's.)
+
+- `durationMs` is the whole read; `limitMs` is the limit it ran under.
+- `sectionsMs` is milliseconds per part, in the order they run. `begin` is the
+  wait for a database connection; `commit` is the end of the transaction. A
+  filtered screen adds `unfiltered_totals` and `unfiltered_plausibility`.
+- `outcome` is `ok`, `failed` (level `warn`), or `refused` - a building or
+  station that is not available, which the screen answers 404.
+- `failedSection` is the part that was running when it failed.
+- The line holds numbers and section names only: no point, building or person.
+- The example is Collection Health's. Every read in the table above writes
+  the same line with its own `route`, `limitMs` (20000 or 5000) and section
+  names.
+
+**What to look for.** Compare a slow first load with a warm one, section by
+section. Two parts read `bas_readings` itself and grow with it:
+`reading_totals` counts every reading in scope on every load, and
+`plausibility` walks back up to 90 days for each point whose value has stopped
+changing. Neither was changed; which one is slow in production is what the
+line is for.
+
+**The log query** (Log Analytics, the platform's workspace):
+
+```
+ContainerAppConsoleLogs_CL | where ContainerAppName_s == 'phbplat-prod-app' | where Log_s has_any ('collection-health','timeout') | project TimeGenerated, Log_s | order by TimeGenerated asc
+```
+
+For the timing lines alone, Home's included, replace the second `where` with
+`where Log_s contains 'bas.route_timing'`.
+
+**If it still fails at 20 seconds**, the limit is not the fix: read
+`failedSection` and the section times, and decide about that statement. Do not
+raise the limit past the 60-second poll.
+
+**If Home's card says *Status unavailable***, find the timing line with
+`route` `home:bas-card` and `outcome` `failed`. Do not raise a card's limit to
+a page's: a landing page that waits 20 seconds for one card is the failure
+this rule is there to prevent.
+
+---
+
 ## Collection Health disagrees with Grafana
 
 **Grafana is the oracle, not the other way round.** It reads the same data and
@@ -9696,8 +9881,8 @@ this symptom does not appear. What follows still describes any machine
 scheduled task is stopped — and the diagnosis is unchanged.
 
 **Symptom.** On a development machine, *Since newest reading* climbs past 30
-minutes, then past 60, and eventually every point moves to `at_risk` and then to
-`data_lost`. Nothing is broken.
+minutes, then past 60, and eventually every point moves to `at_risk` (and,
+until 2026-12-09, on to `data_lost`). Nothing is broken.
 
 **Cause.** The collector writes to the **standalone** `bas` database at
 `C:\dev\bas-db`. The platform's `bas_*` tables are a copy taken by
@@ -10637,9 +10822,12 @@ platform's browsing screens alone. The service joins `bas_points` for it.
 **Symptom.** The card *No longer reported by the station* is amber and lists
 one or more points with their station and *last record …*.
 
-**Cause.** On its last `discover`, the collector *(phb-bas)* found that the
-station no longer offers that history and set `is_active = false` with
-`inactive_reason = 'no_longer_reported'`. The collector cannot tell why. A
+**Cause.** The collector *(phb-bas)* found that the station no longer offers that history
+and set `is_active = false` with `inactive_reason = 'no_longer_reported'`.
+Since 2026-12-04 a collector pass does this by itself, once the history has
+been missing from three of the station's listings in a row and the station
+has stopped answering for it - about half an hour; a hand-run `discover`
+still does it on one listing. The collector cannot tell why. A
 deleted trend, a dropped device and a renamed history all look exactly like
 this from oBIX.
 
@@ -10667,11 +10855,55 @@ sentence says it.
 
 | What you find | Do |
 |---|---|
-| The history was **renamed** | The new name was registered as a new point on the same `discover`. The old row keeps every reading it collected and stays inactive. Give the new point the old one's role and equipment (the pickers on the Points list, since B8.5). Then retire the old row: `UPDATE bas_points SET inactive_reason = 'manual' WHERE point_id = …;` - it leaves this card and stays out of the figures |
+| The history was **renamed** | The new name was registered as a new point, and collected, by the first collector pass after the rename. The old row keeps every reading it collected and stays inactive. Give the new point the old one's role and equipment (the pickers on the Points list, since B8.5). Then retire the old row: `UPDATE bas_points SET inactive_reason = 'manual' WHERE point_id = …;` - it leaves this card and stays out of the figures |
 | The trend was **deleted** on purpose | Same `UPDATE`. Its readings stay; nothing is lost that was collected |
 | A **device dropped** or a history stopped by accident | Fix it on the station. The next `discover` sees the history again and **re-activates the point itself**, clearing the reason - the collector's own decision, reversed by the station. The card empties on the next refresh |
 
 Do not delete the row. Its readings exist nowhere else.
+
+**If the point should not be there.** A point marked by mistake - the history
+is still on the station - puts itself right: the next collector pass whose
+listing names the history re-activates the point and collects everything since
+its checkpoint that the station still holds. No SQL, no `discover`.
+
+---
+
+## A collector run reads "1 note", or read "1 error" in red on a run that was fine
+
+Changed 2026-12-09. **Symptom:** on Collection Health, in *Collector runs*, a
+run's status is followed by *1 note* in grey. Before that date the same run
+read *1 error* in red, on a pass that had finished `ok`.
+
+**Cause.** Since the collector update of 2026-12-04 a pass lists each station
+before it collects, and when it registers a new history, collects one again
+or marks one no longer reported it writes what it did into
+`bas_ingest_runs.errors` as one entry with `"stage": "discovery"`. That column
+is the only place a pass can leave itself a note without a schema change, and
+the next pass reads the entry back (it is how "missing from three listings in
+a row" is counted). The screen counted every entry in the column as an error.
+
+**What the screen does now** (`lib/modules/bas/service.ts`, the runs query):
+an entry with stage `discovery` and **no `error` key** is a NOTE, counted
+apart and shown in grey; everything else in the column is an error, as
+before. The collector gives its discovery entry an `error` key only when
+something went wrong - the listing was refused, the step stopped partway -
+and that entry still reads *1 error* in red. Counts only reach the browser,
+as for errors. To read a note:
+
+```sql
+SELECT run_id, started_at, status, e ->> 'summary' AS what_it_did
+  FROM bas_ingest_runs, jsonb_array_elements(errors) AS e
+ WHERE e ->> 'stage' = 'discovery'
+ ORDER BY started_at DESC
+ LIMIT 20;
+```
+
+**Nothing to fix.** A note beside `ok` is a healthy pass that changed which
+points exist; look at Settings → General for *N points look renamed* if the
+note follows a rename (*A point's trend stops on one date...*, below). A note
+beside `partial` is the two passes in which the old name's requests fail
+before it is marked. `tests/bas-collection-health.test.ts` → *a collector's
+discovery note is a note, never an error*.
 
 ---
 
@@ -10978,7 +11210,7 @@ otherwise. What each reads as on screen, and what it means:
 | `alarm_history` | alarm history: real building data, excluded until it has a table of its own | `discover`, for `Global_Alarm` |
 | `reconfigured_cfg0` | retired half of a reconfigured `_cfg0` pair | a person, after checking Workbench |
 | `manual` | turned off by a person | a person |
-| `no_longer_reported` | no longer reported by the station | `discover`, when a history vanishes from the station |
+| `no_longer_reported` | no longer reported by the station | a collector pass, after the history has been missing from three listings in a row and the station has stopped answering for it; or `discover`, on one listing |
 | NULL | reason not recorded | nobody — the row was deactivated without one |
 
 `Global_Alarm` is deliberately **not** a system log. It is building data — what
@@ -11516,6 +11748,107 @@ the change is the real off switch. `WHY-ITS-BUILT-THIS-WAY.md` § 95.
 
 ---
 
+## A point reads "Data lost", or read it every quiet night and no longer does
+
+**What "Data lost" means since 2026-12-09.** There is evidence that the
+station overwrote records nobody collected, and the collector has not yet
+collected past the loss. The evidence is what the collector itself records on
+every pass, one of two things:
+
+- the oldest record the station still held at the last check
+  (`bas_sync_checkpoints.station_start`) is **later** than the newest record
+  the platform holds (`last_record_ts`); or
+- `bas_data_gaps` holds a `roll_overwrite` row for the point that ends after
+  `last_record_ts`. The collector writes that row before it fetches, so a pass
+  that found the loss and then failed leaves exactly this.
+
+The view's new column `loss_evidence` says which. Nothing else makes a point
+*Data lost* - not the age of its newest reading, not the length of its
+history at the station.
+
+**What it meant before.** *More time has passed since the newest record we
+hold than the station keeps.* That is also true of a history that is simply
+quiet. `Unit_Status_Mode` is a change-of-value trend whose 500-record buffer
+once filled in about two hours, so its measured roll horizon is about two
+hours; when the unit sat in one mode for three hours its newest record was
+three hours old and the screen said *Data lost*, counted it at risk and read
+*No headroom left*, while the collector had read the station twelve times in
+that time and held every record it had.
+
+**Symptom: a point that read "Data lost" on and off now reads "OK".** That
+is the fix. Check it is the quiet case and not a collector that stopped:
+
+```sql
+SELECT point_name, roll_risk, loss_evidence,
+       last_record_ts,
+       round(seconds_since_last_record / 3600.0, 1) AS hours_since_it_recorded,
+       round(seconds_behind / 60.0)                 AS minutes_collector_is_behind,
+       round(horizon_s / 3600.0, 1)                 AS horizon_h, horizon_state,
+       completeness_checked_at
+  FROM bas_v_collection_health
+ WHERE point_name ILIKE '%Unit_Status_Mode%';
+```
+
+*Hours since it recorded* may be large. *Minutes the collector is behind*
+should be about one poll (15). The second number is what *At risk* and the
+headroom badge are judged on: it counts from the last check at which the
+station's newest record was already held here (`behind_since`).
+
+**Symptom: the collector was down for days and the points read "At risk",
+not "Data lost".** By design. *At risk* is "the collector has been behind for
+more than half of what the station keeps", and it no longer turns into *Data
+lost* by waiting: with no pass, nothing has been recorded that shows an
+overwrite. The loss is very likely real. The first pass that reaches the
+station compares its oldest record with the checkpoint, writes a
+`roll_overwrite` row for exactly what is missing, and collects from there -
+so the loss appears in the *Recorded data gaps* table (and Home's *new data
+gaps* line for a module admin) with its true start and end, and the point
+goes back to *OK* in the same pass. *Collection Health shows a red banner: no
+collector pass has completed* and the *collector silent* email are what say
+the collector is down while it is down.
+
+**Symptom: a point stays "Data lost" with the collector running.** The
+collector found an overwrite and cannot get past it. Read why:
+
+```sql
+SELECT h.point_name, h.loss_evidence, c.last_record_ts, c.station_start, c.station_end,
+       c.last_status, c.consecutive_failures, c.last_error, c.completeness_checked_at,
+       (SELECT max(g.gap_end) FROM bas_data_gaps g
+         WHERE g.point_id = h.point_id AND g.cause = 'roll_overwrite') AS newest_overwrite_ends
+  FROM bas_v_collection_health h
+  JOIN bas_sync_checkpoints c USING (point_id)
+ WHERE h.roll_risk = 'data_lost' AND h.is_active;
+```
+
+- `last_status = 'error'` with a `last_error`: the pass records the gap and
+  then fails to fetch or to write. Fix what the error names (*The collector
+  stops on "permission denied" for a bas_\* table or sequence*; the station
+  entries). The status clears on the first pass that writes a record.
+- `last_status = 'ok'` and `station_start` later than `last_record_ts`, pass
+  after pass: the station answers, says it holds records, and returns none.
+  That is a station or collector fault, not a display one - run the collector
+  for that point by hand (phb-bas `RUNBOOK.md`) and read its log.
+
+Nothing on the platform clears *Data lost* by hand, and nothing should: it
+goes when the collector's newest record is past the loss. The gap row stays
+for good, which is the record of what was lost.
+
+**Grafana, `healthcheck.py` and Analyze give the same answer as the
+screens.** The rule is in the view (`bas_v_collection_health.roll_risk`,
+migration `20261209150000_bas_data_lost_needs_evidence`), not in the
+platform's code. `healthcheck.py` *(phb-bas)* raises *DATA ALREADY LOST* from
+`roll_risk = 'data_lost'`, so it now raises it only on evidence, and its
+wording - "the station overwrote records before we collected them" - is true
+whenever it fires.
+
+**After the deployment: nothing to run by hand.** The migration replaces one
+view. A replaced view keeps its grants, so `setup-bas-analyze-role.sql`,
+`setup-bas-collector-role.sql` and the phb-bas read-only role script do
+**not** need a re-run; `tests/bas-views.test.ts` proves it with the
+migration's own statement. Nothing in phb-bas needs updating.
+
+---
+
 ## A point was hidden automatically and should not have been
 
 Built 2026-12-07. The scheduler's point pass (every fifteen minutes,
@@ -11585,11 +11918,16 @@ way to read these.
 **Fix:** **Unhide** on its row in Settings → Points (or tick its *Shown*
 box). That is a person's choice: the point is stamped `hidden_source =
 'manual'`, and **no automatic step ever hides it again**. Know what you get
-back: until the history records again the point reads *Data lost* (or *Never
-collected*) and **counts in points at risk**, as it did before 2026-12-07.
-That is correct for a point you believe should be recording - it is the
-alarm you are asking for. If the history really is dead on the station and
-somebody simply wants it out of the way, leave it hidden.
+back: the point loses the *Stopped at the station* status and is judged like
+any other. Since 2026-12-09 that is **not** *Data lost* - a stopped history
+whose station still answers has lost nothing, so it reads *OK* in the risk
+column (*A point reads "Data lost", or read it every quiet night and no
+longer does*). A history that never had a reading reads *Never collected* and
+**counts in points at risk**. What you do get back is the point in reports,
+Analyze and the stuck-value check: the weekly report's Data Health lists it
+as offline or stale, which is the alarm for a point you believe should be
+recording. If the history really is dead on the station and somebody simply
+wants it out of the way, leave it hidden.
 
 To hand a point back to the platform after a person has shown or hidden it:
 `UPDATE bas_points SET hidden_source = NULL, is_visible = true WHERE point_id
@@ -11641,10 +11979,15 @@ card on Collection Health owns it (*Collection Health says a value has
 stopped changing*). This step hides a history that has stopped being
 written, never one that is written flat.
 
-**Symptom: Grafana or the office PC's health check still says `data_lost`
-for these points.** By design. `bas_v_collection_health` was not changed;
-the status is the platform's screens' (`lib/modules/bas/shown-risk.ts`), like
-labels and Hidden. `healthcheck.py` *(phb-bas)* will keep listing them.
+**Symptom: Grafana or Analyze shows `stopped_at_station` or
+`empty_at_station` in `roll_risk`.** Since 2026-12-09 the view says what the
+screens say (migration `20261209150000_bas_data_lost_needs_evidence`); from
+2026-12-07 until then the status was the platform's screens' alone and the
+view said `data_lost` / `never_collected` for these points. `healthcheck.py`
+*(phb-bas)* looks up `data_lost`, `at_risk` and `short_horizon` by name, so
+it no longer lists these points and needs no change. The Grafana dashboard
+*(phb-bas)* has no colour for the two new words; they show as plain text
+until somebody adds a mapping there.
 
 **Symptom: a scheduler execution reads Failed and its log says "the
 stopped-at-the-station step failed; see the line above".** The line above is
@@ -11655,8 +11998,8 @@ automatic steps write them, and all clear both together. *Run assignment
 now* on a station runs the same code for that station and shows the error.
 
 **There is no switch.** In an emergency, this puts back every point the step
-hid and keeps them shown - they read *Data lost* / *Never collected* and
-count at risk again:
+hid and keeps them shown - they are judged like any other point again
+(*Never collected*, and at risk, for the empty ones):
 
 ```sql
 UPDATE bas_points
@@ -11693,13 +12036,64 @@ became `VAV_1_ZoneTemperature`, and so on), and Unit Status on or about
 The collector itself kept running until 11 November; it was `discover` not
 running that left the new names uncollected until 19 November.
 
+**Since the collector update of 2026-12-04 a rename no longer stops collection.**
+Every collector pass (15 minutes) lists each station's histories before it
+collects, so a renamed history is registered as a new point and collected by
+the next pass, back to the oldest record the station still holds. Nothing is
+lost while the collector is running, and nobody has to run `discover`. The old
+name is not marked straight away: it stays *collected* for two more passes
+while its own requests fail (those two runs read `partial`), and on the third
+pass, about half an hour after the rename, it is marked *Not collected · no
+longer reported* - provided the station has stopped answering for it. The hole
+of days described above is what a rename looked like before that update, and
+what it still looks like if the collector was not running, or had discovery
+switched off (`AUTO_DISCOVER=0` in the collector's `.env`), when the rename
+happened. phb-bas `RUNBOOK.md` → *A history was added or renamed on the
+station - what the collector does on its own*.
+
 **What the platform does: proposes, never merges.**
 `lib/modules/bas/renamed-points.ts` pairs, on ONE station, a point no longer
 reported (with readings) with a collected point first seen after the old
-one's last reading, when their data types and units do not disagree and they
+one's last reading (give or take 30 minutes for the station's clock, since
+2026-12-09: *A renamed pair that is never offered*, below), when their data
+types and units do not disagree and they
 have the same name once Niagara's escapes, separators, case and leading zeros
 are ignored, OR the same equipment and the same role. One partner per point;
 an ambiguous point proposes nothing. Nothing is merged on a schedule.
+
+**What a rename looks like now.** Within 15 minutes: a new point on the
+station's Points list, collected, with readings. On Collection Health the
+station's runs read `partial` for two passes (the old name's requests
+failing), then `ok` with *1 note* beside it on the pass that marks the old
+name. That note is the collector's record of what it did, not a fault: it is
+the entry with `"stage": "discovery"` in `bas_ingest_runs.errors`, and it
+names the histories added and marked. (Until 2026-12-09 the screen counted it
+with the errors and printed *1 error* in red; *A collector run reads "1
+note"*, above.) About half an hour after the rename the old point is on the
+*No longer reported by the station* card, and the station's row in Settings →
+General shows *N points look renamed*. The two points now OVERLAP where they
+used to leave a hole: the new point's first readings are the same records the
+old point already holds. Preview says the readings meet or overlap and records
+no gap; a reading at the same instant with the same value is kept once. Merge
+as before.
+
+**A renamed pair that is never offered.** The list pairs a new point only if
+it was first seen AFTER the old point's last reading. *First seen* is this
+database's clock; a reading's time is stamped by the station's. The new point
+is now registered minutes after the rename rather than days, so on a station
+whose clock runs ahead of true time the new point can look OLDER than the old
+point's last reading. Since 2026-12-09 `couldBeRenamed` in
+`lib/modules/bas/renamed-points.ts` allows for it: the new point may have been
+first seen up to **30 minutes** before the old point's last reading - two
+collector passes, `RENAME_CLOCK_TOLERANCE_MS`. That covers the office JACE,
+measured 22 minutes ahead in September 2026, and still refuses a point that
+was collected beside the old one for longer than that. A station whose clock
+is MORE than 30 minutes ahead still hides the pair, and such a pair cannot be
+merged from the screen. Check the station's clock
+(`bas_stations.clock_offset_s`; *A BAS station's clock is wrong*). Correcting
+it helps the next rename, not this one: readings already collected keep the
+times they were stamped with. Nothing is lost by waiting: the new point goes
+on collecting and the old point keeps every reading it has.
 
 **The fix: Settings → General → the station's *N points look renamed* →
 the list.** Each row is old name → new name, the old name's last reading,
@@ -11912,9 +12306,9 @@ missing*, below.)
 **Cause.** Since 2026-09-30 the module opens on **Projects**: one card
 per row of `bas_projects`, never hardcoded, about three across. Collection
 Health moved to `/bas/health` and is otherwise unchanged. That is the one deep
-link that changed; Point Explorer, Analyze and Settings kept theirs. The Home
-card and Home's *new data gaps* line link straight to `/bas/health`, because
-their words are Collection Health's.
+link that changed; Point Explorer, Analyze and Settings kept theirs. Home's
+*new data gaps* line (module admins only) links straight to `/bas/health`; the
+Home card opens Point Explorer.
 
 **The tab is called *Projects* on screen and `dashboard` in code.** The
 component is `app/(modules)/bas/dashboard.tsx`, the route is
@@ -11928,29 +12322,27 @@ means Collection Health.
 
 ### What a card says, and where its numbers come from
 
-Top to bottom: the project's name; its health line in the Home tile's exact
-words - *No points at risk*, or *N points at risk* in a maroon mark; the age
-of the project's newest reading; and *N buildings · N JACEs*.
+Top to bottom: the project's name; the age of the project's newest reading -
+*newest reading 4 min ago*; and *N buildings · N JACEs*. **The card is the
+same for every Building Automation user, module admins included.**
 
-That is a module admin's card. Since 2026-12-07 any other BAS user's card is
-the name, the newest reading's age and the counts, with no health line: the
-server sends them a narrower answer. *A user says Collection Health is
-missing*, below, has the whole of it.
+**No card says anything about points at risk (since 2026-12-10).** Until then
+a module admin's card led with *No points at risk* or *N points at risk of
+data loss*, with a muted *N points: history size unknown* line under it. By
+the owner's decision those figures are on Collection Health alone, where they
+are unchanged. `getDashboard` in `lib/modules/bas/service.ts` no longer reads
+the health view for the cards at all, and `/api/modules/bas/dashboard` sends
+one answer to everyone (from 2026-12-07 to 2026-12-10 it sent two, and
+`narrowDashboard` built the smaller one; that function is gone).
 
-**The at-risk number is Collection Health's, filtered to that project.** The
-service (`getDashboard` in `lib/modules/bas/service.ts`) counts the six
-`roll_risk` states per project over `bas_v_collection_health` on `is_active`
-alone and sums them with `atRiskCount` over `AT_RISK_ROLL_RISKS` - the one
-predicate. Hidden points are in it, as everywhere. If a card and Collection
-Health filtered to the same project ever disagree, the predicate has grown a
-second definition and `tests/bas-at-risk-predicate.test.ts` should already be
-failing; that file holds the card to the filtered screen and was mutated
-twice on 2026-09-30 to prove it can tell (the mutation record is at the
-bottom of the file).
+**The newest-reading age** is the newest `bas_readings` row among the
+project's collected points, in minutes, worded by `newestReadingStatus` in
+`lib/home/bas-figure.ts`. The clock-offset caveat applies (*A BAS station's
+clock is wrong*).
 
-**The newest-reading age** is the *Since newest reading* query scoped to the
-project, worded by `basFigure` - the same function as the Home tile, so the
-same clock-offset caveat applies (*A BAS station's clock is wrong*).
+**Once that reading is more than 60 minutes old the line changes** to *No new
+readings for 2 h 5 min* in a maroon box - *A Projects card says "No new
+readings for …" in a maroon box, or the Home card's age is boxed*, below.
 
 **The counts** are correlated subqueries with no reference to points or
 readings, and the payload carries `projectsInDatabase`, a joinless `count(*)`
@@ -11969,24 +12361,28 @@ colour without recolouring the rest (`projectFills` in
 Red and maroon are deliberately not in it: red reads as an alarm and maroon
 is the mark. A seventh project shares the first's colour.
 
-The state is in the words. *No points at risk* is plain; *N points at risk*
-sits in a maroon box with a white edge (`.card--filled .card-mark` in
-`app/globals.css`). The edge exists because maroon against these fills
-measures under 2:1 — on purple, 1.03 — so the box would otherwise vanish
-into the card. A colour-blind reader tells the two apart by the box and the
+**The colour has never followed the at-risk figure and does not follow the
+age of the readings either** - before 2026-12-10 and after, it is creation
+order and nothing else. The one state a card can show is in the words:
+*newest reading 4 min ago* is plain; *No new readings for 2 h 5 min* sits in a
+maroon box with a white edge (`.card--filled .card-mark` in
+`app/globals.css`), the box that held *N points at risk* until 2026-12-10.
+The edge exists because maroon against these fills measures under 2:1 — on
+purple, 1.03 — so the box would otherwise vanish into the card. A
+colour-blind reader tells a current card from a stale one by the box and the
 wording, not by hue. If two cards ever swap colours after a project is
 deleted, that is the creation-order rule doing what it says, not a fault.
 
-### A card shows counts and no health line
+### A card shows counts and no newest-reading line
 
-**Symptom.** A card reads, say, *1 building · 1 JACE* and nothing about
-points at risk or a newest reading.
+**Symptom.** A card reads, say, *1 building · 1 JACE* and nothing about a
+newest reading.
 
-**Cause.** The project has no active point: no JACE yet, or a JACE that has
-not been discovered. *No points at risk* over zero points would be a verdict
-about nothing, so the line is absent rather than invented. It appears the
-moment one active point exists; with no readings yet it reads *No readings
-yet*, never a healthy zero.
+**Cause.** The project has no collected point: no JACE yet, or a JACE that has
+not been discovered. An age over zero points would be a statement about
+nothing, so the line is absent rather than invented. It appears the moment
+one collected point exists; with no readings yet it reads *No readings yet*,
+never an age of zero and never the maroon box.
 
 ### A card is not clickable
 
@@ -12018,6 +12414,54 @@ Projects tab and a middle-click opens a tab.
 
 ---
 
+## A Projects card says "No new readings for …" in a maroon box, or the Home card's age is boxed
+
+**Symptom.** A Projects card that normally reads *newest reading 4 min ago*
+reads *No new readings for 2 h 5 min* in a maroon box with a white edge. On
+Home, the *Building Automation* card's big figure - the age, *2 h 5 min* - is
+in a maroon box over *since the newest reading*. Both since 2026-12-10;
+before that the same ages were printed plain, however old.
+
+**Cause.** The newest reading the platform holds is more than **60 minutes**
+old - for that project on a Projects card, for all the reader's buildings on
+Home. Sixty is the collector-silent email's number
+(`COLLECTOR_SILENT_AFTER_MINUTES` in `lib/alerts/thresholds.ts`); the cards
+import it as `NEWEST_READING_STALE_AFTER_MINUTES` in `lib/home/bas-figure.ts`,
+so there is one number to change. The mark is **past** 60, not at 60. The
+collector polls every 15 minutes, so a healthy age is well under half an
+hour.
+
+It is the age of a **reading**, not of a collector pass - the same number the
+cards showed before, now marked. So two things other than a stopped
+collector can show it:
+
+- a project whose only collected points log on change, on a day nothing
+  changed for an hour. The collector is fine and the mark is a false alarm;
+- a station that is unreachable or whose histories have stopped, while the
+  collector itself is running and other projects' cards are fresh.
+
+**Fix.**
+
+1. **A module admin** opens Collection Health. A warning above everything
+   says whether any collector pass has completed in two poll intervals; if it
+   has not, the collector is down - *You received a collector silent email*
+   and *The collector stops on "permission denied" for a bas_\* table or
+   sequence* are the two entries to work from.
+2. **If the collector is running and one project is marked**, filter
+   Collection Health to that project: the *Stations* panel shows each
+   station's own last pass and the runs table shows what failed.
+3. **Anyone else** tells a Building Automation module admin; the card is all
+   they are shown.
+
+The mark clears by itself on the first page load after a newer reading is
+held. There is nothing to reset. A project with no collected point shows no
+reading line at all, and *No readings yet* is never marked.
+
+`WHY-ITS-BUILT-THIS-WAY.md` § 110; `tests/bas-collection-health-admin-only.test.tsx`
+(sections 4 and 7) holds the line from both sides.
+
+---
+
 ## A user says Collection Health is missing
 
 **Symptom.** Any of these, from a person who has Building Automation access:
@@ -12026,16 +12470,15 @@ Projects tab and a middle-click opens a tab.
   Explorer · Analyze · Reports*, and no *Settings* either;
 - a bookmark, or a link somebody sent, to `/bas/health` shows the platform's
   *not found* page;
-- their Projects cards show the project's name, *newest reading N ago* and
-  the building and JACE counts, and no *No points at risk* / *N points at
-  risk of data loss* line, while a colleague's cards have one;
 - on Point Explorer an empty chart ends *…or ask a Building Automation module
   admin* where a colleague reads *…or check Collection Health*;
-- on Home their *Building Automation* card reads an age - *5 min* over *since
-  the newest reading* - where a colleague's reads *No points at risk* or *N
-  points at risk of data loss* in a maroon box, and they have no *N new data
-  gaps recorded in Building Automation* line under *Since you were last
-  here*.
+- on Home they have no *N new data gaps recorded in Building Automation*
+  line under *Since you were last here*, where a colleague has one.
+
+(Until 2026-12-10 two more belonged on this list: a module admin's Projects
+cards and Home card carried *No points at risk* / *N points at risk of data
+loss* and everyone else's did not. Nobody's do now - *What a card says, and
+where its numbers come from*, above.)
 
 **Cause.** Not a fault. Since 2026-12-07 Collection Health is for **Building
 Automation module admins only**. It is an operator's screen - collector runs,
@@ -12053,10 +12496,11 @@ Three things enforce it, and only the first is cosmetic:
 | The page | `requireModuleAdmin` in `app/(modules)/bas/health/page.tsx` | the same 404 as on `/bas/settings` |
 | The data | `withBasSettings` on `/api/modules/bas/collection-health` | 404, before the query string is read |
 
-Two other screens showed the same findings and follow the same flag, each
-decided on the server so that nothing is sent and then hidden: the Projects
-cards (`narrowDashboard`, chosen in `app/api/modules/bas/dashboard/route.ts`)
-and Home (`getHomeData` in `lib/home/service.ts`).
+One thing outside the module still follows the same flag, decided on the
+server so that nothing is sent and then hidden: Home's *new data gaps* line
+(`getHomeData` in `lib/home/service.ts`). The Projects cards and the Home
+card followed it from 2026-12-07 to 2026-12-10 and no longer need to: since
+2026-12-10 neither shows an at-risk figure to anyone.
 
 **Fix, if the person should have it.** *Admin → Employees*, expand the
 person's row, and under *Building Automation* turn on **Module admin:
@@ -12087,8 +12531,8 @@ can still tell, and this is what to point them at:
 
 | Question | Where a non-admin reads it |
 |---|---|
-| Is this project's data arriving? | The Projects card: *newest reading N ago*. A collector that has stopped shows as an age that keeps growing - *newest reading 13.0 days ago* - on every card |
-| Is anything arriving at all? | Home → the *Building Automation* card: the age of the newest reading across their buildings, as the card's big figure - *5 min*, or *13.0 days* when collection has stopped. *No readings yet* means the database holds none |
+| Is this project's data arriving? | The Projects card: *newest reading N ago*. Once that is over an hour old the card says so in a maroon box - *No new readings for 13.0 days* - on every card of a collector that has stopped |
+| Is anything arriving at all? | Home → the *Building Automation* card: the age of the newest reading across their buildings, as the card's big figure - *5 min*, or *13.0 days* in a maroon box when collection has stopped. *No readings yet* means the database holds none |
 | Is this point reporting? | Point Explorer → the *Data health* tile: how often it reports, the share of the period missing, the station's history |
 | Where are the holes in this trend? | Point Explorer: the line breaks at each one, the breaks are listed under the chart, the gaps are marked on it |
 | What did we fail to collect? | Point Explorer → the *Known data gaps* card |
@@ -12098,68 +12542,59 @@ at risk of data loss, the count whose history size is unknown, collector
 runs, newly recorded gaps as a count, and the three checks. A report's *Data Health* section is unchanged and still
 says what it says to whoever can read the report.
 
-**"The admin's card says 2 points at risk and mine says nothing."** By
-design, and the two are not disagreeing: the server sends a non-admin a
-narrower answer (`narrowDashboard` in `lib/modules/bas/service.ts`, chosen in
-`app/api/modules/bas/dashboard/route.ts`), with no at-risk figure in it at
-all. The page does not hide a figure it was sent. A non-admin's card never
-says *No points at risk* either - a card that showed the calm line and
-dropped only the alarm would read as "fine" exactly when it is not.
+**"My Projects card used to say *No points at risk* and no longer does."**
+Since 2026-12-10 no card does, a module admin's included. The figure is on
+Collection Health (`/bas/health`), unchanged. A card makes no health claim in
+either direction: it states the newest reading's age and marks it once it is
+over an hour old.
 
 **If a module admin is refused.** Check the grant row with the query above;
 the flag is read from the database on every request, so a stale session is
 not the cause. Then check the module row: a module whose `modules.status` is
 `hidden` answers everybody 404, admins included.
 
-**Home, for the same two kinds of reader (decided 2026-12-07).** Home is
-outside the Building Automation module and showed two of Collection Health's
-findings to every BAS user. Both now follow the flag, in
-`lib/home/service.ts`:
+**Home, for the same two kinds of reader.** Home is outside the Building
+Automation module. Its card is the same for both since 2026-12-10; its gaps
+line still follows the flag (decided 2026-12-07), in `lib/home/service.ts`:
 
 | On Home | A module admin | Anyone else with Building Automation |
 |---|---|---|
-| The *Building Automation* card | *No points at risk*, or *N points at risk of data loss* in a maroon box, over *newest reading N ago* - as before | The newest reading's age as the figure (*5 min*) over *since the newest reading*. Nothing about risk, in either direction |
-| *N new data gaps recorded in Building Automation*, under *Since you were last here* | Shown, linked to `/bas/health` - as before | Not built for them: not on the page and not in the data, so there is no link to a page they cannot open |
+| The *Building Automation* card | The newest reading's age as the figure (*5 min*) over *since the newest reading*, boxed in maroon once it is over an hour old. Nothing about risk, in either direction | The same card |
+| *N new data gaps recorded in Building Automation*, under *Since you were last here* | Shown, linked to `/bas/health` | Not built for them: not on the page and not in the data, so there is no link to a page they cannot open |
 
-The card opens Point Explorer for both. **"My Home card shows a time and my
-colleague's shows points at risk"** is this, and the two are not disagreeing.
-**"The gaps line disappeared from my Home"** is this too if the person is not
-a module admin; the gaps for a point are on Point Explorer's *Known data
-gaps* card. If a module admin's Home shows the age-only card, check the
-grant row with the query above - Home reads the flag from the database on
-every load.
+The card opens Point Explorer for both. **"My Home card used to say *No
+points at risk* and now shows a time"** is the 2026-12-10 change, for a
+module admin; everyone else's card has been the age since 2026-12-07. **"The
+gaps line disappeared from my Home"** is the flag if the person is not a
+module admin; the gaps for a point are on Point Explorer's *Known data gaps*
+card. If a module admin's Home has no gaps line when gaps were recorded,
+check the grant row with the query above - Home reads the flag from the
+database on every load.
 
-`WHY-ITS-BUILT-THIS-WAY.md` § 105; `tests/bas-collection-health-admin-only.test.tsx`.
+`WHY-ITS-BUILT-THIS-WAY.md` §§ 105 and 110; `tests/bas-collection-health-admin-only.test.tsx`.
 
 ## The Home tile says "N points at risk" in a maroon box, and Collection Health should agree
 
-**For Building Automation module admins only since 2026-12-07.** Anyone else
-with the module sees the newest reading's age on this card and no at-risk
-figure at all - *A user says Collection Health is missing* → *Home*. The rest
-of this entry is about a module admin's card.
+**It no longer says that, for anyone (2026-12-10).** The Home card's figure
+is the age of the newest reading - *5 min* over *since the newest reading* -
+and the maroon box now means that age is over an hour (*A Projects card says
+"No new readings for …" in a maroon box, or the Home card's age is boxed*).
+The at-risk count is on Collection Health only. The heading is kept so a
+search for the old words lands here.
 
-**Symptom.** The Building Automation card on Home reads *3 points at risk*
-inside a maroon box, over a small line such as *newest reading 2 min ago*.
-Before 2026-09-30 the big text was the headroom figure and the risk was the
-small line underneath; that was inverted, and headroom is now only on
-Collection Health.
+**History, for reading an old ticket.** Until 2026-09-30 the big text was the
+headroom figure. From then the card read *No points at risk*, or *N points at
+risk* (*of data loss*, from 2026-11-20) in the maroon box, over *newest
+reading N ago* - `totals.pointsAtRisk` from the same service call Collection
+Health makes. From 2026-12-07 only a module admin's card did; from 2026-12-10
+nobody's does. The function that worded it, `basFigure`, is deleted.
 
-**Cause.** The count is `totals.pointsAtRisk` from the same service call
-Collection Health makes, decided by the one at-risk predicate
-(`lib/modules/bas/types.ts`), so the card and the hero tile cannot disagree.
-Since 2026-11-20 the words are *N points at risk of data loss* and a point
-whose history size is unknown is **not** in it - it is the muted line beside
-it (*A Projects card or Collection Health says "N points: history size
-unknown"*); a horizon under four polls is (*Short history*). The maroon is a
-mark *on* the identity-cyan fill, never a change to the fill; see *The red
-Change Orders card looks like an alarm*. The small line is the age of the
-newest reading, the same number as the *Since newest reading* tile; *No
-readings yet* means the database holds none, and is never shown as an age of
-zero.
-
-**If the tile and Collection Health disagree**, one of them has grown a second
-definition of at-risk. `tests/bas-at-risk-predicate.test.ts` and
-`tests/bas-quiet-ui.test.tsx` between them pin both surfaces to the one list.
+**What is still true.** The card's age is `totals.minutesSinceNewestReading`
+from that same service call, so it is the number on Collection Health's
+*Since newest reading* tile; *No readings yet* means the database holds none
+and is never shown as an age of zero. The maroon is a mark *on* the
+identity-cyan fill, never a change to the fill; see *The red Change Orders
+card looks like an alarm*.
 
 ---
 
@@ -12641,8 +13076,12 @@ trigger.
 
 ## A Projects card or Collection Health says "N points: history size unknown"
 
+**Since 2026-12-10 the line is on Collection Health only.** The Projects cards
+carried it for module admins until then; it left with the at-risk figure it
+sat under. The heading is kept so a search for the old words lands here.
+
 **Symptom.** Under the at-risk figure, in muted text: *334 points: history size
-unknown*. For a module admin it is a link to **Settings → Points**, filtered.
+unknown*. It is a link to **Settings → Points**, filtered.
 
 **Cause.** These points' roll horizon cannot be worked out: no full buffer has
 been seen, no interval is entered or measured to multiply a capacity by, and
@@ -13735,7 +14174,7 @@ other way is the failure that matters.
 | The filter sentence (points at risk *outside* the filter) | SQL generated from the list (`atRiskSql`), the only SQL predicate left |
 | The headroom badge's "unknown" share | a numberless point joins "unknown" if `isAtRisk`, else "not full yet" |
 | *"N of M reporting"* | `reportingPoints` = not `isAtRisk` |
-| The Home card | reads `pointsAtRisk` |
+| The Home card and the Projects cards | no longer show it (2026-12-10): the figure is Collection Health's alone |
 
 `describeHiddenRisk` says nothing when no hidden point is at risk, and if the
 hidden count ever exceeds the total it says the figures disagree rather than
@@ -14272,6 +14711,69 @@ amber, and the *Time range* row says "Not stated". It is never rendered as
 
 `npm run bas:analyze:verify` fails outright on either a declared period with
 no gap figure or a time expression with no declared period.
+
+---
+
+## An Analyze answer shows one line, "What was actually queried", and the gaps and rows are not on screen
+
+**Symptom.** Under an answer there is one line: a small arrow, *What was
+actually queried*, and sometimes amber text beside it such as *18 gaps, 971.8
+hours with no readings*. The gap list, the time range, the points and the
+rows the database returned, which were always on screen, are not.
+
+**Cause.** Not a fault. Since 2026-12-10 the section is a dropdown, **closed
+by default**, by the owner's request - on a new answer and on every earlier
+answer of a saved chat. Click the line, or Tab to it and press Enter or
+Space, and it opens; the same again closes it. What is inside is exactly what
+was there before. Each answer opens on its own, and nothing remembers it: a
+reload, or leaving the chat and coming back, shows every one closed.
+
+**One answer starts open.** When the rows came back and no summary could be
+written, the answer is one fixed sentence: *The rows below were retrieved,
+but no summary could be written for them. Read the table directly.* The table
+it points to is inside the section, so for that answer, and only that one,
+the section starts open - on a new answer and when a saved chat is reopened.
+It closes and opens with the same line like any other, and a reload shows it
+open again. It is recognised by the answer's exact text
+(`SUMMARY_FALLBACK_ANSWER` and `isSummaryFallback` in
+`lib/modules/bas/analyze/types.ts`); an answer that only quotes the sentence
+stays closed. For an earlier answer in a chat, the rows inside the open
+section are still behind the one *Rows the database returned* line that
+every earlier answer has. If that sentence appears often, the summary call is
+failing: look for `bas.analyze.summarise_failed` in the log.
+
+**The amber text is the section's warnings, in short.** Every line the open
+section prints in amber has a few words on the closed line, in the order the
+section lists them, joined by a dot. No amber text means nothing inside is
+amber.
+
+| The closed line says | The line inside it stands for |
+|---|---|
+| *18 gaps, 971.8 hours with no readings* | *Gaps in the period* - the recorded gaps inside the time range |
+| *period not stated* | the model used a time expression and declared no period (*An Analyze answer carries an amber "Coverage" row, or says "Period not stated"*) |
+| *period not stated, gaps not checked* / *no time range, gaps not checked* | readings were read and there was no period to check gaps against |
+| *readings do not cover the whole period* | the amber *Coverage* row: the figure describes fewer days than were asked about |
+| *N points with an unknown roll horizon* | the roll-horizon line |
+| *N points not collected* | a point in scope the collector is not fetching |
+| *N points with no role left out* | collected points with no role, left out of a question asked by role |
+| *N hidden points read* | the answer read a point hidden in Settings |
+| *results cut off at 200 rows* | the rows table's *Capped at 200 rows* |
+| *not read again, no new figure worked out* | an answer taken from an earlier answer's words - always present on those |
+
+Three things are **never** folded: the answer itself, the *No data matched*
+label, and *No database query was run for this answer.*
+
+**If the closed line and the open section disagree.** The line is built by
+`evidenceCaveats` in `app/(modules)/bas/analyze-client.ts` from the same
+object the section draws, with no arithmetic of its own; the counts and hours
+are the section's. `tests/bas-analyze-evidence-dropdown.test.tsx` holds each
+fragment to the line it stands for, and fails if the section gains an amber
+line the closed header does not mention.
+
+**Fix.** Nothing to fix. To have it open by default again, the state starts
+in `EvidenceDisclosure` in `app/(modules)/bas/analyze.tsx`; the tests that
+fail when it is changed are the record of the decision, so change them with
+it. `WHY-ITS-BUILT-THIS-WAY.md` § 110.
 
 ---
 
@@ -15747,8 +16249,8 @@ and *Restore N runs*). The run is back on the list whole - same id, same
 page, same findings, same PDF. **A restored run is never taken by retention
 again** (`restored_at` is set); delete it by hand if it should go. 3: the run
 is gone from the database; the only copies are the server's point-in-time
-restore (7 days on live, `postgresBackupRetentionDays`) and the nightly dump
-once it is turned on (*Nightly database backup*), both whole-database
+restore (35 days on live, read 2026-12-04; `postgresBackupRetentionDays`) and
+the nightly dump (*Nightly database backup*), both whole-database
 restores, and not worth it for one report. *Run now* (top right of Reports
 or Scheduled) makes a new run, for the period ending now.
 
@@ -17610,6 +18112,48 @@ against the jobs' real history, which is where the shadow collector's band
 was found an hour too long (*What silence means per job*, below).
 *Testing the alerts* below is the list of what remains.
 
+### Where Phase 13 stands (2026-12-09): the alerts off, the check job parked
+
+**As of 2026-12-09 production has Phase 13's Azure alerts OFF and the
+collector check job parked.** Read that day: the resource group holds no
+`Microsoft.Insights` resource, and `<baseName>-bas-collector-check` exists
+on the schedule `0 0 1 1 *`, which does not fire before 1 January. The
+owner's local parameters file is set to match - `enableAlerts` false and
+`basCollectorCheckCron` `"0 0 1 1 *"`, with `alertContactEmails` and
+`enableBasCollectorCheck` left as they were - **so a plain template
+deployment changes neither**: a what-if with the file as it stands and only
+the running images on the command line showed nothing to create, nothing to
+delete and no schedule change.
+
+**Why.** The `Microsoft.Insights` resource provider is not registered on
+the subscription (`az provider show -n Microsoft.Insights --query
+registrationState` read `NotRegistered`), so the 21 alert resources - the
+action group, three metric rules and seventeen log rules - cannot be
+created yet. **A what-if does not catch that**: with `enableAlerts` true it
+listed all 21 as resources to create and raised nothing. Registration is
+subscription-scoped and is IT's (*Who can fix what: the labels*).
+`Microsoft.AlertsManagement` read `NotRegistered` the same day; whether the
+rules need it was not established.
+
+**To bring Phase 13 live, once Vitis has registered `Microsoft.Insights`:**
+in the parameters file set `enableAlerts` to true and take the
+`basCollectorCheckCron` line out, then follow *Testing the alerts* below in
+its own order, with what it says first about the backup image and the times
+to avoid: **Deployment one**, the two tests (**The silence**, **The forced
+failure**), **Deployment two**, then **Write down what happened**. Read
+against today's state that section differs in two places:
+`alertContactEmails` and `enableBasCollectorCheck` are already in the file,
+and the check job already exists, so Deployment one creates the 21 alert
+resources and no job. The parked schedule still goes on the command line
+for Deployment one, as its step 1 says, and Deployment two is the routine
+command without it; with the line left in the file, Deployment two would
+leave the job parked.
+
+**Separate from Phase 13:** the platform's own two alerts from PR #171,
+collector silent and backup missing, are live since 2026-12-09 and need
+neither `Microsoft.Insights` nor anything above (*Platform alerts
+(2026-12-09): the two emails the platform itself sends*).
+
 ### Where the alerts go
 
 `alertContactEmails` in the gitignored parameters file. **In production it is
@@ -18200,11 +18744,15 @@ days.
 is a parameter.** `az postgres flexible-server show` on 2026-12-04 read
 `backupRetentionDays: 35` and an `earliestRestoreDate` of 2026-11-01; on
 2026-10-21 it had read 7. It is `postgresBackupRetentionDays` in the
-template, range 7 to 35, and **the template's default is still 7**: the
-owner's `infra/main.parameters.json` carries 35, and a deployment from any
-parameters file that does not would put 7 back and discard every restore
-point older than a week, for good. **Read the live value before every
-deployment and pass it**, the same way as `containerImage`.
+template, range 7 to 35. **The template's default is 35 since 2026-12-09**
+(it was 7), so a parameters file that leaves the value out keeps the 35 days;
+the owner's `infra/main.parameters.json` carries 35 as well, and so does
+`main.parameters.example.json` since 2026-12-10 (it showed 7 until then, and a
+file copied from it before that date may still say 7). What can still shorten
+it is a file that SAYS a smaller number: a deployment from one would put that
+number back and discard every restore point older than it, for good. **Read
+the live value before every deployment and pass it**, the same way as
+`containerImage`.
 
 **Why pg_dump runs as the administrator and not a backup role.** The office
 PC's dump runs as `bas_backup`, a member of `pg_read_all_data`

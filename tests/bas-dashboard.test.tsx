@@ -19,7 +19,7 @@ import {
   getPointExplorer,
 } from "@/lib/modules/bas/service";
 import type { BasDashboard, DashboardProject } from "@/lib/modules/bas/types";
-import { basFigure } from "@/lib/home/bas-figure";
+import { newestReadingIsStale, newestReadingStatus } from "@/lib/home/bas-figure";
 import { BasShell } from "@/app/(modules)/bas/bas-shell";
 import { CollectionHealth } from "@/app/(modules)/bas/collection-health";
 import { Dashboard, DashboardCards, describeCounts } from "@/app/(modules)/bas/dashboard";
@@ -54,17 +54,20 @@ import {
  *   1. One card per project ROW, with counts that match the database counted
  *      directly - independently of the joins that built the card - and a
  *      joinless guard the screen can compare against.
- *   2. A project with no active point gets counts and NO health line.
+ *   2. A project with something collected says how old its newest reading
+ *      is; a project with no active point gets counts and no such line.
  *   3. The module opens on Projects; deep links to Collection Health
  *      and Settings still open those.
  *   4. A card's href lands on Point Explorer with the project set and nothing
  *      loaded, and the dropdowns still work afterwards.
- *   5. The wording: "No points at risk" calm, "N points at risk" in the mark.
+ *   5. The wording: "newest reading 4 min ago" calm, "No new readings for
+ *      2 h 5 min" in the mark once the reading is more than an hour old.
  *
- * The at-risk NUMBER on a card - that it is the one predicate, scoped to the
- * project, equal to Collection Health filtered to it - is held in
- * tests/bas-at-risk-predicate.test.ts alongside every other surface, where a
- * change to the list fails them all together.
+ * THE CARD CARRIES NO AT-RISK FIGURE (2026-12-10). Until then it led with
+ * "No points at risk" / "N points at risk of data loss", by the one
+ * predicate scoped to the project. That figure is Collection Health's alone
+ * now, for module admins as for everyone; that it stayed off the card, for
+ * both, is held in tests/bas-collection-health-admin-only.test.tsx.
  */
 
 const authMock = vi.mocked(auth);
@@ -101,7 +104,8 @@ let fx: Fixture;
  *
  *   Liberty      two buildings, two JACEs, three points: one healthy with a
  *                reading five minutes old, one at risk, one HIDDEN and lost.
- *                Two at risk, and the hidden one is one of them.
+ *                Two at risk on Collection Health - and nothing about that
+ *                on the card.
  *   Stationless  one building, no JACE.
  *   Pointless    one building, one JACE, nothing discovered.
  *   Empty        no buildings at all.
@@ -144,6 +148,7 @@ async function seed(): Promise<Fixture> {
     name: string,
     agoMs: number,
     visible = true,
+    lostStationStartAgoMs?: number,
   ) => {
     const row = await testDb.basPoint.create({
       data: {
@@ -159,6 +164,10 @@ async function seed(): Promise<Fixture> {
             lastRecordTs: new Date(now - agoMs),
             lastRunAt: new Date(now - agoMs),
             lastStatus: "ok",
+            // Evidence of an overwrite, where the fixture means "lost": the
+            // station's oldest record is newer than our newest. Since
+            // 2026-12-09 the age of the newest record alone is only at_risk.
+            stationStart: lostStationStartAgoMs === undefined ? null : new Date(now - lostStationStartAgoMs),
           },
         },
       },
@@ -168,7 +177,7 @@ async function seed(): Promise<Fixture> {
 
   const healthyPoint = await point(northStation.stationId, "Healthy", 5 * 60_000);
   await point(northStation.stationId, "AtRisk", 100 * HOUR);
-  await point(southStation.stationId, "LostHidden", 200 * HOUR, false);
+  await point(southStation.stationId, "LostHidden", 200 * HOUR, false, 120 * HOUR);
 
   // The project's newest reading: five minutes old, on the healthy point.
   await testDb.basReading.createMany({
@@ -272,9 +281,9 @@ describe("one card per project row, from bas_projects", () => {
   });
 
   it("a project with two buildings and three points is ONE card, not three", async () => {
-    // The card query LEFT JOINs buildings and the health view. Without the
-    // GROUP BY it would produce a row per point; this is the row count the
-    // guard exists to catch, asserted directly as well.
+    // Until 2026-12-10 the card query joined buildings and the health view
+    // and needed a GROUP BY not to produce a row per point. It joins neither
+    // now; this is still the row count the guard exists to catch.
     const dashboard = await getDashboard(viewer);
     expect(dashboard.projects.filter((p) => p.name === `${PREFIX}Liberty Center`)).toHaveLength(1);
   });
@@ -293,57 +302,51 @@ describe("one card per project row, from bas_projects", () => {
 });
 
 // =============================================================================
-// 2. Health: present when there is something to have it, else absent
+// 2. The newest reading: said when something is collected, else absent
 // =============================================================================
 
-describe("the health line", () => {
-  it("is the project's Collection Health, scoped: two at risk, the hidden one counted", async () => {
-    const dashboard = await getDashboard(viewer);
-    const card = byName(dashboard, "Liberty Center");
-    const filtered = await getCollectionHealth(viewer, { projectId: fx.liberty });
-
-    expect(card.health).not.toBeNull();
-    expect(card.health!.activePoints).toBe(3);
-    expect(card.health!.pointsAtRisk).toBe(2);
-    expect(card.health!.pointsAtRisk).toBe(filtered.totals.pointsAtRisk);
-    expect(card.health!.riskCounts).toEqual(filtered.totals.riskCounts);
-    // The hidden, lost point is in the figure.
-    expect(filtered.totals.hiddenPointsAtRisk).toBe(1);
-    expect(card.health!.riskCounts.data_lost).toBe(1);
-  });
-
+describe("the newest-reading line", () => {
   it("carries the newest reading's age, from the same query Collection Health runs", async () => {
     const dashboard = await getDashboard(viewer);
     const card = byName(dashboard, "Liberty Center");
     const filtered = await getCollectionHealth(viewer, { projectId: fx.liberty });
 
-    expect(card.health!.minutesSinceNewestReading).not.toBeNull();
-    expect(card.health!.minutesSinceNewestReading!).toBeGreaterThanOrEqual(5);
-    expect(card.health!.minutesSinceNewestReading!).toBeLessThan(6);
+    expect(card.newestReading).not.toBeNull();
+    expect(card.newestReading!.minutesAgo).not.toBeNull();
+    expect(card.newestReading!.minutesAgo!).toBeGreaterThanOrEqual(5);
+    expect(card.newestReading!.minutesAgo!).toBeLessThan(6);
     // Two transactions, two now()s, a few milliseconds apart.
     expect(
-      Math.abs(card.health!.minutesSinceNewestReading! - filtered.totals.minutesSinceNewestReading!),
+      Math.abs(card.newestReading!.minutesAgo! - filtered.totals.minutesSinceNewestReading!),
     ).toBeLessThan(0.5);
-    // Worded by the Home tile's function, so the card says what Home says.
-    expect(basFigure(card.health!)).toEqual({
-      state: "ok",
-      value: "2 points at risk of data loss",
-      status: "newest reading 5 min ago",
-      alarm: true,
-    });
+    expect(newestReadingStatus(card.newestReading!.minutesAgo)).toBe("newest reading 5 min ago");
+    expect(newestReadingIsStale(card.newestReading!.minutesAgo)).toBe(false);
+  });
+
+  it("says nothing about risk, on a project where Collection Health counts two", async () => {
+    const card = byName(await getDashboard(viewer), "Liberty Center");
+    const filtered = await getCollectionHealth(viewer, { projectId: fx.liberty });
+
+    // The figure is there to be had - and is Collection Health's alone.
+    expect(filtered.totals.pointsAtRisk).toBe(2);
+    expect(filtered.totals.hiddenPointsAtRisk).toBe(1);
+    expect(Object.keys(card).sort()).toEqual(
+      ["buildings", "name", "newestReading", "orgName", "projectId", "stations"],
+    );
+    expect(Object.keys(card.newestReading!)).toEqual(["minutesAgo"]);
   });
 
   it("is ABSENT for a project with no active point, however many buildings and JACEs it has", async () => {
     const dashboard = await getDashboard(viewer);
     // No stations: the case the spec names.
-    expect(byName(dashboard, "Stationless").health).toBeNull();
-    expect(byName(dashboard, "Empty").health).toBeNull();
-    // A JACE registered and nothing discovered yet: still nothing to be
-    // healthy. "No points at risk" over zero points would be invented.
-    expect(byName(dashboard, "Pointless").health).toBeNull();
+    expect(byName(dashboard, "Stationless").newestReading).toBeNull();
+    expect(byName(dashboard, "Empty").newestReading).toBeNull();
+    // A JACE registered and nothing discovered yet: nothing whose reading
+    // could be new or old.
+    expect(byName(dashboard, "Pointless").newestReading).toBeNull();
   });
 
-  it("appears the moment the project has one active point, and reads calm when it is fine", async () => {
+  it("appears the moment the project has one active point, and says 'No readings yet' until one arrives", async () => {
     const quietStation = await testDb.basStation.findFirstOrThrow({
       where: { niagaraStationName: `${PREFIX}QuietJACE` },
     });
@@ -362,13 +365,37 @@ describe("the health line", () => {
     });
 
     const card = byName(await getDashboard(viewer), "Pointless");
-    expect(card.health).toMatchObject({ activePoints: 1, pointsAtRisk: 0 });
     // No readings yet, and that is said as such, never as a healthy zero.
-    expect(basFigure(card.health!)).toEqual({
-      state: "none",
-      value: "No points at risk",
-      status: "No readings yet",
+    expect(card.newestReading).toEqual({ minutesAgo: null });
+    expect(newestReadingStatus(card.newestReading!.minutesAgo)).toBe("No readings yet");
+    expect(newestReadingIsStale(card.newestReading!.minutesAgo)).toBe(false);
+  });
+
+  it("a point that is not collected does not make a project one with something to report", async () => {
+    // is_active alone decides: a history deactivated on purpose is not
+    // something whose reading could be new or old.
+    const quietStation = await testDb.basStation.findFirstOrThrow({
+      where: { niagaraStationName: `${PREFIX}QuietJACE` },
     });
+    await testDb.basPoint.create({
+      data: {
+        stationId: quietStation.stationId,
+        niagaraHistoryName: `${PREFIX}SwitchedOff`,
+        dataType: "real",
+        isActive: false,
+        inactiveReason: "manual",
+      },
+    });
+    expect(byName(await getDashboard(viewer), "Pointless").newestReading).toBeNull();
+  });
+
+  it("a hidden point still counts as collected: hiding is a screen's preference", async () => {
+    // Liberty with only its hidden point left active still says an age.
+    await testDb.basPoint.updateMany({
+      where: { niagaraHistoryName: { in: [`${PREFIX}Healthy`, `${PREFIX}AtRisk`] } },
+      data: { isActive: false, inactiveReason: "manual" },
+    });
+    expect(byName(await getDashboard(viewer), "Liberty Center").newestReading).not.toBeNull();
   });
 });
 
@@ -538,10 +565,14 @@ describe("the dashboard route", () => {
     expect((await dashboardRoute()).status).toBe(404);
   });
 
-  it("returns the cards for a granted employee", async () => {
-    // With the at-risk figure, so a module admin (2026-12-07): everyone else
-    // is answered with the narrow cards, which carry no such figure - held in
-    // tests/bas-collection-health-admin-only.test.tsx.
+  it("returns the cards for a granted employee, module admin or not, and they are the same cards", async () => {
+    const plain = await dashboardRoute();
+    expect(plain.status).toBe(200);
+    const plainBody = (await plain.json()) as { data: BasDashboard };
+    expect(plainBody.data.projects).toHaveLength(4);
+    expect(plainBody.data.projectsInDatabase).toBe(4);
+    expect(byName(plainBody.data, "Liberty Center").newestReading).not.toBeNull();
+
     const admin = await createEmployee({ entraOid: "oid-dash-route-admin" });
     await grantModule(admin.id, BAS_MODULE_KEY);
     await grantModuleAdmin(admin.id, BAS_MODULE_KEY);
@@ -550,9 +581,10 @@ describe("the dashboard route", () => {
     const response = await dashboardRoute();
     expect(response.status).toBe(200);
     const body = (await response.json()) as { data: BasDashboard };
-    expect(body.data.projects).toHaveLength(4);
-    expect(body.data.projectsInDatabase).toBe(4);
-    expect(byName(body.data, "Liberty Center").health?.pointsAtRisk).toBe(2);
+    const still = (d: BasDashboard) =>
+      d.projects.map((p) => ({ ...p, newestReading: p.newestReading === null ? null : "an age" }));
+    expect(still(body.data)).toEqual(still(plainBody.data));
+    expect(JSON.stringify(body.data)).not.toMatch(/pointsAtRisk|riskCounts|health/);
   });
 });
 
@@ -567,19 +599,7 @@ describe("the cards as rendered", () => {
     orgName: "PH+B",
     buildings: 2,
     stations: 2,
-    health: null,
-    ...over,
-  });
-  const risks = (over: Partial<Record<string, number>> = {}) => ({
-    ok: 0,
-    at_risk: 0,
-    data_lost: 0,
-    buffer_not_full: 0,
-    roll_horizon_unknown: 0,
-    short_horizon: 0,
-    never_collected: 0,
-    stopped_at_station: 0,
-    empty_at_station: 0,
+    newestReading: null,
     ...over,
   });
   const render = (data: BasDashboard, canAdminister = false) =>
@@ -602,59 +622,42 @@ describe("the cards as rendered", () => {
     expect(html).toContain("Kenwood Mall");
   });
 
-  it("at zero: 'No points at risk', calm, with the newest reading under it", () => {
-    const html = render(
-      payload([
-        project({
-          health: { activePoints: 26, pointsAtRisk: 0, pointsHistoryUnknown: 0, riskCounts: risks({ ok: 26 }), minutesSinceNewestReading: 4 },
-        }),
-      ]),
-    );
-    expect(html).toContain("No points at risk");
+  it("fresh: 'newest reading 4 min ago', calm, no mark, and no word about risk", () => {
+    const html = render(payload([project({ newestReading: { minutesAgo: 4 } })]));
     expect(html).toContain("newest reading 4 min ago");
-    expect(html).not.toContain("bas-dashboard-alarm");
+    expect(html).not.toContain("card-mark");
+    expect(html).not.toContain("bas-dashboard-stale");
+    expect(html).not.toMatch(/at risk/i);
   });
 
-  it("at N: 'N points at risk of data loss' inside the maroon mark", () => {
-    const html = render(
-      payload([
-        project({
-          health: {
-            activePoints: 26,
-            pointsAtRisk: 2,
-            pointsHistoryUnknown: 0,
-            riskCounts: risks({ ok: 24, at_risk: 1, data_lost: 1 }),
-            minutesSinceNewestReading: 4,
-          },
-        }),
-      ]),
-    );
-    const mark = /<span[^>]*data-testid="bas-dashboard-alarm"[^>]*>([^<]*)<\/span>/.exec(html);
+  it("past the hour: 'No new readings for 2 h 5 min' inside the maroon mark", () => {
+    const html = render(payload([project({ newestReading: { minutesAgo: 125 } })]));
+    const mark = /<span[^>]*data-testid="bas-dashboard-stale"[^>]*>([^<]*)<\/span>/.exec(html);
     expect(mark).not.toBeNull();
-    expect(mark![1]).toBe("2 points at risk of data loss");
+    expect(mark![1]).toBe("No new readings for 2 h 5 min");
     // The mark's colours live in one stylesheet rule, .card-mark - maroon,
     // white words, white edge. tests/bas-dashboard-colours.test.ts reads it.
     expect(mark![0]).toContain('class="card-mark"');
-    expect(html).toContain("newest reading 4 min ago");
+    expect(html).not.toMatch(/at risk/i);
   });
 
-  it("at one: singular", () => {
-    const html = render(
-      payload([
-        project({
-          health: { activePoints: 1, pointsAtRisk: 1, pointsHistoryUnknown: 0, riskCounts: risks({ at_risk: 1 }), minutesSinceNewestReading: null },
-        }),
-      ]),
-    );
-    expect(html).toContain("1 point at risk");
+  it("at the hour exactly: not yet", () => {
+    const html = render(payload([project({ newestReading: { minutesAgo: 60 } })]));
+    expect(html).toContain("newest reading 1 h ago");
+    expect(html).not.toContain("card-mark");
+  });
+
+  it("something collected and nothing read yet: 'No readings yet', unmarked", () => {
+    const html = render(payload([project({ newestReading: { minutesAgo: null } })]));
     expect(html).toContain("No readings yet");
+    expect(html).not.toContain("card-mark");
   });
 
-  it("a project with nothing under it: '0 buildings · 0 JACEs', no health line, and no link", () => {
-    const html = render(payload([project({ buildings: 0, stations: 0, health: null })]));
+  it("a project with nothing under it: '0 buildings · 0 JACEs', no reading line, and no link", () => {
+    const html = render(payload([project({ buildings: 0, stations: 0, newestReading: null })]));
     expect(html).toContain("0 buildings · 0 JACEs");
     expect(html).toContain("bas-dashboard-card");
-    expect(html).not.toContain("bas-dashboard-health");
+    expect(html).not.toContain("bas-dashboard-newest-reading");
     expect(html).not.toContain("points at risk");
     expect(html).not.toContain("newest reading");
     expect(html).not.toContain("No readings yet");
@@ -663,10 +666,10 @@ describe("the cards as rendered", () => {
     expect(html).not.toContain("/bas/points");
   });
 
-  it("a project with a building and no JACE: '1 building · 0 JACEs', no health line, still a link", () => {
-    const html = render(payload([project({ projectId: "5", buildings: 1, stations: 0, health: null })]));
+  it("a project with a building and no JACE: '1 building · 0 JACEs', no reading line, still a link", () => {
+    const html = render(payload([project({ projectId: "5", buildings: 1, stations: 0, newestReading: null })]));
     expect(html).toContain("1 building · 0 JACEs");
-    expect(html).not.toContain("bas-dashboard-health");
+    expect(html).not.toContain("bas-dashboard-newest-reading");
     expect(html).toContain('href="/bas/points?project=5&amp;point=none"');
   });
 
@@ -704,14 +707,18 @@ describe("the cards as rendered", () => {
     expect(render(payload([project({})]))).not.toContain("bas-dashboard-count-mismatch");
   });
 
-  it("decides nothing about risk itself: no state name and no predicate in the component", async () => {
-    // The card takes the service's number through basFigure. A component
-    // that looked at a roll-risk state would be a candidate sixth definition.
-    const source = await readFile(
-      path.join(process.cwd(), "app/(modules)/bas/dashboard.tsx"),
-      "utf8",
-    );
-    expect(source).not.toMatch(/isAtRisk|AT_RISK_ROLL_RISKS|atRiskCount|riskCounts|roll_risk|data_lost|never_collected/);
-    expect(source).toContain("basFigure(");
+  it("decides nothing about risk: no state name, no predicate and no figure in the component", async () => {
+    // The card shows an age and marks it past the hour, by the one rule in
+    // lib/home/bas-figure.ts. A component that looked at a roll-risk state,
+    // or drew a figure from one, would be the at-risk figure coming back.
+    const source = (
+      await readFile(path.join(process.cwd(), "app/(modules)/bas/dashboard.tsx"), "utf8")
+    )
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+    expect(source).not.toMatch(/isAtRisk|AT_RISK_ROLL_RISKS|atRiskCount|riskCounts|pointsAtRisk|roll_risk|data_lost|never_collected|basFigure/);
+    expect(source).toContain("newestReadingIsStale(");
+    // The threshold is not retyped here.
+    expect(source).not.toMatch(/\b60\b/);
   });
 });

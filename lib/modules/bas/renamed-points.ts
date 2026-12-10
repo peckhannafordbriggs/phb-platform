@@ -1,5 +1,6 @@
 import { EQUIPMENT_ROLE_EXCLUDED, unitsAgree } from "./duplicate-copies";
 import { decodeNiagaraName } from "./suggestions";
+import { COLLECTOR_POLL_INTERVAL_MINUTES } from "./types";
 
 /**
  * Renamed histories: the rules, and only the rules (2026-12-02).
@@ -27,7 +28,9 @@ import { decodeNiagaraName } from "./suggestions";
  *     so the gap - is not known), and was FIRST SEEN after the old half's
  *     last reading: it came into existence after the old one stopped. A
  *     point that was on the station all along is not a rename of one that
- *     stopped beside it;
+ *     stopped beside it. "After" allows for the station's clock
+ *     (RENAME_CLOCK_TOLERANCE_MS, below): the two times are read off
+ *     different clocks;
  *   - their data types do not disagree (the same, or one side `unknown`),
  *     and their units do not disagree (`unitsAgree`, the duplicate-copy rule);
  *   - and they MATCH, one of two ways:
@@ -162,12 +165,50 @@ export function matchOf(oldPoint: RenamePoint, newPoint: RenamePoint): RenameMat
   return null;
 }
 
+/**
+ * How far BEFORE the old point's last reading the new point may have been
+ * first seen and still count as "after it": two collector passes, 30 minutes
+ * (2026-12-09).
+ *
+ * WHY ANY. The two times are not on one clock. `first_seen_at` is stamped by
+ * the DATABASE when a collector pass registers the name; a reading's time is
+ * stamped by the STATION. Until 2026-12-04 nobody could tell: a renamed
+ * history waited days for a hand-run `discover`, so the new point was first
+ * seen days after the old one's last record. Since then every pass lists the
+ * station, and the new name is registered within one pass of the rename -
+ * minutes. On a station whose clock runs ahead of true time by more than
+ * those minutes, the old point's last reading is stamped LATER than the
+ * moment the new point was first seen, and the strict comparison this
+ * replaced refused the pair for good. The office JACE measured 22 minutes
+ * ahead in September 2026 (runbook.md, *A BAS station's clock is wrong*).
+ *
+ * WHY TWO PASSES. The collection interval is the only unit the rule can
+ * reason in: in true time the new name is first seen between zero and one
+ * pass after the rename, so the gap between the two stamps is "up to one
+ * pass, minus the station's clock lead". Two passes:
+ *   - covers a clock up to half an hour ahead, the office's measured 22
+ *     minutes included, wherever in the pass the rename fell;
+ *   - and still refuses what the rule exists to refuse. A point the
+ *     collector first saw MORE than two passes before the old one's last
+ *     reading was collected beside it, pass after pass, while both recorded:
+ *     that is a point that was on the station all along, not a rename.
+ * It is also the time the collector itself takes to be sure: it marks the
+ * old name no longer reported on the third listing without it, two passes
+ * after the first, so no pair can be proposed sooner than this anyway.
+ *
+ * A station whose clock is more than 30 minutes ahead still hides the pair;
+ * the runbook says to fix the clock. A clock that runs BEHIND only makes the
+ * new point look later, which the rule always allowed.
+ */
+export const RENAME_CLOCK_TOLERANCE_MS = 2 * COLLECTOR_POLL_INTERVAL_MINUTES * 60_000;
+
 /** Whether `newPoint` could be `oldPoint` under a new name: everything but the one-partner rule. */
 export function couldBeRenamed(oldPoint: RenamePoint, newPoint: RenamePoint): RenameMatch | null {
   if (oldPoint.pointId === newPoint.pointId) return null;
   if (oldPoint.stationId !== newPoint.stationId) return null;
   if (!isRenameOld(oldPoint) || !newPoint.isActive || !newPoint.hasReadings) return null;
-  if (newPoint.firstSeenAt.getTime() <= oldPoint.lastReadingAt!.getTime()) return null;
+  // First seen after the old point's last reading, give or take the station's clock.
+  if (newPoint.firstSeenAt.getTime() < oldPoint.lastReadingAt!.getTime() - RENAME_CLOCK_TOLERANCE_MS) return null;
   if (!dataTypesAgree(oldPoint.dataType, newPoint.dataType)) return null;
   if (!unitsAgree(oldPoint.unit, newPoint.unit)) return null;
   if (oldPoint.notSameAs.includes(newPoint.pointId)) return null;

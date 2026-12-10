@@ -410,3 +410,24 @@ export function databaseQueried(outcome: AnalyzeResult): boolean {
       return false;
   }
 }
+
+/**
+ * What an answered result says when the rows came back and the model could
+ * not write a sentence about them (core.ts, step 9). ONE constant, here,
+ * because two things must agree on it: core.ts writes it, and the screen
+ * recognises it - an answer that says "read the table directly" opens its
+ * evidence section, where the table is, instead of starting it closed
+ * (analyze.tsx, 2026-12-10). It is also the text a saved chat holds for such
+ * a turn, so a reopened chat is recognised the same way. In this module for
+ * the reason `databaseQueried` is: the screen imports it.
+ *
+ * Changing the wording leaves turns saved under the old wording closed by
+ * default. Add the old sentence to `isSummaryFallback` rather than lose them.
+ */
+export const SUMMARY_FALLBACK_ANSWER =
+  "The rows below were retrieved, but no summary could be written for them. Read the table directly.";
+
+/** True for the one answer whose text points at the rows table. */
+export function isSummaryFallback(result: AnalyzeResult): boolean {
+  return result.kind === "answered" && result.answer.trim() === SUMMARY_FALLBACK_ANSWER;
+}

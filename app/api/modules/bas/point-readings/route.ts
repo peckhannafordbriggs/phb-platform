@@ -25,7 +25,8 @@ export async function GET(request: Request) {
     ROUTE,
     async (viewer, input: ReadingsRequest) => {
       try {
-        return ok(await getPointReadings(viewer, input));
+        // `route` is the label on the read's timing line (bas.route_timing).
+        return ok(await getPointReadings(viewer, { ...input, route: ROUTE }));
       } catch (error) {
         if (error instanceof BasError && error.code === "point_not_found") {
           return fail(404, "not_found", error.message);

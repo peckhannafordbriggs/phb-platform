@@ -5,6 +5,7 @@ import { getSchemaContext, type SchemaContext } from "./schema-context";
 import { filtersByTime, guardSql, readsReadings } from "./sql-guard";
 import {
   PlannerError,
+  SUMMARY_FALLBACK_ANSWER,
   type AnalyzeResult,
   type Attempt,
   type Cell,
@@ -314,7 +315,7 @@ export async function planAndAnswer(input: CoreInput, deps: CoreDeps): Promise<C
     } catch (error) {
       // The rows are on screen either way. A failed summary is said, not hidden.
       deps.onSummariseFailed?.(error);
-      answer = "The rows below were retrieved, but no summary could be written for them. Read the table directly.";
+      answer = SUMMARY_FALLBACK_ANSWER;
     }
 
     return done({

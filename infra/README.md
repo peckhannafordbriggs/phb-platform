@@ -380,9 +380,13 @@ the upload held the dump in memory and every execution from 2026-11-23 to
 2026-12-04 was OOM-killed (`runbook.md` → *The nightly backup failed*).
 
 `postgresBackupRetentionDays` is the server's **own** point-in-time retention,
-parameterised the same day (default 7, the live value on 2026-10-21) so that a
-template deployment cannot silently reset a value raised in the portal. Read it
-before a deployment and pass what the server holds, or the number you mean.
+parameterised the same day so that a template deployment cannot silently reset
+a value raised in the portal. Its default is **35** since 2026-12-09 - the live
+value (read 2026-12-04) and the most the service allows; it was 7 before, the
+live value on 2026-10-21. Read it before a deployment and pass what the server
+holds, or the number you mean. `main.parameters.example.json` shows 35 since
+2026-12-10; it showed 7 until then, so a file copied from it earlier must be
+given the live value.
 
 ## Four things that are deliberate
 

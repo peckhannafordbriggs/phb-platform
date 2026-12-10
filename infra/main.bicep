@@ -162,13 +162,19 @@ param postgresStorageAutoGrow string = 'Enabled'
 // Point-in-time retention is a parameter so that a template deployment cannot
 // quietly reset a value somebody raised in the portal - the same drift that
 // put the placeholder image back on 2026-10-13. The default is what the live
-// server held when this was parameterised (7, read with `az postgres
-// flexible-server show` on 2026-10-21). These backups live WITH the server and
-// are lost with it; the nightly dump job below is the copy that is not.
+// server holds: 35, read with `az postgres flexible-server show` on
+// 2026-12-04. It was 7 until 2026-12-09, the live value when this was
+// parameterised on 2026-10-21; the server was raised to 35 afterwards, and
+// from then a deployment from any parameters file that left this out would
+// have cut the restore window back to a week and discarded the older restore
+// points for good. The default is now the longest the service allows, so
+// leaving it out can no longer shorten anything. These backups live WITH the
+// server and are lost with it; the nightly dump job below is the copy that
+// is not.
 @minValue(7)
 @maxValue(35)
 @description('Days of point-in-time restore the server keeps. Read the live value before a deployment and pass it; a lower number here shortens production\'s restore window on the next deployment.')
-param postgresBackupRetentionDays int = 7
+param postgresBackupRetentionDays int = 35
 
 @description('Administrator login for the database server. Not an email address, and not a person.')
 param postgresAdminUsername string

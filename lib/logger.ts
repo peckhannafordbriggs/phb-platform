@@ -22,6 +22,17 @@ export interface LogFields {
   moduleKey?: string;
   count?: number;
   /**
+   * `bas.route_timing` (lib/modules/bas/timed-read.ts): where a read's time
+   * went. `sectionsMs` is milliseconds by section name, and the type is the
+   * guarantee the file comment makes - a number per name, the names literals
+   * in the calling code - so nothing from a row or a request can ride in it.
+   * `limitMs` is the limit the transaction ran under; `failedSection` is the
+   * section that was running when it failed.
+   */
+  sectionsMs?: Record<string, number>;
+  limitMs?: number;
+  failedSection?: string;
+  /**
    * The Analyze tab (BAS B5). The question a person typed and the SQL that ran
    * for it - docs/BAS-B5.md requires every query logged with both, because the
    * log is how anyone learns what people actually ask and how a wrong answer

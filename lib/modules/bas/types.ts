@@ -25,6 +25,18 @@ import type { NamePrefixGroup } from "./name-prefix";
  * `roll_risk` from `bas_v_collection_health`, unchanged. The view is the only
  * thing that decides which one a point is in; nothing here re-derives it.
  *
+ * `data_lost` IS EVIDENCE, NEVER A CLOCK (2026-12-09). Until then it meant
+ * "the newest record we hold is older than the station keeps", which is also
+ * true of a change-of-value history that has simply not changed - and
+ * Unit_Status_Mode, with two hours of horizon, read "Data lost" every quiet
+ * night with the collector up to date. It now means the collector's own
+ * record shows an overwrite it has not collected past: the station's oldest
+ * record at the last check is newer than our newest, or a `roll_overwrite`
+ * gap row ends after it. `at_risk` is "the collector has been behind for more
+ * than half the horizon", counted from the last check at which it held the
+ * station's newest record - and it no longer turns into `data_lost` by
+ * waiting. The 20261209150000 migration is the definition.
+ *
  * `roll_horizon_unknown` means no horizon is known - the history's capacity is
  * not recorded, or the station reports no record count - so we do not know
  * whether records are being destroyed. **It is not `ok`.** See `basRiskTone`
@@ -48,10 +60,11 @@ export type RollRisk =
   | "roll_horizon_unknown"
   | "never_collected"
   /**
-   * Not the view's (2026-12-07). The platform's own reading of a point it has
-   * hidden because its history stopped, or is empty, at the station - in place
-   * of the view's `data_lost` / `never_collected`, and only while the fact
-   * still holds. See lib/modules/bas/shown-risk.ts and STOPPED_ROLL_RISKS.
+   * A point the platform has hidden because its history stopped, or is empty,
+   * at the station - and only while the fact still holds (2026-12-07). The
+   * view's own since 2026-12-09; until then the platform's screens alone read
+   * it, over a view that said `data_lost` / `never_collected`. See
+   * lib/modules/bas/stopped-points.ts and STOPPED_ROLL_RISKS.
    */
   | "stopped_at_station"
   | "empty_at_station";
@@ -70,9 +83,9 @@ export type RollRisk =
  * happening. They are their own count, STOPPED_ROLL_RISKS, on their own line,
  * and the list they left is still the only definition of at risk. A point
  * reads as stopped only when the platform's pass has marked it AND its newest
- * record is still the one it was marked on (lib/modules/bas/shown-risk.ts -
- * the one place the view's risk is replaced); the moment a reading arrives it
- * reads as whatever the view says again, at risk included.
+ * record is still the one it was marked on (the view's own test since
+ * 2026-12-09); the moment a reading arrives it reads as whatever else the
+ * view says, at risk included.
  *
  * Everything that answers "is this point at risk" answers it from here, and
  * from nowhere else: the tile's total (`atRiskCount`), its breakdown
@@ -345,27 +358,18 @@ export interface CollectionHealthTotals {
 }
 
 /**
- * One project's health, for its Projects card. `null` on the card when the
- * project has no active point - see `DashboardProject.health`.
+ * One project, for its Projects card.
  *
- * The SAME shape `basFigure` (lib/home/bas-figure.ts) reads from the
- * Collection Health totals, so the card's health line is worded by the same
- * function as the Home tile: "No points at risk" or "N points at risk", over
- * the age of the newest reading. `pointsAtRisk` is `atRiskCount(riskCounts)`
- * by the one list in AT_RISK_ROLL_RISKS, scoped to the project, and
- * tests/bas-at-risk-predicate.test.ts holds it to Collection Health filtered
- * to the same project.
+ * THE SAME CARD FOR EVERYONE, AND NO FIGURE ABOUT RISK (2026-12-10). From
+ * 2026-12-07 a module admin was sent a card with the project's at-risk
+ * figure and everyone else a narrower one without it; the figure was then
+ * taken off the Projects page (and off Home) for admins too, by the owner's
+ * decision, and the narrower card became the only one. Points at risk is
+ * Collection Health's figure and is shown there alone. So nothing here
+ * counts a risk state - no `pointsAtRisk`, no `riskCounts`, no
+ * `pointsHistoryUnknown` - and the card query no longer reads the health
+ * view at all.
  */
-export interface DashboardProjectHealth {
-  activePoints: number;
-  pointsAtRisk: number;
-  /** `roll_horizon_unknown` points: the card's muted line, never in `pointsAtRisk`. */
-  pointsHistoryUnknown: number;
-  riskCounts: Record<RollRisk, number>;
-  /** Minutes since the project's newest reading; `null` when it has none. */
-  minutesSinceNewestReading: number | null;
-}
-
 export interface DashboardProject {
   projectId: string;
   name: string;
@@ -376,11 +380,14 @@ export interface DashboardProject {
   stations: number;
   /**
    * `null` when the project has no active point: no stations yet, or stations
-   * that have not discovered a point. The card then shows its counts and no
-   * health line at all, because "No points at risk" over zero points is a
-   * claim about nothing dressed as a verdict.
+   * that have not discovered a point. There is then nothing whose reading
+   * could be new or old, and the card shows its counts and stops.
+   * Otherwise the minutes since the project's newest reading, `null` inside
+   * when it holds none yet - said as "No readings yet", never as zero. Past
+   * `NEWEST_READING_STALE_AFTER_MINUTES` (lib/home/bas-figure.ts) the card
+   * marks it.
    */
-  health: DashboardProjectHealth | null;
+  newestReading: { minutesAgo: number | null } | null;
 }
 
 export interface BasDashboard {
@@ -389,56 +396,13 @@ export interface BasDashboard {
   projects: DashboardProject[];
   /**
    * `count(*)` of the same projects with no joins at all - the guard the
-   * Points list carries (`stationsAccountedFor`). The card query joins
-   * buildings and the health view to build each card; if a join ever drops or
-   * doubles a project, `projects.length` and this disagree and the screen
-   * says so in red rather than quietly showing fewer cards than there are
-   * projects.
+   * Points list carries (`stationsAccountedFor`). The card query joins the
+   * organisation to build each card; if a join ever drops or doubles a
+   * project, `projects.length` and this disagree and the screen says so in
+   * red rather than quietly showing fewer cards than there are projects.
    */
   projectsInDatabase: number;
 }
-
-/**
- * A Projects card as a BAS user who is NOT a module admin is sent it
- * (2026-12-07). The narrower response, decided on the server.
- *
- * Collection Health became the module admins' screen that day, and a card's
- * at-risk figure is Collection Health's, scoped to the project. So a
- * non-admin's card is the project's name, its two counts and ONE fact about
- * collection: how old the newest reading is - the thing anybody looking at
- * the data needs, and can see for themselves is wrong when it says "13 d".
- *
- * NO `health` KEY, AND NOTHING THAT COUNTS A RISK STATE: no `pointsAtRisk`,
- * no `riskCounts`, no `pointsHistoryUnknown`, no `activePoints`. The page
- * cannot hide what the response does not carry, and that is the point - a
- * figure sent and not drawn is still in the browser. `narrowDashboard`
- * (service.ts) builds this field by field, never by spreading the full card.
- */
-export interface NarrowDashboardProject {
-  projectId: string;
-  name: string;
-  orgName: string;
-  buildings: number;
-  stations: number;
-  /**
-   * `null` exactly when the admin's card has no health line: the project has
-   * no active point, so there is nothing whose reading could be new or old.
-   * Otherwise the minutes since the project's newest reading, `null` inside
-   * when it holds none yet - said as "No readings yet", never as zero.
-   */
-  newestReading: { minutesAgo: number | null } | null;
-}
-
-export interface NarrowBasDashboard {
-  observedAt: string;
-  projects: NarrowDashboardProject[];
-  /** The same joinless guard as `BasDashboard.projectsInDatabase`. */
-  projectsInDatabase: number;
-}
-
-/** What the Projects route answers: the full cards to a module admin, the narrow ones to everyone else. */
-export type DashboardPayload = BasDashboard | NarrowBasDashboard;
-export type DashboardCard = DashboardProject | NarrowDashboardProject;
 
 export interface PointHealthRow {
   pointId: string;
@@ -450,7 +414,18 @@ export interface PointHealthRow {
   risk: RollRisk;
   /** ISO 8601 UTC, or `null` when the point has never been collected. */
   lastReadingAt: string | null;
+  /** The age of the newest record, in minutes. How long ago the point last recorded. */
   minutesAgo: number | null;
+  /**
+   * How long the collector has been behind for this point, in minutes
+   * (2026-12-09; the view's `seconds_behind`). NOT `minutesAgo`: when the last
+   * check found the station's newest record already held, the collector was
+   * up to date at that check and this counts from it - so a change-of-value
+   * history that has not changed for five hours is 300 minutes ago and about
+   * 15 minutes behind. The headroom badge counts down from this, as the
+   * view's `at_risk` does. `null` when the point has never been collected.
+   */
+  minutesBehind: number | null;
   /**
    * Hours, or `null` when no horizon is known - i.e. the risk state. Measured
    * from the station's own span when its buffer is full, else configured from
@@ -510,6 +485,13 @@ export interface StoppedPoint {
   since: string | null;
 }
 
+/**
+ * The `stage` of the entry the collector's discovery step leaves in
+ * `bas_ingest_runs.errors` (phb-bas collector/sync.py, DISCOVERY_STAGE). With
+ * no `error` key beside it, the entry is a note of what the pass did.
+ */
+export const COLLECTOR_DISCOVERY_STAGE = "discovery";
+
 export interface IngestRunRow {
   runId: string;
   startedAt: string;
@@ -519,8 +501,24 @@ export interface IngestRunRow {
   pointsAttempted: number;
   recordsWritten: number;
   collectorHost: string | null;
-  /** How many errors the run recorded. The payloads themselves stay in the row. */
+  /**
+   * How many errors the run recorded. The payloads themselves stay in the row.
+   * A discovery note (noteCount) is not one of them.
+   */
   errorCount: number;
+  /**
+   * How many NOTES the run carries (2026-12-09): entries of
+   * `bas_ingest_runs.errors` that say what the collector did, not what went
+   * wrong. Since the collector update of 2026-12-04 a pass that registers a
+   * new history, re-activates one or marks one no longer reported writes one
+   * entry with `"stage": "discovery"` into that column - the column is the
+   * only place a pass can leave itself a memory without a schema change. The
+   * collector gives such an entry an `error` key only when something did go
+   * wrong (the listing was refused, the step stopped partway), and that is
+   * the test here too: stage `discovery` with no `error` is a note. Counted
+   * apart so a healthy run does not read "1 error" in red.
+   */
+  noteCount: number;
   /**
    * The station the run was for (2026-11-20: a via-parent station has runs of
    * its own), or null for a pass refused before it reached any station.

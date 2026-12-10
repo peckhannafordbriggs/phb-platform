@@ -37,7 +37,7 @@ import type {
   CollectionHealth,
   CollectorPass,
   Completeness,
-  DashboardPayload,
+  BasDashboard,
   PointHorizon,
   InactiveReason,
   PointExplorer,
@@ -437,11 +437,11 @@ export const RISK_LABEL: Record<RollRisk, string> = {
 };
 
 export const RISK_EXPLANATION: Record<RollRisk, string> = {
-  ok: "Collected more recently than half the station's roll horizon.",
+  ok: "The collector is up to date with the station, or behind by less than half the roll horizon. How long ago the point last recorded does not matter: a quiet history is not a late one.",
   at_risk:
-    "More than half the roll horizon has passed since the last record we collected. Nothing is lost yet.",
+    "The collector has been behind for more than half the roll horizon. Nothing is known to be lost; if it stays behind, the station will overwrite records nobody collected.",
   data_lost:
-    "More time has passed than the station retains, so it has overwritten records we never collected. They are gone permanently.",
+    "The station has overwritten records we never collected, and the collector has not caught up past the loss: the station's oldest record is newer than our newest, or the collector recorded an overwrite it has not yet collected past. Those records are gone permanently; the gap list says which.",
   short_horizon:
     "The station keeps less history than four collector polls - under an hour at the 15-minute poll - so one missed run and records are overwritten. Raise the history's capacity on the station, or poll faster.",
   buffer_not_full:
@@ -637,11 +637,12 @@ export function unclassifiedTone(count: number): Tone {
 export type AtRiskShape = "none" | "losing" | "behind";
 
 /**
- *   losing   data_lost or short_horizon: records are gone, or one missed
- *            poll from going. Red.
+ *   losing   data_lost or short_horizon: records are gone - with evidence,
+ *            since 2026-12-09, never from a clock - or one missed poll from
+ *            going. Red.
  *   behind   at_risk or never_collected only: the collector is behind half
- *            a horizon, or has never read the point. Nothing is lost yet.
- *            Amber.
+ *            a horizon or more, or has never read the point. Nothing is
+ *            known to be lost. Amber.
  *   none     zero
  *
  * `roll_horizon_unknown` is in none of them (2026-11-20): it is the muted
@@ -999,9 +1000,18 @@ export function describeRunGap(gap: RunGap | null): string | null {
  * controller keeps roughly 42 hours and then overwrites - so the live question
  * is not "has this changed" but "how much time do we have".
  *
- * Per point: `rollHorizonHours` minus how long ago it was last collected. The
- * screen's headroom is the SMALLEST of those, because the first point to run out
- * is the one that decides when data starts being lost.
+ * Per point: `rollHorizonHours` minus how long the collector has been BEHIND
+ * (`minutesBehind`). The screen's headroom is the SMALLEST of those, because
+ * the first point to run out is the one that decides when data starts being
+ * lost.
+ *
+ * BEHIND, NOT "SINCE THE NEWEST RECORD" (2026-12-09). Until then this counted
+ * down from the newest record's age, and a change-of-value history that had
+ * not changed for longer than its horizon - Unit_Status_Mode, two hours of
+ * horizon, quiet overnight - read "No headroom left" with the collector up to
+ * date and nothing lost. The view's `seconds_behind` counts from the last
+ * check at which the collector held the station's newest record. A point with
+ * EVIDENCE of loss (`data_lost`) has no headroom whatever its clock says.
  *
  * THE RULE THAT MATTERS
  * --------------------
@@ -1048,11 +1058,24 @@ export function computeHeadroom(points: PointHealthRow[]): Headroom {
   const judged = points.filter((point) => !isStoppedAtStation(point.risk));
 
   for (const point of judged) {
+    // Evidence first: the station has overwritten records of this point and
+    // the collector has not caught up past them. No headroom, with or
+    // without a horizon to count against.
+    if (point.risk === "data_lost") {
+      known += 1;
+      const remaining =
+        point.rollHorizonHours === null || point.minutesBehind === null
+          ? 0
+          : Math.min(0, point.rollHorizonHours - point.minutesBehind / 60);
+      if (hours === null || remaining < hours) hours = remaining;
+      continue;
+    }
+
     /**
      * Both halves are required for a number. A null horizon is a point with
-     * nothing to count down; a null `minutesAgo` is a point never collected
-     * at all, which has no "time since" to subtract. Treating either as zero
-     * would invent a number.
+     * nothing to count down; a null `minutesBehind` is a point never
+     * collected at all, which has no "time since" to subtract. Treating
+     * either as zero would invent a number.
      *
      * Which SHARE such a point joins is the at-risk question, and it is asked
      * of the one predicate: at risk -> "unknown" (a warning the badge must
@@ -1061,7 +1084,7 @@ export function computeHeadroom(points: PointHealthRow[]): Headroom {
      * second definition of at-risk one refactor away from disagreeing with
      * the tile above it.
      */
-    if (point.rollHorizonHours === null || point.minutesAgo === null) {
+    if (point.rollHorizonHours === null || point.minutesBehind === null) {
       // An unknown history size is unknown here too, though it is no longer
       // in the at-risk figure (2026-11-20): it has no number to count down,
       // and folding it into "not full yet" would call it safe.
@@ -1071,7 +1094,7 @@ export function computeHeadroom(points: PointHealthRow[]): Headroom {
     }
 
     known += 1;
-    const remaining = point.rollHorizonHours - point.minutesAgo / 60;
+    const remaining = point.rollHorizonHours - point.minutesBehind / 60;
     if (hours === null || remaining < hours) hours = remaining;
   }
 
@@ -1121,7 +1144,7 @@ export function describeHeadroom(headroom: Headroom): string {
  * ones - no at-risk figure of any kind - for everyone else. The server
  * decides which; this only carries what it was given.
  */
-export async function fetchDashboard(signal?: AbortSignal): Promise<DashboardPayload> {
+export async function fetchDashboard(signal?: AbortSignal): Promise<BasDashboard> {
   let response: Response;
   try {
     response = await fetch(`${BASE}/dashboard`, { signal, cache: "no-store" });
@@ -1131,7 +1154,7 @@ export async function fetchDashboard(signal?: AbortSignal): Promise<DashboardPay
   }
 
   const payload = (await response.json().catch(() => null)) as
-    | { data?: DashboardPayload; error?: { code?: string; message?: string } }
+    | { data?: BasDashboard; error?: { code?: string; message?: string } }
     | null;
 
   if (!response.ok || payload?.error !== undefined) {

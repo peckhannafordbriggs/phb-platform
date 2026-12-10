@@ -570,6 +570,112 @@ describe("reopening a chat", () => {
     expect(Object.keys(window.localStorage)).toEqual([]);
   });
 
+  /**
+   * 2026-12-10: "What was actually queried" is a dropdown, closed by default.
+   * The earlier answers of a saved chat are closed with the newest, and what
+   * a person opened is not kept: leaving the chat and coming back, or a
+   * reload, shows every one closed again. The dropdown's own rules are in
+   * tests/bas-analyze-evidence-dropdown.test.tsx; this is the chat's half.
+   */
+  it("every answer's 'What was actually queried' is closed, the earlier ones too, and closed again when the chat is reopened", async () => {
+    const withGaps: SavedResult = {
+      ...answered("First answer."),
+      provenance: {
+        ...(answered("x") as Extract<SavedResult, { kind: "answered" }>).provenance,
+        gaps: {
+          totalHours: 971.8,
+          mergedRows: 0,
+          items: Array.from({ length: 18 }, (_, i) => ({
+            pointId: "1",
+            pointName: "Zone Temp",
+            start: new Date(Date.UTC(2026, 8, 14, i)).toISOString(),
+            end: new Date(Date.UTC(2026, 8, 14, i + 1)).toISOString(),
+            hours: 971.8 / 18,
+            cause: "collector_down",
+          })),
+        },
+      },
+    } as SavedResult;
+    haveChat(summary("7", "A saved chat"), [storedTurn("41", 1, "first question?", withGaps), second]);
+    haveChat(summary("8", "Another"), [storedTurn("50", 1, "other?", answered("Other."))]);
+    const host = await render();
+    await click(openRow(host, "7"));
+
+    const toggles = () => all(host, "bas-analyze-evidence-toggle");
+    const regions = () => all(host, "bas-analyze-evidence-region") as HTMLElement[];
+    expect(toggles()).toHaveLength(2);
+    expect(toggles().map((t) => t.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    expect(regions().map((r) => r.hidden)).toEqual([true, true]);
+    // The earlier answer's warning is on its closed header; the newest has none.
+    expect(toggles()[0]!.textContent).toBe("What was actually queried18 gaps, 971.8 hours with no readings");
+    expect(toggles()[1]!.textContent).toBe("What was actually queried");
+    // The answers themselves are not folded.
+    expect(all(host, "bas-analyze-turn")[0]!.textContent).toContain("First answer.");
+
+    // Open the earlier one: it alone opens.
+    await click(toggles()[0]!);
+    expect(toggles().map((t) => t.getAttribute("aria-expanded"))).toEqual(["true", "false"]);
+    expect(regions().map((r) => r.hidden)).toEqual([false, true]);
+
+    // Leave for another chat and come back: closed again, and nothing was kept.
+    await click(openRow(host, "8"));
+    await click(openRow(host, "7"));
+    expect(toggles().map((t) => t.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    expect(Object.keys(window.sessionStorage)).toEqual([]);
+    expect(Object.keys(window.localStorage)).toEqual([]);
+    expect(posts()).toHaveLength(0);
+
+    // A reload of the same chat: closed.
+    await click(toggles()[1]!);
+    expect(toggles()[1]!.getAttribute("aria-expanded")).toBe("true");
+    await unmountAll();
+    const reloaded = await render({ initialChatId: "7" });
+    expect(all(reloaded, "bas-analyze-evidence-toggle").map((t) => t.getAttribute("aria-expanded"))).toEqual([
+      "false",
+      "false",
+    ]);
+  });
+
+  /**
+   * 2026-12-10, later the same day: one answer starts OPEN. When no summary
+   * could be written the answer is a fixed sentence ending "Read the table
+   * directly", and the table is inside the section. A saved chat holds that
+   * sentence as the turn's answer, so a reopened chat opens that turn's
+   * section and no other's.
+   */
+  it("a saved turn whose answer is 'read the table directly' is reopened with its section open; the others stay closed", async () => {
+    const fallback = answered(
+      "The rows below were retrieved, but no summary could be written for them. Read the table directly.",
+      68.2,
+    );
+    haveChat(summary("7", "A saved chat"), [
+      storedTurn("41", 1, "first question?", answered("First answer.")),
+      storedTurn("42", 2, "second question?", fallback),
+      storedTurn("43", 3, "third question?", answered("Third answer.")),
+    ]);
+    haveChat(summary("8", "Another"), [storedTurn("50", 1, "other?", answered("Other."))]);
+    const host = await render();
+    await click(openRow(host, "7"));
+
+    const expanded = () => all(host, "bas-analyze-evidence-toggle").map((t) => t.getAttribute("aria-expanded"));
+    const regions = () => all(host, "bas-analyze-evidence-region") as HTMLElement[];
+    expect(expanded()).toEqual(["false", "true", "false"]);
+    expect(regions().map((r) => r.hidden)).toEqual([true, false, true]);
+    // What it points to is there to read: the stored row, inside the open region.
+    expect(regions()[1]!.textContent).toContain("68.2");
+
+    // Closed by hand, then the chat left and reopened: open again, by the
+    // answer's own rule. Nothing was kept, and nothing was asked.
+    await click(all(host, "bas-analyze-evidence-toggle")[1]!);
+    expect(expanded()).toEqual(["false", "false", "false"]);
+    await click(openRow(host, "8"));
+    await click(openRow(host, "7"));
+    expect(expanded()).toEqual(["false", "true", "false"]);
+    expect(Object.keys(window.sessionStorage)).toEqual([]);
+    expect(Object.keys(window.localStorage)).toEqual([]);
+    expect(posts()).toHaveLength(0);
+  });
+
   it("a reload reopens the chat the address bar names, with no question asked", async () => {
     haveChat(summary("7", "A saved chat"), [first, second]);
     const host = await render({ initialChatId: "7" });
