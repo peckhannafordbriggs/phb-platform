@@ -638,7 +638,18 @@ classifier's Azure name is `<baseName>-co-resp-classifier` - the laptop
 task's name is 35 characters with the production `baseName` against Azure's
 cap of 32 and would have failed the cutover deployment. In
 `docs/PHASE-14.md` the tracker-download item is 1.14 and the two decided
-disagreements are 7 and 8, `main` having taken 1.13 and 6.
+disagreements are 7 and 8, `main` having taken 1.13 and 6. **Corrected on
+2026-12-10, the day before the planned cutover:** § 9 and the runbook's
+cutover and rollback sections said a flag turned off removes its jobs. A
+read-only what-if of the cutover deployment read the shadow jobs and their
+rules as *Ignore*, so the shadow's five jobs and five rules are deleted by
+hand once cutover has settled (§ 9 step 9; `runbook.md` → *After cutover:
+deleting the shadow jobs and their rules*), and **a rollback deletes the two
+live jobs by hand, with no deployment** - the old page told its reader to
+wait for them to disappear. The same what-if un-parks the collector check
+job unless its cron is passed again. The copy is deleted on 2027-01-15.
+**Item 1.13 does not gate cutover** (the owner, 2026-12-10): it is built
+nowhere and is the successor's first engine task.
 
 **Part C therefore has nothing left that gates Phase 14.** The one item it
 left open, the `PnP.Powershell` certificate on the `phb-co-engine` app

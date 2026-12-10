@@ -17212,66 +17212,211 @@ tests/test_cutover.py`, and `tests/test_intake_selection.py` for item 1.1.
 The tag is not the proof; the tests inside are. The tag goes into
 `coEngineImage`.
 
-**Turning it on, in order** (`docs/PHASE-14.md` § 9 has the reasons):
+**Turning it on, in order** (`docs/PHASE-14.md` § 9 has the reasons). The
+commands here use `az resource`, `az rest` and `az monitor`, because on the
+owner's machine every `az containerapp` command fails with a
+`PermissionError` from the extension (read again on 2026-12-10). On a
+machine where the extension loads, `az containerapp job start`, `job
+execution list` and `job logs show` do the same things.
 
 1. The laptop's last runs have landed, and both tasks are **disabled** in
-   the Cowork app - disabled, not deleted; they are the rollback.
-2. Read the live root once, as the reader app in Graph Explorer: no fresh
-   `.run_workflow.lock` (one older than 30 minutes or marked released is
-   reclaimed by the first run; a fresh one makes the first run exit with
+   the Cowork app - disabled, not deleted; they are the rollback. For a
+   morning cutover the last pair is the 07:00 intake and the 08:00
+   classifier (New York), and the tasks are disabled before the 12:00
+   intake.
+2. Read the live root once, in the OneDrive-synced folder on the owner's
+   machine (with hidden items shown) or in SharePoint in a browser: no
+   fresh `.run_workflow.lock` (one older than 30 minutes or marked released
+   is reclaimed by the first run; a fresh one makes the first run exit with
    *Another run_workflow.py run is already in progress*, and the next
    schedule tries again), and no `Bid Tracker.xlsx` under `Change Order
-   Intake` (item 1.3).
-3. The gitignored parameters file: `enableCoShadow` **false** (the three
-   shadow jobs go; the copy stays for the rollback month), `enableCoLive`
-   **true**, `coLiveRoot` (the live folder's drive-relative path, with its
-   one A), `coLiveBidTrackerPath` and `coLiveMasterPath` (the shadow's two
-   values), `coEngineImage` the cutover tag, `containerImage` read from the
-   running app as always (`infra/README.md` → *Deploy*). Deploy with the
-   routine command and read the two job names back from the outputs.
+   Intake` (item 1.3). This is not done as the reader app: the reader signs
+   in only as the platform's identity, from inside Azure, and nobody can be
+   it from a laptop.
+3. The gitignored parameters file: `enableCoLive` **true**, `coLiveRoot`
+   (the live folder's drive-relative path, with its one A),
+   `coLiveBidTrackerPath` and `coLiveMasterPath` (the shadow's two values),
+   `coEngineImage` the cutover tag, and `enableCoShadow` **false**.
+   **`enableCoShadow` false removes nothing.** A template deployment is
+   incremental (*How to pause a schedule deliberately*): the three shadow
+   jobs and their alert rules stay as they are, still running, until
+   *After cutover: deleting the shadow jobs and their rules*, below. False
+   only stops this deployment and later ones from updating them.
+
+   Wait for the Deploy workflow that the merge started
+   (`gh run list --workflow Deploy --branch main --limit 1` reads
+   `completed`), then read the four running images, as on every deployment
+   (`infra/README.md` → *Deploy*). Without the extension, each is:
+
+   ```
+   az resource show -g <resource group> -n <name> --resource-type <type> --query "properties.template.containers[0].image" -o tsv
+   ```
+
+   for `<baseName>-app` (`Microsoft.App/containerApps`) and for
+   `<baseName>-cip-worker`, `<baseName>-bas-reports-worker` and
+   `<baseName>-kb-worker` (`Microsoft.App/jobs`).
+
+   Run `az deployment group what-if` with the same parameters before the
+   deployment. On 2026-12-10 it showed: the two jobs and four alert rules
+   created (`PHB job failed -` and `PHB job silent -` for each job; the
+   rules only while `enableAlerts` is true), the shadow jobs and their
+   rules *Ignore*, no Delete line, no scale change under the app - and the
+   collector check job's cron going from the parked `0 0 1 1 *` to
+   `*/30 * * * *`, because the alerts' first deployment parked it on the
+   command line only. If the alert tests are not finished (*Testing the
+   alerts*), add `basCollectorCheckCron="0 0 1 1 *"` to this command line
+   too. Then deploy with the routine command and read the two job names
+   back from the outputs.
 4. Start the intake job by hand, before its schedule:
-   `az containerapp job start -n <baseName>-co-intake-scrub -g <resource group>`,
-   then `job execution list` and `job logs show … --container intake`. The
-   log must read `FileStore : graph`, `root='CO Managment Process'` and
+
+   ```
+   az rest --method post --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.App/jobs/<baseName>-co-intake-scrub/start?api-version=2024-03-01"
+   ```
+
+   Its executions and their state (this form was run against a shadow job
+   on 2026-12-10):
+
+   ```
+   az rest --method get --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.App/jobs/<baseName>-co-intake-scrub/executions?api-version=2024-03-01" --query "value[0:3].{name:name,status:properties.status,start:properties.startTime}" -o table
+   ```
+
+   Its log, from Log Analytics, a minute or two behind the run. The query
+   stays on ONE line: Git Bash cuts it at the first newline.
+
+   ```
+   WS="$(az monitor log-analytics workspace list -g <resource group> --query "[0].customerId" -o tsv)"
+   az monitor log-analytics query -w "$WS" --timespan PT1H -o table --analytics-query "ContainerAppConsoleLogs_CL | where ContainerJobName_s == '<baseName>-co-intake-scrub' | project TimeGenerated, ContainerGroupName_s, Log_s | order by TimeGenerated asc"
+   ```
+
+   The log must read `FileStore : graph`, `root='CO Managment Process'` and
    **`LIVE TREE: this run is the production engine …`** - if it reads
    `A COPY`, the root is wrong; stop there. Then `Live folder:`, `Transfer
    detect:`, one line per CO, `### INTAKE EXIT 0`, and a report under
    `run_reports` in the live tree. Read the state file of any CO it
    processed: the intake it names is the newest by name (item 1.1) and the
    stamps are UTC (item 1.4).
-5. The classifier the same way (`-n <baseName>-co-resp-classifier`,
-   `--container classifier`): `### CLASSIFY`, the JSON lines, `### RUN
+5. The classifier the same way (the job is `<baseName>-co-resp-classifier`
+   in all three commands): `### CLASSIFY`, the JSON lines, `### RUN
    SUMMARY` in the spec's locked format, `### CLASSIFY EXIT 0`, and
    `run_summary.md` rewritten in `Change Order Step 2`. A `### TRACKER
    UNREADABLE` line means the workbook paths are wrong: every vendor reply
    in that pass went to review, correctly, and the fix is the two
    parameters.
-6. Leave the schedule to it; the next 12:00 UTC run is the first unattended
-   one. Phase 13 Part B's alerts watch for a failed run and for silence.
+6. Leave the schedule to it. After a morning cutover the first unattended
+   run is the 17:00 UTC intake the same day; otherwise it is the next
+   12:00 UTC one. The alerts watch both jobs for a failed run and for
+   silence (`PHB job failed - <job>`, `PHB job silent - <job>`, created by
+   the same deployment while `enableAlerts` is true). **Expect one `PHB job
+   silent` email per job if a check lands between the job's creation and
+   its first completed run**, inside the rule's hours (intake 13 to 22 UTC,
+   classifier 14 to 23 UTC): the rule asks whether a run completed in the
+   last six hours, and a job that has just been created has none. It is
+   not a failure, and the rule is quiet for six hours after it emails.
 
 **Pausing after cutover stops the pipeline.** Before cutover, pausing the
-shadow was free. After it, `enableCoLive` false and a deploy, or
-`az containerapp job stop` on a running execution, means no intake runs and
-no classifier runs: a PM's request sits in `1 - New Requests` and a vendor's
-reply sits in `_to_classify` until the next run. Nothing is lost - both
-queues are files, and the next run drains them - but nothing moves, and the
-reminder and handoff flows keep their own clocks. Say so to whoever is
-waiting on a change order.
+shadow was free. After it, a pause means no intake runs and no classifier
+runs: a PM's request sits in `1 - New Requests` and a vendor's reply sits in
+`_to_classify` until the next run. Nothing is lost - both queues are files,
+and the next run drains them - but nothing moves, and the reminder and
+handoff flows keep their own clocks. Say so to whoever is waiting on a
+change order. **`enableCoLive` false and a deployment pauses nothing**: the
+two jobs stay, on schedule. To pause, park both crons - `coLiveIntakeCron`
+and `coLiveClassifierCron` set to `0 0 1 1 *` in the parameters file, and
+the routine deployment - and take the two lines out and deploy again to
+resume (*How to pause a schedule deliberately*). To end one running
+execution and nothing else:
+
+```
+az rest --method post --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.App/jobs/<job>/executions/<execution name>/stop?api-version=2024-03-01"
+```
+
+(the path is Microsoft's REST reference for *Jobs - Stop Execution*, read
+on 2026-12-10; it has not been run here. `az containerapp job stop -n <job>
+-g <resource group> --job-execution-name <execution name>` is the same
+thing where the extension loads.)
 
 **Rolling back** (`docs/PHASE-14.md` 4.1 and 4.2; the laptop stays as it was
 for a month after cutover) is its own section, written for someone who has
 never seen this project: *Rolling the change-order engine back to the
-laptop*, below. In one line: the Azure jobs off (`enableCoLive` false, deploy,
-no execution still running), then the laptop's two tasks on - never both.
+laptop*, below. In one line: no execution still running, the two Azure jobs
+**deleted by hand** and `enableCoLive` set to false so that no later
+deployment brings them back, then the laptop's two tasks on - never both.
+
+### After cutover: deleting the shadow jobs and their rules
+
+`docs/PHASE-14.md` § 9 step 9. Done once the cutover has settled - the
+first scheduled cloud runs have landed and been read, and the owner says
+so. It is by hand because nothing else does it: `enableCoShadow` false
+stops the template managing the shadow and removes none of it. Until this
+is done the feed runs at :45 past every hour from 11 to 22 UTC on weekdays,
+against the copy, on the change-order model key, and nobody reads what it
+writes.
+
+**What goes** - five jobs and five alert rules:
+
+| Jobs (`Microsoft.App/jobs`) | Alert rules (`Microsoft.Insights/scheduledQueryRules`) |
+|---|---|
+| `<baseName>-co-shadow-feed` | `PHB job failed - <baseName>-co-shadow-feed`, `PHB job silent - <baseName>-co-shadow-feed` |
+| `<baseName>-co-shadow-collect` | `PHB job failed - <baseName>-co-shadow-collect`, `PHB job silent - <baseName>-co-shadow-collect` |
+| `<baseName>-co-classify` (the Part D job, Manual) | `PHB job failed - <baseName>-co-classify` |
+| `<baseName>-co-readerprobe`, `<baseName>-co-trackerread` (started by hand on 2026-11-30, Manual, never in the template) | none |
+
+**What stays:** the copy itself (deleted on 2027-01-15, the date in its
+README), the two live jobs and their four rules, and every other job.
+
+1. `enableCoShadow` reads `false` in the parameters file. If it reads
+   `true`, the next template deployment recreates everything deleted here.
+2. No shadow execution is running. Not at :45 to :50 past the hour, and
+   not at 16:00, 21:00 or 23:00 UTC; or read it, for the feed and for the
+   collector:
+
+   ```
+   az rest --method get --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.App/jobs/<baseName>-co-shadow-feed/executions?api-version=2024-03-01" --query "value[0:3].{name:name,status:properties.status,start:properties.startTime}" -o table
+   ```
+
+   *What you should see:* no row whose status is `Running`.
+3. The jobs, one command each, five times:
+
+   ```
+   az resource delete -g <resource group> -n <baseName>-co-shadow-feed --resource-type Microsoft.App/jobs
+   ```
+
+   *What you should see:* the command returns with no output. Then
+   `az resource list -g <resource group> --resource-type Microsoft.App/jobs --query "[].name" -o tsv`
+   lists none of the five names and still lists `<baseName>-co-intake-scrub`
+   and `<baseName>-co-resp-classifier`.
+4. The rules, one command each, five times. The name is quoted because it
+   has spaces:
+
+   ```
+   az resource delete -g <resource group> -n "PHB job failed - <baseName>-co-shadow-feed" --resource-type Microsoft.Insights/scheduledQueryRules
+   ```
+
+   *What you should see:* no output, and
+   `az resource list -g <resource group> --resource-type Microsoft.Insights/scheduledQueryRules --query "[].name" -o tsv`
+   lists no rule naming a shadow job. Between steps 3 and 4 a `PHB job
+   silent` rule for a job that no longer exists can email once; that is the
+   rule working, and step 4 ends it.
+5. Write the date in `docs/PHASE-14.md` § 7.
+
+The two `az resource list` forms and the addressing of a job and of a rule
+by these names and types were run read-only on 2026-12-10 (`az resource
+show`). **The deletes themselves have not been run.** If a delete answers
+that the resource was not found, list again and copy the name from the
+list.
 
 ### Symptom: an intake log reads `LIVE TREE` while a laptop task is still enabled
 
 Two instances on the live tree - the one situation `docs/PHASE-14.md` 3.4
-exists to prevent. Stop the running execution (`az containerapp job stop`),
-set `enableCoLive` false and deploy, then read both sides' run reports for
-the overlap window before anything else: the lock file is best-effort and
-may not have stopped the second run, and the duplicate detection may have
-marked a real CO a duplicate.
+exists to prevent. Take one side off at once, whichever is quicker to
+reach: disable the laptop's two tasks in the Cowork app (seconds), or stop
+the running execution (the command under *Pausing after cutover*) and
+delete the two live jobs (*Rolling the change-order engine back to the
+laptop*, steps 2 to 4). **`enableCoLive` false and a deployment stops
+nothing.** Then read both sides' run reports for the overlap window before
+anything else: the lock file is best-effort and may not have stopped the
+second run, and the duplicate detection may have marked a real CO a
+duplicate.
 
 ### Symptom: `refusing to run: --live-path '…' is outside this store's root`, from a live job
 
@@ -17328,7 +17473,8 @@ a rollback and can tell you who holds the pieces below.
 - **The parameters file.** `infra/main.parameters.json` in this repository
   on the owner's machine - a gitignored file (it is not in Git; each machine
   has its own) that says how production is configured. One line in it,
-  `enableCoLive`, is the switch for the two Azure jobs.
+  `enableCoLive`, decides whether a deployment creates the two Azure jobs.
+  Turning it off does not remove them; step 4 below does.
 
 ### Before you begin
 
@@ -17338,8 +17484,8 @@ Get every one of these first. Nothing below works without all of them.
 |---|---|---|
 | **Jim Schwarz's go-ahead** | A rollback stops the Azure jobs and restarts the laptop; it is not reversible by accident but it is a change to the live process | Jim Schwarz |
 | **The laptop itself**, unlocked, signed in as its owner, with the Claude desktop app installed and signed in, and OneDrive running and showing the `AI Sandbox - Documents` folder as synced (green ticks, not clouds) | The laptop's tasks run inside that app and read that folder | The platform owner (it is their machine); if they have left, Jim Schwarz for the machine and Vitis (IT) to sign in to it |
-| **An Azure account** that can change the production resource group (the *Contributor* role on it, and the Azure CLI, `az`, installed on your own machine) | Steps 3-5 turn the jobs off from the command line | Vitis (IT) for the role; `az` is a free install from Microsoft |
-| **A checkout of this repository** (`phb-platform`) with the gitignored `infra/main.parameters.json` filled in | The deploy in step 4 runs from it; the file says how production is configured and is on the owner's machine only | The platform owner for the file (or Jim, who can get it from them); GitHub access to the `peckhannafordbriggs` organisation from whoever administers it |
+| **An Azure account** that can change the production resource group (the *Contributor* role on it, and the Azure CLI, `az`, installed on your own machine) | Steps 1, 2 and 4 read the jobs and delete them from the command line | Vitis (IT) for the role; `az` is a free install from Microsoft |
+| **A checkout of this repository** (`phb-platform`) with the gitignored `infra/main.parameters.json` filled in | Step 3 changes one line in it, so that no later deployment brings the Azure jobs back; the file says how production is configured and is on the owner's machine only | The platform owner for the file (or Jim, who can get it from them); GitHub access to the `peckhannafordbriggs` organisation from whoever administers it |
 | **The production resource-group name and subscription id** | Every `az` command below takes them; they appear in no committed file, on purpose | The platform owner or Jim; or read them yourself as a GitHub repository admin under *Settings → Secrets and variables → Actions → Variables* (`AZURE_RESOURCE_GROUP`, `AZURE_SUBSCRIPTION_ID`), or in the Azure portal |
 | **Read access to the `AI Sandbox` SharePoint site** | To look at the live tree in a browser if the laptop's copy looks wrong | Vitis (IT) |
 | **This runbook open**, and `docs/PHASE-14.md` beside it | So you can check what you see against what is written | - |
@@ -17352,34 +17498,50 @@ or `<subscription id>`, type those values.
 
 Do them in this order. Do not skip step 4.
 
+**Turning the switch off does not turn the jobs off.** Until 2026-12-10
+this page said that changing `enableCoLive` to `false` and deploying makes
+the two Azure jobs disappear. It does not. A deployment creates and updates
+what the parameters file asks for and never removes anything, so the jobs
+would have kept running on schedule. They are deleted by hand, in step 4,
+and no deployment is part of a rollback.
+
+The commands below use `az resource` and `az rest`. Both are part of the
+Azure CLI itself; nothing extra has to be installed.
+
 1. **Check that Azure is actually running the jobs now.** On your own
    machine, in a terminal:
 
    ```
    az login
-   az containerapp job list -g <resource group> --query "[].name" -o tsv
+   az resource list -g <resource group> --resource-type Microsoft.App/jobs --query "[].name" -o tsv
    ```
 
    *What you should see:* a list of job names that includes
    `phbplat-prod-co-intake-scrub` and `phbplat-prod-co-resp-classifier`.
-   If neither is there, the Azure jobs are already off: skip to step 6.
+   If neither is there, the Azure jobs are already gone: do step 3, so that
+   they do not come back, and then skip to step 5.
 
-2. **Make sure neither job is in the middle of a run.**
+2. **Make sure neither job is in the middle of a run.** Run this twice,
+   once for each of the two job names:
 
    ```
-   az containerapp job execution list -n phbplat-prod-co-intake-scrub -g <resource group> -o table
-   az containerapp job execution list -n phbplat-prod-co-resp-classifier -g <resource group> -o table
+   az rest --method get --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.App/jobs/phbplat-prod-co-intake-scrub/executions?api-version=2024-03-01" --query "value[0:5].{name:name,status:properties.status,start:properties.startTime}" -o table
    ```
 
-   *What you should see:* every row's `Status` is `Succeeded` or `Failed`.
-   If one says `Running`, wait for it to finish (a run takes a few minutes;
-   look again in five) rather than stopping it - a run stopped halfway can
-   leave a half-written tracker. Only if it has been `Running` for more than
-   30 minutes, stop it:
-   `az containerapp job stop -n <job name> -g <resource group>`.
+   *What you should see:* a short table, newest run first, in which every
+   row's `Status` is `Succeeded` or `Failed`. If one says `Running`, wait
+   for it to finish (a run takes a few minutes; look again in five) rather
+   than stopping it - a run stopped halfway can leave a half-written
+   tracker. Only if it has been `Running` for more than 30 minutes, stop
+   it, with the job's name and the `Name` from that row:
 
-3. **Turn the jobs off in the parameters file.** In your checkout of this
-   repository, open `infra/main.parameters.json`, find
+   ```
+   az rest --method post --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.App/jobs/<job name>/executions/<execution name>/stop?api-version=2024-03-01"
+   ```
+
+3. **Turn the switch off in the parameters file, so that nothing brings
+   the jobs back.** In your checkout of this repository, open
+   `infra/main.parameters.json`, find
 
    ```
    "enableCoLive": {
@@ -17389,22 +17551,44 @@ Do them in this order. Do not skip step 4.
 
    and change `true` to `false`. Change nothing else. Save the file.
 
-4. **Read the running app's image, then deploy.** This is the routine
-   deploy from `infra/README.md`; the first command is there because a deploy
-   replaces the whole web app and has to be told which image to keep.
+   This stops nothing by itself. It matters later: the next time anyone
+   deploys with this line still `true`, both jobs are created again, on
+   their schedule, beside the laptop. If the file you changed is a copy,
+   tell the platform owner (or Jim) that the file on the owner's machine
+   must read `false` as well, today.
+
+4. **Delete the two Azure jobs.**
 
    ```
-   IMAGE="$(az containerapp show -n phbplat-prod-app -g <resource group> --query properties.template.containers[0].image -o tsv)"
-   az deployment group create --subscription <subscription id> --resource-group <resource group> --template-file infra/main.bicep --parameters @infra/main.parameters.json --parameters containerImage="$IMAGE"
+   az resource delete -g <resource group> -n phbplat-prod-co-intake-scrub --resource-type Microsoft.App/jobs
+   az resource delete -g <resource group> -n phbplat-prod-co-resp-classifier --resource-type Microsoft.App/jobs
    ```
 
-   *What you should see:* the command runs for several minutes and ends with
-   a block of JSON whose `"provisioningState"` is `"Succeeded"`. Then repeat
-   the command from step 1: the two `co-` job names are **gone** from the
-   list. If they are still there, the deploy did not take the change - check
-   that you saved the file and that `enableCoLive` reads `false` - and do not
-   go on until they are gone. From this moment nothing processes change
-   orders, so do the rest today.
+   *What you should see:* each command returns with no output. Then repeat
+   the second command from step 1: the two job names are **gone** from the
+   list. If one is still there, run its delete again and read the error,
+   and do not go on until both are gone. From this moment nothing
+   processes change orders, so do the rest today.
+
+   Then delete the four alert rules that watched those two jobs, so that
+   nobody is emailed about jobs that no longer exist. The names are quoted
+   because they have spaces:
+
+   ```
+   az resource delete -g <resource group> -n "PHB job failed - phbplat-prod-co-intake-scrub" --resource-type Microsoft.Insights/scheduledQueryRules
+   az resource delete -g <resource group> -n "PHB job silent - phbplat-prod-co-intake-scrub" --resource-type Microsoft.Insights/scheduledQueryRules
+   az resource delete -g <resource group> -n "PHB job failed - phbplat-prod-co-resp-classifier" --resource-type Microsoft.Insights/scheduledQueryRules
+   az resource delete -g <resource group> -n "PHB job silent - phbplat-prod-co-resp-classifier" --resource-type Microsoft.Insights/scheduledQueryRules
+   ```
+
+   *What you should see:* no output. An answer that a rule was not found
+   is fine: it was never created. If one of these four fails for any other
+   reason, go on with step 5 anyway - the cost is an email saying a job is
+   silent - and tell the platform owner.
+
+   Deleting a job removes its list of past runs from Azure; the logs of
+   those runs stay in Log Analytics for 30 days. Bringing the jobs back is
+   under *If a step fails*, below.
 
 5. **On the laptop, look at the live folder once.** Open
    `C:\Users\<owner>\Peck Hannaford + Briggs\AI Sandbox - Documents\CO Managment Process\Change Order Intake\`
@@ -17449,21 +17633,26 @@ Do them in this order. Do not skip step 4.
   `C:\Users\<owner>\AppData\Local\Claude\logs\main.log` and look near the
   end for a line containing `Spawning new session for scheduled task
   co-intake-scrub`.
-- In Azure, `az containerapp job list` (step 1) still shows no `co-` jobs.
+- In Azure, the list from step 1 shows neither
+  `phbplat-prod-co-intake-scrub` nor `phbplat-prod-co-resp-classifier`.
 
 ### If a step fails
 
-- **Any step before step 4 fails:** nothing has changed yet. Stop and ask.
-- **Step 4 fails (the deploy errors, or the jobs will not disappear):** the
-  Azure jobs are still running the process, which is the state you started
-  in; nothing is broken. Do **not** turn the laptop's tasks on - that would be
-  both running at once. Ask the platform owner or Jim, with the error text.
+- **Any step before step 4 fails:** nothing in Azure has changed yet (step 3
+  only edits a file). Stop and ask.
+- **Step 4 fails (a delete errors, or a job will not disappear):** an Azure
+  job is still running the process. Do **not** turn the laptop's tasks on -
+  that would be both running at once. Ask the platform owner or Jim, with
+  the error text, and say which of the two jobs is still in the list: with
+  one deleted and one left, only half of the process is running.
 - **Step 6 fails (the tasks will not turn on):** the Azure jobs are off and
   nothing is processing change orders. Say so to Jim at once, so the
   estimating team knows requests are waiting; then either get the tasks
   running with help, or undo the rollback: set `enableCoLive` back to `true`
-  in the parameters file and run step 4 again, which brings the Azure jobs
-  back.
+  in the parameters file and run the routine deployment (`infra/README.md`
+  → *Deploy*), which creates both jobs and their alert rules again. That
+  deployment needs the owner's parameters file and is the owner's or Jim's
+  to arrange.
 - **The morning report does not appear:** the laptop was asleep, off, or
   the app was closed (step 7). Wake it and either wait for the next
   scheduled time or ask the owner to run the task by hand from the app.
@@ -18486,7 +18675,8 @@ To stop a scheduled job for a while, one of two:
 
 - **Park its cron.** Every scheduled job's cron is a parameter
   (`dbBackupCron`, `basCollectorCheckCron`, `basReportsSchedulerCron`,
-  `coShadowFeedCron`, `coShadowCollectCron`). Put a time that is not coming
+  `coShadowFeedCron`, `coShadowCollectCron`, and after cutover
+  `coLiveIntakeCron`, `coLiveClassifierCron`). Put a time that is not coming
   in the parameters file - `0 0 1 1 *`, midnight UTC on 1 January, is the
   one *Testing the alerts* uses - and run the routine deployment; take the
   line out and deploy again to resume. The job, its history and its rules

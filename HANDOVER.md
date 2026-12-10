@@ -683,9 +683,17 @@ corpus is about the automation; this repository's `docs/` is about the platform.
    nights in a row once and nobody was told.
 5. **Find out whether cutover has happened.** If the change-order engine still runs on a
    laptop, find out whose, and read `docs/PHASE-14.md` before touching anything near it.
-6. **Go down the table in *What still depends on the person who is leaving*** and make
+6. **If cutover has happened, make `docs/PHASE-14.md` item 1.13 your first change to the
+   change-order engine.** The engine decides that a project manager resubmitted a form by
+   hashing the whole file, and SharePoint can change a file's bytes with nobody saving it.
+   When that happens an incomplete change order is checked a second time and a second
+   resend email is drafted. Nothing sends it, and `runbook.md` has the symptom (*the laptop
+   scrubbed an incomplete CO again although nobody resubmitted it*). The fix was decided on
+   2 December 2026 and is built nowhere; on 10 December the owner decided it does not hold
+   up cutover and is the first engine task after it.
+7. **Go down the table in *What still depends on the person who is leaving*** and make
    sure each row has a new home.
-7. **Run it locally** (`DEVELOPER-SETUP.md`) and make one small change through a pull
+8. **Run it locally** (`DEVELOPER-SETUP.md`) and make one small change through a pull
    request, end to end, before you need to make one in a hurry.
 
 ---
@@ -789,6 +797,7 @@ it says what breaks if the decision is undone. `§` numbers are sections of
 | The classifier is tested code with four model judgments; any judgment may decline to a person | Part D, 29 October 2026 | Most of the task was a rule the old prompt stated outright; a model should decide only what is a judgment | § 75 |
 | Three named differences from the laptop's classifier (an internal sender is never a vendor reply; one Q&A entry per commitment; `answers_note`) | 29 October 2026 | Decided by the owner during the replay, to be carried into the live prompt at cutover | `docs/phase-12-part-e-equivalence.md` |
 | The shadow run reads live with an identity that cannot write, and one STOP file halts it | Part E, plan approved 29 October 2026 | The comparison must be unable to disturb what it measures | § 76 |
+| Signing an intake by the workbook's content (`docs/PHASE-14.md` 1.13) does not hold up cutover; it is the first engine task after it | 10 December 2026 | The failure is a duplicate resend draft that nobody sends, in a rare case, and the runbook carries the symptom | `docs/PHASE-14.md` 1.13; § 10 above |
 | The shadow window's minimum length: ten laptop weekdays, cut to five, then counted differently, then cut again to end on 10 December | 29 October, 30 November, 4 December and 7 December 2026 | The read-only grant took a month, and Part C had already shown the engine equivalent. Every other exit condition was kept each time | `docs/phase-12-part-e-plan.md` § 14 onward |
 
 ### Infrastructure
