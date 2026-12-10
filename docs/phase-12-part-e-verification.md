@@ -932,17 +932,25 @@ laptop ran and not the count.
   `CCHMC 18` is a CO complete at its first scrub; the path table has no
   row for that, so no row's count moved.
 
-**2026-12-09, Wednesday, as far as 13:45 UTC. [observed]** The 11:45 and
-12:45 UTC feeds both logged `Completed`. The 12:45 run took snapshot
-`20261209-1245` at 12:50:19 UTC: 38 tracker rows, 28 intake states, the
-spec not drifted. The laptop's `run_summary.md` in the synced live tree
-is timed 13:36:07 UTC, after that snapshot. Wednesday therefore counts as
-the third day once a report of the day prints that time with no STOP and
-no new FAIL; the first is the 16:00 UTC one.
+**2026-12-09, Wednesday: day three. [observed]** Read on 2026-12-10 from
+the copy's three reports of the day, its snapshots, and the jobs' system
+log.
 
-**Owed in this section:** Wednesday's reports, and Thursday's counted day
-with its 23:00 UTC report, which is the close (*Path coverage at close*,
-below).
+| | |
+|---|---|
+| Snapshots | `20261209-1245`, taken 12:50:19 UTC by feed `phbplat-prod-co-shadow-feed-29947005`: 38 tracker rows, 28 intake states, the spec not drifted. `20261209-1745`, taken 17:50:39 UTC by feed `phbplat-prod-co-shadow-feed-29947305`: the same counts, not drifted |
+| The laptop's runs | `run_summary.md` modified 13:36:07 UTC (printed by the 16:00 UTC report) and 18:01:24 UTC (the 21:00 and 23:00 UTC reports). Each came after a snapshot of the day: forty-six minutes after the first, eleven after the second |
+| New classifier items | none. 30 items scored in all three reports, as on Tuesday |
+| The cloud path | twelve feed executions, 11:45 to 22:45 UTC, and three collector executions, 16:00, 21:00 and 23:00 UTC. Every one logged `Completed`; none failed and none is missing |
+| The reports | no STOP. The totals are Tuesday's: equivalent 203, not judged 14, more cautious 4, divergence 16, FAIL 3, STOP 0, none unstable. The FAIL rows are the three rows of the two excluded items and nothing else. Below its title and above its housekeeping lines, each of the three reports is the same text as each of Tuesday's three (compared by hash): the same replays, all EQUIVALENT, the same path table, both exercises `held` |
+
+So Wednesday counts under plan § 14b: a weekday whose snapshot preceded the
+laptop's run, with no new item. **The floor's count is three of four.**
+`WINDOW.md` prints *laptop run days seen: 6*, which is still the days the
+laptop ran and not the count.
+
+**Owed in this section:** Thursday's counted day with its 23:00 UTC
+report, which is the close (*Path coverage at close*, below).
 
 *(Week 3 and on: one section for each week the window stays open past the
 floor - a path not yet covered, a FAIL not yet explained, a count reset.)*
