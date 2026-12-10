@@ -409,10 +409,11 @@ describe("the watermark", () => {
 
 describe("the Building Automation card", () => {
   /**
-   * The card's figure is Collection Health's - the at-risk headline and the
-   * newest reading's age - and its link opens Point Explorer (2026-10-13, by
-   * decision; it opened Collection Health before). The label says where the
-   * link goes, which is the one thing a card's action must do.
+   * The card's figure is the newest reading's age, for everyone (since
+   * 2026-12-10; "points at risk" is Collection Health's alone), and its link
+   * opens Point Explorer (2026-10-13, by decision; it opened Collection
+   * Health before). The label says where the link goes, which is the one
+   * thing a card's action must do.
    */
   it("opens Point Explorer, and says so", async () => {
     await seedBasModule();

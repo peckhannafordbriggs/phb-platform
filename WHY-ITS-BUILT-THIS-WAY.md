@@ -1407,6 +1407,15 @@ dangerous rather than odd — and fails the run on either fault.
 questions the model answered with a clarifying question where the spec
 expected a number, and why that was the right answer over two buildings.
 
+**Amended 2026-12-10: the section folds, and its closed header carries the
+warnings (§ 110).** "Rendered on every result" meant always open until this
+date. By the owner's request *What was actually queried* is a dropdown,
+closed by default. What this section protects still holds, in the form that
+matters: the closed header lists, in amber, a few words for every line
+inside that is amber, so an answer with 971.8 hours of gaps does not look
+like an answer with none. What is computed, and that the model cannot
+suppress it, is unchanged.
+
 ## 53 · A long range is averaged out loud, in the building's zone, and the band is not optional
 
 **Decision.** The Point Explorer takes a custom date range — two calendar
@@ -1795,6 +1804,12 @@ cards existed to prevent, and the quiet-UI test fails on the healthy fixture.
 Rendering the Home tile from a second at-risk count, or tinting its fill,
 breaks the two tests named above.
 
+**Amended 2026-12-10 (§ 110).** The Home tile no longer leads with *No points
+at risk* / *N points at risk*; that figure is Collection Health's alone. The
+tile's figure is the newest reading's age, and its loud state is that age in
+the same maroon mark once it is over an hour old. Quiet when fine, loud when
+broken still describes it; what counts as broken on that tile changed.
+
 ---
 
 ## 59 · The Projects card's number is Collection Health's, and "nothing loaded" had to become sayable
@@ -1870,6 +1885,12 @@ people to a 404. Dropping `selectPoint` and letting a card arrive with an
 absent `point` draws the first point under a URL that never asked for it, and
 the "nothing loaded" tests fail.
 
+**Amended 2026-12-10 (§ 110).** The card has no number to hold to Collection
+Health any more: the at-risk figure left the Projects cards for everyone.
+The predicate test now asserts the opposite of its old card case - that the
+card's payload carries no risk field at all. The second half of this
+section, "nothing loaded", is unchanged.
+
 ---
 
 ## 60 · The Projects cards are filled in brand colours, and the colour is allowed to mean nothing
@@ -1922,6 +1943,11 @@ the mutation run was `decorativeCardFill(pointsAtRisk)` — fails the
 test by name. Putting the mark's colours back inline, or dropping its edge,
 fails the stylesheet-rule test. Tinting the text fails the contrast test on
 the first ink fill it is measured against.
+
+**Amended 2026-12-10 (§ 110).** The mark now holds *No new readings for …*
+where it held *N points at risk*. The fill is still creation order and
+nothing else; the mutation was re-run with the fill taken from the reading's
+age and the same two tests fail, under their new names.
 
 ---
 
@@ -5403,6 +5429,14 @@ failure with a new audience. Add a sentence that names Collection Health to a
 screen everybody opens and the sweep fails until somebody decides who it is
 for.
 
+**Amended 2026-12-10 (§ 110): the non-admin's card is everyone's card.** The
+two response shapes, `narrowDashboard` and Home's two figures are gone: a
+module admin's Projects card and Home card are now the ones this section
+gave everyone else. Collection Health is still the module admins' screen,
+enforced in the same three places, and Home's *new data gaps* line still
+follows the flag. "Never told *No points at risk*" now holds for every
+reader the simplest way: no card has such a line.
+
 ## 106 · A history that stopped at the station is its own status, hidden by the platform and never counted at risk; the evidence is what the collector recorded, and the views are not changed
 
 **Decision (2026-12-07).** Thirteen points on CEI's two air-handler
@@ -5922,3 +5956,96 @@ used). `Unit_Status_Mode`'s shape is the one recorded in this repository on
 day). The first Collection Health load after the deployment is the check:
 the query in `runbook.md` → *A point reads "Data lost", or read it every
 quiet night and no longer does*.
+
+---
+
+## 110 · "What was actually queried" folds and "points at risk" lives on Collection Health alone; each got one honest line in exchange
+
+**Decision (2026-12-10, both the owner's).** Two things earlier sections
+defended were changed on request. Neither was removed for nothing: each left
+one line behind that keeps the reason the old rule existed.
+
+**1. Analyze: the evidence section is a dropdown, closed by default.** § 52
+had it always open, because a wrong or partial answer must look different
+from a right one and the evidence is what shows the difference. A fold on
+its own breaks that: 971.8 hours of gaps behind a closed heading looks like
+a clean answer. So the closed header carries a summary.
+
+- **One fragment for each line the section prints in amber**, in amber, in
+  the section's order: *18 gaps, 971.8 hours with no readings · readings do
+  not cover the whole period · results cut off at 200 rows*. A clean
+  answer's header is the heading alone. So the two still look different
+  while closed.
+- **The figures are the section's own.** `evidenceCaveats`
+  (`app/(modules)/bas/analyze-client.ts`) reads the object the section draws
+  and does no arithmetic; it asks `gapsTone` whether the gaps row is a
+  warning, the function the section asks. The API and the stored chat turns
+  are unchanged.
+- **A real button.** A native `<button>` with `aria-expanded` and
+  `aria-controls`, the arrow the Settings rows and the Employees table use,
+  no library. The content stays in the page with the `hidden` attribute, so
+  what is inside is the same markup open or closed.
+- **Per answer, and not remembered.** The state is the component's. A
+  reload, or leaving a chat and coming back, shows every answer closed. The
+  browser keeps nothing about Analyze since § 65's amendment, and this does
+  not start again.
+- **Three things are never folded:** the answer, the *No data matched*
+  label, and *No database query was run for this answer.* Whether the
+  database was consulted is not evidence to go looking for.
+- **The summary stays when the section is open**, so the header does not
+  change under the pointer.
+
+**2. Projects and Home: no at-risk figure for anyone.** § 105 took it from
+everyone but module admins; this takes it from them too. It is on Collection
+Health, unchanged, for the people who can open that screen.
+
+- **What went with it:** `basFigure`, `narrowDashboard`, the two response
+  shapes of `/api/modules/bas/dashboard`, the per-state counts in
+  `getDashboard` (which no longer reads the health view), and the cards'
+  *history size unknown* line, which sat under the figure and was one of the
+  same counts.
+- **What it would have left behind:** a card with no loud state at all. The
+  age was printed plain however old - § 105 relied on *13.0 days* being
+  readable - and § 58's rule needs a loud half.
+- **So a stale reading is marked.** Past 60 minutes a Projects card reads
+  *No new readings for 2 h 5 min* in the maroon mark that held the at-risk
+  count, and Home's card boxes its age the same way. Sixty is the
+  collector-silent email's constant, imported and not retyped
+  (`lib/alerts/thresholds.ts`), so the card and the email cannot drift. The
+  mark is past 60, not at it.
+- **Same source as before.** The Projects age is the project's newest
+  reading; Home's is Collection Health's total. It is a reading's age, not a
+  collector pass's, so a project whose only points log on change can be
+  marked on a quiet hour. Accepted and written in the runbook: a second
+  source for the cards was not asked for, and a collector's pass times are
+  Collection Health's.
+- **The colour did not change and never followed the figure.** Creation
+  order, § 60.
+
+**What breaks if you undo it.** Each was applied, the tests run and the file
+restored on 2026-12-10; the records are in the headers of
+`tests/bas-analyze-evidence-dropdown.test.tsx` and
+`tests/bas-collection-health-admin-only.test.tsx`.
+
+- *Open the dropdown by default:* eleven tests fail. That is the decision's
+  record, not a defect; change them with it.
+- *Drop the summary from the closed header, or one fragment of it:* an
+  answer with gaps, or cut off at the row limit, looks clean until somebody
+  opens it. Eight tests fail for the line, seven for the gaps fragment, two
+  for the row limit.
+- *Fold the no-query label inside:* an answer that read nothing looks like
+  one that read the database.
+- *Mark at `>=` 60, at 120, or never:* the line tests fail from both sides,
+  on Projects and on Home.
+- *Put "No points at risk" back on a card:* seven tests fail, and it is
+  § 105's hazard again - a calm line on a screen that no longer carries the
+  alarm.
+- *Take the fill from the reading's age:* the two colour tests fail.
+
+**Not verified.** The two screens were not opened in a real browser for this
+change; the tests draw them in jsdom and as static markup. How the summary
+wraps on a narrow window, and how the maroon mark sits on each of the six
+fills with the longer words, are the first things to look at after the
+merge. `runbook.md` → *An Analyze answer shows one line, "What was actually
+queried", and the gaps and rows are not on screen*; *A Projects card says
+"No new readings for …" in a maroon box, or the Home card's age is boxed*.

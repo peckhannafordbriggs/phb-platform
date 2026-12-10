@@ -1,58 +1,50 @@
 import { formatMinutes } from "@/app/(modules)/bas/health-client";
+import { COLLECTOR_SILENT_AFTER_MINUTES } from "@/lib/alerts/thresholds";
 import type { Figure } from "./service";
 
 /**
- * The BAS card's figure: the STATE as the headline, and how fresh the data is
- * underneath.
+ * What Home's Building Automation card and a Projects card say about
+ * collection: HOW OLD THE NEWEST READING IS, and nothing about risk.
  *
- * "No points at risk" or "3 points at risk" is the number this module exists
- * to answer, so it is the big text. It used to be the small line under a
- * headroom figure - "2.2 h headroom across 24 of 30 points, 6 not full yet" -
- * which put the detail above the verdict, and headroom belongs on Collection
- * Health where the per-point breakdown behind it is. The count is the
- * service's `pointsAtRisk`, decided by the one at-risk predicate
- * (lib/modules/bas/types.ts), so this card and the hero tile cannot disagree;
- * a point with an unknown horizon is in it, because unknown is not safe.
+ * NO "POINTS AT RISK" ON EITHER PAGE (2026-12-10). Until that day a BAS
+ * module admin's card led with "No points at risk" / "N points at risk of
+ * data loss" (`basFigure`, deleted with this change), and everyone else's
+ * carried the age alone. The at-risk figure was taken off Home and Projects
+ * by the owner's decision: it is Collection Health's, where the per-point
+ * breakdown behind it is, and it is shown there alone. Every BAS user now
+ * gets the card a non-admin got, and nothing in this file takes a count of
+ * anything - only an age - so it cannot word a risk.
  *
- * Above zero the figure carries `alarm`, and the card marks it red: the tile
- * may never look calmer than Collection Health does.
+ * WHAT KEEPS A CARD FROM LOOKING CALMER THAN THE SYSTEM: THE STALE MARK. A
+ * newest reading more than an hour old is marked on the card, in the app's
+ * one warning style for a filled card (a maroon box around the words, never
+ * a recoloured fill). The threshold is the collector-silent alert's own
+ * number, imported, not retyped - four missed passes of a collector that
+ * syncs every fifteen minutes - so the card and the email agree about when
+ * quiet has become silence.
  *
- * The small line is the age of the newest reading, from the same total the
- * "Since newest reading" tile shows. `null` there means no readings at all,
- * which is said as such and never as a healthy zero.
- *
- * Its own module, with no import of the auth chain, so
- * tests/bas-quiet-ui.test.tsx can drive it at zero and at one and read the
- * rendered text without a session.
+ * Its own module, with no import of the auth chain, so a test can drive it
+ * and read the rendered text without a session.
  */
-export function basFigure(totals: {
-  pointsAtRisk: number;
-  minutesSinceNewestReading: number | null;
-}): Figure {
-  const atRisk = totals.pointsAtRisk;
-  const status = newestReadingStatus(totals.minutesSinceNewestReading);
 
-  if (atRisk === 0) {
-    return { state: "none", value: "No points at risk", status };
-  }
-  return {
-    state: "ok",
-    // "of data loss" (2026-11-20): the figure counts a real roll risk only,
-    // since the history-size-unknown points left it for a muted line of
-    // their own, and the words say which question the number answers.
-    value: atRisk === 1 ? "1 point at risk of data loss" : `${atRisk} points at risk of data loss`,
-    status,
-    alarm: true,
-  };
+/** Minutes after which the newest reading is marked as stale. The alert's number. */
+export const NEWEST_READING_STALE_AFTER_MINUTES = COLLECTOR_SILENT_AFTER_MINUTES;
+
+/**
+ * Past the line, and only past it: exactly sixty minutes is not stale. No
+ * readings at all (`null`) is not "stale" either - it is said in its own
+ * words, "No readings yet", and never dressed as an old reading.
+ */
+export function newestReadingIsStale(minutesSinceNewestReading: number | null): boolean {
+  return (
+    minutesSinceNewestReading !== null &&
+    minutesSinceNewestReading > NEWEST_READING_STALE_AFTER_MINUTES
+  );
 }
 
 /**
- * The small line on its own: how old the newest reading is.
- *
- * Split out (2026-12-07) because a Projects card for a BAS user who is not a
- * module admin shows this line and no figure above it, and the two cards must
- * say it in the same words. `basFigure` calls this; nothing about the Home
- * tile or the admin's card changed.
+ * A Projects card's one line about collection while the reading is fresh:
+ * "newest reading 4 min ago", or "No readings yet".
  */
 export function newestReadingStatus(minutesSinceNewestReading: number | null): string {
   return minutesSinceNewestReading === null
@@ -61,18 +53,24 @@ export function newestReadingStatus(minutesSinceNewestReading: number | null): s
 }
 
 /**
- * The Home card's figure for a BAS user who is NOT a module admin
- * (2026-12-07): how old the newest reading is, and nothing about risk.
+ * The same line once the reading is stale, for the mark: "No new readings
+ * for 2 h 5 min", "No new readings for 13.0 days". The age in plain words,
+ * from the same number and the same formatter as the fresh line.
+ */
+export function staleReadingWarning(minutesSinceNewestReading: number): string {
+  return `No new readings for ${formatMinutes(minutesSinceNewestReading)}`;
+}
+
+/**
+ * The Home card's figure, for every BAS user: the age itself as the
+ * headline - "4 min" over "since the newest reading", the name Collection
+ * Health's own tile gives the same number - so a building that stopped
+ * reporting reads "13.0 days" in the card's largest type.
  *
- * It takes the age and nothing else, so it cannot say anything about risk:
- * there is no count in its arguments to word. The headline is the age itself -
- * "4 min" over "since the newest reading", the name Collection Health's own
- * tile gives the same number - so a building that stopped reporting reads
- * "13.0 days" in the card's largest type. That is what keeps the rule that a
- * card may never look calmer than the screen behind it: the card makes no
- * health claim at all, and the one fact it states is the one a stale building
- * cannot hide. It never says "No points at risk" - a reader who cannot open
- * Collection Health could not check it.
+ * Past the stale line the figure carries `alarm`, and the card boxes the
+ * age in maroon (FigureBlock). It never says "No points at risk": the card
+ * makes no health claim at all, and the one fact it states is the one a
+ * stale building cannot hide.
  *
  * `null` is no readings at all, said as such and never as a healthy zero.
  */
@@ -80,9 +78,10 @@ export function basFreshnessFigure(minutesSinceNewestReading: number | null): Fi
   if (minutesSinceNewestReading === null) {
     return { state: "none", value: "No readings yet", status: "Nothing has been collected so far" };
   }
-  return {
-    state: "ok",
+  const figure = {
+    state: "ok" as const,
     value: formatMinutes(minutesSinceNewestReading),
     status: "since the newest reading",
   };
+  return newestReadingIsStale(minutesSinceNewestReading) ? { ...figure, alarm: true } : figure;
 }

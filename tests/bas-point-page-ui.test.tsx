@@ -28,7 +28,6 @@ import type {
   BasDashboard,
   PointExplorer,
   PointOption,
-  RollRisk,
   SettingsStation,
   TrendPoint,
 } from "@/lib/modules/bas/types";
@@ -583,64 +582,30 @@ describe("several lines on one chart", () => {
 
 // ------------------------------------------------------------- the split
 
-const risks = (partial: Partial<Record<RollRisk, number>>): Record<RollRisk, number> => ({
-  ok: 0,
-  at_risk: 0,
-  data_lost: 0,
-  short_horizon: 0,
-  buffer_not_full: 0,
-  roll_horizon_unknown: 0,
-  never_collected: 0,
-  stopped_at_station: 0,
-  empty_at_station: 0,
-  ...partial,
-});
-
-const dashboard = (health: BasDashboard["projects"][number]["health"]): BasDashboard => ({
+const dashboard = (minutesAgo: number | null): BasDashboard => ({
   observedAt: new Date(TO).toISOString(),
-  projects: [{ projectId: "7", name: "CEI", orgName: "PH+B", buildings: 1, stations: 1, health }],
+  projects: [{ projectId: "7", name: "CEI", orgName: "PH+B", buildings: 1, stations: 1, newestReading: { minutesAgo } }],
   projectsInDatabase: 1,
 });
 
-describe("the Projects card splits a real risk from an unknown history size", () => {
-  it("reads calm with 334 unknown: no mark, and the muted line beside it", () => {
-    const html = renderToStaticMarkup(
-      createElement(DashboardCards, {
-        data: dashboard({ activePoints: 334, pointsAtRisk: 0, pointsHistoryUnknown: 334, riskCounts: risks({ roll_horizon_unknown: 334 }), minutesSinceNewestReading: 12 }),
-      }),
-    );
-    expect(html).toContain("No points at risk");
-    expect(html).not.toContain("bas-dashboard-alarm");
-    expect(html).toContain("334 points: history size unknown");
-    // A non-admin gets the words, not a link Settings would answer 404.
-    expect(html).not.toContain('href="/bas/settings?history=unknown"');
-    // The whole card is still the project's link.
-    expect(html).toContain('href="/bas/points?project=7&amp;point=none"');
-  });
-
-  it("links a module admin to Settings, filtered to those points", () => {
-    const html = renderToStaticMarkup(
-      createElement(DashboardCards, {
-        canAdminister: true,
-        data: dashboard({ activePoints: 334, pointsAtRisk: 0, pointsHistoryUnknown: 334, riskCounts: risks({ roll_horizon_unknown: 334 }), minutesSinceNewestReading: 12 }),
-      }),
-    );
-    expect(html).toContain('href="/bas/settings?history=unknown"');
-    // No link inside a link: the card's own link is an overlay beside it.
-    const dom = document.createElement("div");
-    dom.innerHTML = html;
-    expect(dom.querySelectorAll("a")).toHaveLength(2);
-    expect(dom.querySelector("a a")).toBeNull();
-  });
-
-  it("marks a measured risk in the alert colour, with the unknown line beside it and not in it", () => {
-    const html = renderToStaticMarkup(
-      createElement(DashboardCards, {
-        data: dashboard({ activePoints: 334, pointsAtRisk: 3, pointsHistoryUnknown: 7, riskCounts: risks({ short_horizon: 3, roll_horizon_unknown: 7, ok: 324 }), minutesSinceNewestReading: 12 }),
-      }),
-    );
-    expect(/data-testid="bas-dashboard-alarm"[^>]*>([^<]*)</.exec(html)?.[1]).toBe("3 points at risk of data loss");
-    expect(html).toContain("7 points: history size unknown");
+describe("the unknown-history line is Collection Health's, and no longer on a Projects card", () => {
+  it("the card carries neither the at-risk words nor the unknown line, for an admin or anyone else (2026-12-10)", () => {
+    // Until 2026-12-10 a module admin's card split a real risk ("3 points at
+    // risk of data loss", marked) from "N points: history size unknown", muted
+    // and linked to Settings. Both left the Projects page with the at-risk
+    // figure; the split is Collection Health's hero tile's, below.
+    for (const canAdminister of [true, false]) {
+      const html = renderToStaticMarkup(createElement(DashboardCards, { canAdminister, data: dashboard(12) }));
+      expect(html).toContain("newest reading 12 min ago");
+      expect(html).not.toMatch(/at risk/i);
+      expect(html).not.toContain("history size unknown");
+      expect(html).not.toContain('href="/bas/settings?history=unknown"');
+      // The whole card is still the project's link, and the only one on it.
+      const dom = document.createElement("div");
+      dom.innerHTML = html;
+      expect(dom.querySelectorAll("a")).toHaveLength(1);
+      expect(html).toContain('href="/bas/points?project=7&amp;point=none"');
+    }
   });
 
   it("says the same on Collection Health's headline tile", () => {

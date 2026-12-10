@@ -12,7 +12,6 @@ import type { Viewer } from "@/lib/authz";
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
 import { resetBasAvailabilityCache } from "@/lib/modules/bas/route-helpers";
 import { getCollectionHealth, getDashboard } from "@/lib/modules/bas/service";
-import { basFigure } from "@/lib/home/bas-figure";
 import {
   AT_RISK_ROLL_RISKS,
   atRiskCount,
@@ -93,6 +92,14 @@ import {
  * risk through one relation, lib/modules/bas/shown-risk.ts, which now only
  * renames the view's column; the source guard fails on a read of `roll_risk`
  * anywhere else, and on that relation growing a rule of its own.
+ *
+ * 2026-12-10: THE PROJECTS CARD AND THE HOME CARD LEFT THIS LIST OF
+ * SURFACES. Both showed the at-risk figure (the fifth surface, since
+ * 2026-09-30) and both lost it by the owner's decision: the figure is
+ * Collection Health's and is shown there alone. The card's own per-state SQL
+ * went with it, so there is no fifth definition left to hold - and the test
+ * that held it now holds the opposite: a card on the very fixture where
+ * Collection Health counts four at risk carries no risk figure at all.
  */
 
 const authMock = vi.mocked(auth);
@@ -484,44 +491,35 @@ describe("every surface answers from the one predicate, and they agree", () => {
     expect(reportingPoints(result.points)).toBe(5);
   });
 
-  it("the Projects card: the project's figure is Collection Health filtered to that project", async () => {
+  it("the Projects card is no longer a surface: four at risk in the project, and the card carries no risk figure", async () => {
     /**
-     * The fifth surface (2026-09-30). The card has its own SQL - per-project
-     * per-state counts - and its own opportunity to grow a private
-     * definition, which is exactly what this holds it against: the card's
-     * number must be the number Collection Health shows when filtered to the
-     * same project, and both must be the list applied to the same rows.
-     * Hidden points are in it, as everywhere - CfgLost is hidden and lost.
+     * Until 2026-12-10 the card was the fifth surface: its own per-state SQL,
+     * held here to Collection Health filtered to the same project. The figure
+     * left the Projects page that day, and the SQL with it. What is held now
+     * is that it stayed gone: on the fixture where Collection Health counts
+     * four at risk for this project, the card is its name, its counts and the
+     * age of its newest reading, and nothing with a risk in it.
      */
     const dashboard = await getDashboard(viewer);
     const card = dashboard.projects.find((p) => p.name === `${PREFIX}PROJECT`);
     expect(card).toBeDefined();
-    expect(card!.health).not.toBeNull();
 
     const filtered = await getCollectionHealth(viewer, {
       projectId: BigInt(card!.projectId),
     });
     expect(filtered.scope.filtered).toBe(true);
+    // Collection Health still answers the question, by the one list.
+    expect(filtered.totals.pointsAtRisk).toBe(EXPECTED_AT_RISK.length);
+    expect(filtered.totals.pointsAtRisk).toBe(4);
 
-    expect(card!.health!.pointsAtRisk).toBe(filtered.totals.pointsAtRisk);
-    expect(card!.health!.riskCounts).toEqual(filtered.totals.riskCounts);
-    expect(card!.health!.activePoints).toBe(filtered.totals.activePoints);
-    // By the one list, and absolutely: the four at-risk shapes, not the two
-    // not-full ones.
-    expect(card!.health!.pointsAtRisk).toBe(atRiskCount(card!.health!.riskCounts));
-    expect(card!.health!.pointsAtRisk).toBe(EXPECTED_AT_RISK.length);
-    expect(card!.health!.pointsAtRisk).toBe(4);
-    // The muted line's count is Collection Health's too, and never in the figure.
-    expect(card!.health!.pointsHistoryUnknown).toBe(filtered.totals.pointsHistoryUnknown);
-    expect(card!.health!.pointsHistoryUnknown).toBe(1);
-    // The card's own SQL reads the shown status too: the two stopped at the
-    // station are counted as that, and not as lost or never collected.
-    expect(card!.health!.riskCounts).toMatchObject({ stopped_at_station: 1, empty_at_station: 1, data_lost: 1, never_collected: 1 });
-    // And the words on the card are the Home tile's words for the same number.
-    expect(basFigure(card!.health!)).toMatchObject({
-      value: "4 points at risk of data loss",
-      alarm: true,
-    });
+    // The card: exactly these fields, so a figure added back is a failure here.
+    expect(Object.keys(card!).sort()).toEqual(
+      ["buildings", "name", "newestReading", "orgName", "projectId", "stations"],
+    );
+    expect(Object.keys(dashboard).sort()).toEqual(["observedAt", "projects", "projectsInDatabase"]);
+    expect(Object.keys(card!.newestReading!)).toEqual(["minutesAgo"]);
+    // It still has something collected, so it still says how old its data is.
+    expect(card!.newestReading).not.toBeNull();
   });
 });
 
@@ -629,19 +627,6 @@ describe("the live shape of 2026-09-18: only not-full points hidden, nothing at 
     );
     expect(computeHeadroom(result.points).unknown).toBe(0);
     expect(reportingPoints(result.points)).toBe(4);
-
-    // The Projects card, same shape: two not-full points, hidden, are not
-    // at risk. The card reads calm and carries no mark.
-    const card = (await getDashboard(viewer)).projects.find(
-      (p) => p.name === `${PREFIX}PROJECT`,
-    );
-    expect(card?.health?.pointsAtRisk).toBe(0);
-    expect(card?.health?.riskCounts.buffer_not_full).toBe(2);
-    expect(basFigure(card!.health!)).toEqual({
-      state: "none",
-      value: "No points at risk",
-      status: expect.stringMatching(/^(No readings yet|newest reading .* ago)$/),
-    });
   });
 });
 
@@ -671,14 +656,6 @@ describe("a hidden point that IS at risk is never silent", () => {
     // either number - nor do the two stopped at the station.
     expect(result.totals.hiddenPoints).toBe(5);
     expect(result.totals.pointsHistoryUnknown).toBe(1);
-
-    // The Projects card counts the hidden at-risk point too: hiding is a
-    // preference of the browsing screens and changes nothing about collection.
-    const card = (await getDashboard(viewer)).projects.find(
-      (p) => p.name === `${PREFIX}PROJECT`,
-    );
-    expect(card?.health?.pointsAtRisk).toBe(1);
-    expect(basFigure(card!.health!)).toMatchObject({ value: "1 point at risk of data loss", alarm: true });
   });
 
   it("refuses to build prose over numbers that disagree", () => {
@@ -728,6 +705,11 @@ describe("a hidden point that IS at risk is never silent", () => {
 //   P6. (same day) The card forgets one state: roll_horizon_unknown zeroed in
 //       the card's riskCounts -> 2 failures, both here: the card test (3 vs 4)
 //       and hidden-at-risk, where Unknown is the only at-risk point (0 vs 1).
+//
+//   P5 and P6 cannot be applied any more (2026-12-10): the card's at-risk
+//   figure and its per-state SQL were removed with the figure itself. They
+//   are kept above as the record of why the card was held here while it had
+//   one.
 //
 // Reproduced on the live database first, inside a rolled-back transaction,
 // with the service's SQL verbatim from origin/main and the four office points

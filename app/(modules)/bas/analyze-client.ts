@@ -292,6 +292,80 @@ export function describeTimeRange(
   return `${format(range.start)} to ${format(range.end)} (UTC as resolved by the plan)`;
 }
 
+/**
+ * The closed header's one line (2026-12-10): every caveat the evidence
+ * section holds, each as a few words, in the order the section lists them.
+ *
+ * The section under an answer is a dropdown, closed by default, and a closed
+ * section must not hide a warning. So each line the open section sets in its
+ * warning colour has a fragment here - recorded gaps, a gap check that could
+ * not be made, a period the readings do not cover, an unknown roll horizon, a
+ * point that is not collected, points with no role left out, a hidden point
+ * read, a capped result - and a section with none of them returns nothing,
+ * so the header says nothing extra.
+ *
+ * NOTHING IS WORKED OUT HERE. Every figure is one the section already
+ * receives and already prints: the gap count and hours are `provenance.gaps`,
+ * the cap is `table.rowCap`. A line that turns amber in the open section
+ * without a fragment here is the regression; tests/bas-analyze-evidence-
+ * dropdown.test.tsx walks each one.
+ */
+export function evidenceCaveats(provenance: Provenance, table: ResultTable): string[] {
+  const parts: string[] = [];
+  const plural = (n: number) => (n === 1 ? "" : "s");
+
+  if (provenance.gaps !== null) {
+    const gaps = provenance.gaps.items.length;
+    if (gaps > 0) {
+      parts.push(`${gaps} gap${plural(gaps)}, ${formatHours(provenance.gaps.totalHours)} with no readings`);
+    }
+    if (provenance.periodUndeclared) parts.push("period not stated");
+  } else if (gapsTone(provenance) === "warn") {
+    parts.push(
+      provenance.periodUndeclared
+        ? "period not stated, gaps not checked"
+        : "no time range, gaps not checked",
+    );
+  }
+
+  if (provenance.coverageShortfall !== null) {
+    parts.push("readings do not cover the whole period");
+  }
+
+  const unknownHorizon = provenance.unknownHorizon.count;
+  if (unknownHorizon > 0) {
+    parts.push(`${unknownHorizon} point${plural(unknownHorizon)} with an unknown roll horizon`);
+  }
+
+  if (provenance.scope === "declared") {
+    const notCollected = provenance.points.filter((p) => !p.collected).length;
+    if (notCollected > 0) parts.push(`${notCollected} point${plural(notCollected)} not collected`);
+  }
+
+  if (provenance.unclassifiedExcluded > 0) {
+    const n = provenance.unclassifiedExcluded;
+    parts.push(`${n} point${plural(n)} with no role left out`);
+  }
+
+  if (provenance.scope === "declared") {
+    const hidden = provenance.points.filter((p) => p.hidden === true).length;
+    if (hidden > 0) parts.push(`${hidden} hidden point${plural(hidden)} read`);
+  }
+
+  if (table.truncated) parts.push(`results cut off at ${table.rowCap} rows`);
+
+  return parts;
+}
+
+/**
+ * The same line for an answer read from an earlier answer. Its section holds
+ * one caveat and holds it every time - the Rows line, always amber - so the
+ * closed header always carries it.
+ */
+export function sourceCaveats(): string[] {
+  return ["not read again, no new figure worked out"];
+}
+
 export function formatHours(hours: number): string {
   if (hours < 1) return `${Math.round(hours * 60)} min`;
   return `${hours % 1 === 0 ? hours : hours.toFixed(1)} hours`;

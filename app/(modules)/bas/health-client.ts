@@ -37,7 +37,7 @@ import type {
   CollectionHealth,
   CollectorPass,
   Completeness,
-  DashboardPayload,
+  BasDashboard,
   PointHorizon,
   InactiveReason,
   PointExplorer,
@@ -1144,7 +1144,7 @@ export function describeHeadroom(headroom: Headroom): string {
  * ones - no at-risk figure of any kind - for everyone else. The server
  * decides which; this only carries what it was given.
  */
-export async function fetchDashboard(signal?: AbortSignal): Promise<DashboardPayload> {
+export async function fetchDashboard(signal?: AbortSignal): Promise<BasDashboard> {
   let response: Response;
   try {
     response = await fetch(`${BASE}/dashboard`, { signal, cache: "no-store" });
@@ -1154,7 +1154,7 @@ export async function fetchDashboard(signal?: AbortSignal): Promise<DashboardPay
   }
 
   const payload = (await response.json().catch(() => null)) as
-    | { data?: DashboardPayload; error?: { code?: string; message?: string } }
+    | { data?: BasDashboard; error?: { code?: string; message?: string } }
     | null;
 
   if (!response.ok || payload?.error !== undefined) {

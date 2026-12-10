@@ -632,16 +632,19 @@ body {
 }
 
 /*
-  The at-risk mark on a filled card: the Home tile's maroon box, with an edge.
+  The warning mark on a filled card: the Home tile's maroon box, with an edge.
+  Since 2026-12-10 it boxes a Projects card's stale-reading line ("No new
+  readings for 2 h 5 min"); until then it boxed the at-risk figure, which
+  left the Projects page that day.
 
   Maroon against every fill in DECORATIVE_CARD_FILLS (lib/module-accent.ts)
   measures under 2:1, and against purple 1.03 - the box would vanish into the
   card. So the mark does not rely on its colour to be seen. Its edge is white,
   which clears 3:1 against every fill by a wide margin (the fills are chosen
   so that WHITE TEXT clears 4.5), and its words are white on maroon, 9.36. A
-  colour-blind reader tells a healthy card from an at-risk one by the boxed
-  words "N points at risk" against the unboxed "No points at risk", never by
-  hue. Plain rgb/hex, no color-mix, for the reason given on ::after above.
+  colour-blind reader tells a current card from a stale one by the boxed
+  words "No new readings for ..." against the unboxed "newest reading ...
+  ago", never by hue. Plain rgb/hex, no color-mix, for the reason given on ::after above.
 */
 .card--filled .card-mark {
   display: inline-block;
