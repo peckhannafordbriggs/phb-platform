@@ -13,7 +13,7 @@ import { DECORATIVE_CARD_FILLS, decorativeCardFill } from "@/lib/module-accent";
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
 import { resetBasAvailabilityCache } from "@/lib/modules/bas/route-helpers";
 import { getDashboard } from "@/lib/modules/bas/service";
-import type { BasDashboard, DashboardProject, RollRisk } from "@/lib/modules/bas/types";
+import type { BasDashboard, DashboardProject } from "@/lib/modules/bas/types";
 import { DashboardCards } from "@/app/(modules)/bas/dashboard";
 import { projectFills } from "@/app/(modules)/bas/project-colours";
 import {
@@ -33,21 +33,29 @@ import {
  * Three things are held here, and the third is the one that matters:
  *
  *   1. A project's fill is stable: the same across renders, the same
- *      whatever its health, assigned by creation order so a new project takes
- *      the next colour and nobody else's changes.
+ *      however old its readings are, assigned by creation order so a new
+ *      project takes the next colour and nobody else's changes.
  *   2. The palette is legible: full-white text clears AA on every fill, the
  *      mark's white edge clears 3:1 against every fill, and the mark's own
  *      words clear AA on maroon - asserted from the tokens in globals.css,
  *      not from pixels.
  *   3. Colour is never semantic: no fill is red or maroon, the fill is
  *      computed from nothing but ids, and a colour-blind reader tells a
- *      healthy card from an at-risk one by the boxed words alone.
+ *      current card from a stale one by the boxed words alone.
  *
  * MUTATION, run 2026-09-30 and restored: the component handed each card
  * `decorativeCardFill(project.health?.pointsAtRisk ?? 0)` instead of its
  * rank -> 2 failures here, "does not change with its health" and "follows
  * creation order, not display order"; 13 passed, the palette measurements
  * among them, because the palette itself was untouched.
+ *
+ * 2026-12-10: the at-risk figure left the Projects card, so there is no
+ * health for a colour to follow. The one state a card can still be in is
+ * STALE - a newest reading more than an hour old, boxed in the same mark -
+ * and the first test of the three is now held against that: a stale card
+ * keeps its fill. Re-run that day with the fill handed
+ * `decorativeCardFill(Math.round(project.newestReading?.minutesAgo ?? 0))`:
+ * the same two tests fail, under their new names.
  */
 
 const authMock = vi.mocked(auth);
@@ -102,26 +110,13 @@ const tokenName = (fill: string): string => {
 
 // ------------------------------------------------------------------ fixtures
 
-const risks = (over: Partial<Record<RollRisk, number>> = {}): Record<RollRisk, number> => ({
-  ok: 0,
-  at_risk: 0,
-  data_lost: 0,
-  buffer_not_full: 0,
-  roll_horizon_unknown: 0,
-  short_horizon: 0,
-  never_collected: 0,
-  stopped_at_station: 0,
-  empty_at_station: 0,
-  ...over,
-});
-
 const project = (over: Partial<DashboardProject>): DashboardProject => ({
   projectId: "1",
   name: "Liberty Center",
   orgName: "PH+B",
   buildings: 2,
   stations: 2,
-  health: { activePoints: 26, pointsAtRisk: 0, pointsHistoryUnknown: 0, riskCounts: risks({ ok: 26 }), minutesSinceNewestReading: 4 },
+  newestReading: { minutesAgo: 4 },
   ...over,
 });
 
@@ -258,35 +253,35 @@ describe("a project's colour", () => {
     expect(second).toEqual(first);
   });
 
-  it("does not change with its health", () => {
+  it("does not change with how old its readings are", () => {
     const calm = project({ projectId: "3" });
-    const alarmed = project({
-      projectId: "3",
-      health: { activePoints: 26, pointsAtRisk: 9, pointsHistoryUnknown: 0, riskCounts: risks({ ok: 17, data_lost: 9 }), minutesSinceNewestReading: 4 },
-    });
-    const empty = project({ projectId: "3", buildings: 0, stations: 0, health: null });
+    // Thirteen days: far past the hour, so the card is marked.
+    const stale = project({ projectId: "3", newestReading: { minutesAgo: 13 * 24 * 60 } });
+    const empty = project({ projectId: "3", buildings: 0, stations: 0, newestReading: null });
 
     const fillOf = (p: DashboardProject) => renderedFills(render(payload([p]))).get(p.name);
     expect(fillOf(calm)).toBeDefined();
-    expect(fillOf(alarmed)).toBe(fillOf(calm));
+    expect(fillOf(stale)).toBe(fillOf(calm));
     expect(fillOf(empty)).toBe(fillOf(calm));
 
-    // And the at-risk card still carries the mark, on the coloured card.
-    const html = render(payload([alarmed]));
+    // And the stale card carries the mark, on the coloured card.
+    const html = render(payload([stale]));
     expect(html).toContain('class="card-mark"');
-    expect(html).toContain("9 points at risk");
+    expect(html).toContain("No new readings for 13.0 days");
     expect(html).toContain("card--filled");
+    // The calm one does not.
+    expect(render(payload([calm]))).not.toContain("card-mark");
   });
 
   it("is computed from ids and nothing else", async () => {
-    // The mutation this guards against: `decorativeCardFill(pointsAtRisk)`,
-    // or any read of health, name or counts. The fill function is handed
+    // The mutation this guards against: a fill chosen from the reading's
+    // age, or any read of a state, a name or a count. The fill function is handed
     // only ids, so a change to its signature shows up here too.
     const source = await readFile(
       path.join(process.cwd(), "app/(modules)/bas/project-colours.ts"),
       "utf8",
     ).then((s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*/g, ""));
-    expect(source).not.toMatch(/health|pointsAtRisk|riskCounts|buildings|stations|\.name/);
+    expect(source).not.toMatch(/health|pointsAtRisk|riskCounts|newestReading|minutesAgo|buildings|stations|\.name/);
     expect(source).toContain("projectId");
   });
 

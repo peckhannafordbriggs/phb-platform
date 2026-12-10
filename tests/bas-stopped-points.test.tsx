@@ -1077,14 +1077,17 @@ describe("Collection Health and the Projects card", () => {
     expect(AT_RISK_ROLL_RISKS).not.toContain("empty_at_station");
   });
 
-  it("the Projects card's figure is the same number", async () => {
+  it("the Projects card says nothing about them: the figure is Collection Health's alone (2026-12-10)", async () => {
     await runStoppedPass();
     const card = (await getDashboard(viewer)).projects.find((p) => p.projectId === projectId.toString())!;
     const filtered = await getCollectionHealth(viewer, { projectId });
-    expect(card.health!.pointsAtRisk).toBe(5);
-    expect(card.health!.pointsAtRisk).toBe(filtered.totals.pointsAtRisk);
-    expect(card.health!.riskCounts).toEqual(filtered.totals.riskCounts);
-    expect(card.health!.riskCounts).toMatchObject({ stopped_at_station: 2, empty_at_station: 1 });
+    // Collection Health still counts them apart from the at-risk figure.
+    expect(filtered.totals.pointsAtRisk).toBe(5);
+    expect(filtered.totals.riskCounts).toMatchObject({ stopped_at_station: 2, empty_at_station: 1 });
+    // The card carries no risk state at all - not these two, not any.
+    expect(Object.keys(card).sort()).toEqual(
+      ["buildings", "name", "newestReading", "orgName", "projectId", "stations"],
+    );
   });
 });
 

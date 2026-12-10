@@ -27,7 +27,12 @@ import {
   type FlatPoint,
 } from "@/lib/modules/bas/plausibility";
 import { FigureBlock } from "@/app/(platform)/figure-block";
-import { basFigure } from "@/lib/home/bas-figure";
+import {
+  NEWEST_READING_STALE_AFTER_MINUTES,
+  basFreshnessFigure,
+  newestReadingIsStale,
+} from "@/lib/home/bas-figure";
+import { COLLECTOR_SILENT_AFTER_MINUTES } from "@/lib/alerts/thresholds";
 import type {
   CollectionHealth,
   Completeness,
@@ -42,9 +47,14 @@ import type {
  * survived the diet. Every element that was collapsed or quieted is driven
  * here into its unhealthy state, and the full wording it always had is
  * asserted on the rendered HTML - a station count mismatch, a vanished
- * point, points at risk on the Home tile. Mutating the collapse to swallow
- * the unhealthy state too (return null from FailedChecks unconditionally,
- * drop `alarm` from basFigure) fails the tests below by name.
+ * point, a stale newest reading on the Home tile. Mutating the collapse to
+ * swallow the unhealthy state too (return null from FailedChecks
+ * unconditionally, drop `alarm` from basFreshnessFigure) fails the tests
+ * below by name.
+ *
+ * 2026-12-10: the Home tile no longer leads with "points at risk" - that
+ * figure is Collection Health's alone now. Its loud state is the newest
+ * reading being more than an hour old, and that is what is driven here.
  *
  * The healthy states are asserted too, so the quiet line and the calm tile
  * are pinned as well as the loud ones.
@@ -442,62 +452,76 @@ describe("when all three checks fail there is no line at all", () => {
 
 // ------------------------------------------------------------ the Home tile
 
-describe("the Home tile leads with the state", () => {
-  it("at zero: the headline is 'No points at risk', the small line the newest reading's age, no mark", () => {
-    const figure = basFigure({ pointsAtRisk: 0, minutesSinceNewestReading: 2 });
+describe("the Home tile leads with the newest reading's age, and is marked once it is stale", () => {
+  const html = (minutes: number | null) =>
+    renderToStaticMarkup(createElement(FigureBlock, { figure: basFreshnessFigure(minutes) }));
+
+  it("fresh: the headline is the age, the small line names it, and there is no mark", () => {
+    const figure = basFreshnessFigure(2);
+    expect(figure).toEqual({ state: "ok", value: "2 min", status: "since the newest reading" });
+
+    expect(html(2)).toContain(">2 min<");
+    expect(html(2)).toContain("since the newest reading");
+    expect(html(2)).not.toContain("home-figure-alarm");
+    expect(html(2)).not.toContain("--phb-maroon");
+  });
+
+  it("stale: the same age, boxed in maroon", () => {
+    const figure = basFreshnessFigure(190);
     expect(figure).toEqual({
-      state: "none",
-      value: "No points at risk",
-      status: "newest reading 2 min ago",
+      state: "ok",
+      value: "3 h 10 min",
+      status: "since the newest reading",
+      alarm: true,
     });
 
-    const html = renderToStaticMarkup(createElement(FigureBlock, { figure }));
-    expect(html).toContain(">No points at risk<");
-    expect(html).toContain("newest reading 2 min ago");
-    expect(html).not.toContain("home-figure-alarm");
-    expect(html).not.toContain("--phb-maroon");
+    expect(html(190)).toContain('data-testid="home-figure-alarm"');
+    expect(html(190)).toContain(">3 h 10 min<");
+    expect(html(190)).toContain("background:var(--phb-maroon)");
+    expect(html(190)).toContain("since the newest reading");
+    // Thirteen days reads as thirteen days, in the mark.
+    expect(html(13 * 24 * 60)).toContain(">13.0 days<");
+    expect(html(13 * 24 * 60)).toContain('data-testid="home-figure-alarm"');
   });
 
-  it("at one: the headline is '1 point at risk of data loss', marked red", () => {
-    const figure = basFigure({ pointsAtRisk: 1, minutesSinceNewestReading: 2 });
-    expect(figure).toMatchObject({ state: "ok", value: "1 point at risk of data loss", alarm: true });
+  it("is marked past 60 minutes and not before - the collector-silent alert's own number", () => {
+    expect(NEWEST_READING_STALE_AFTER_MINUTES).toBe(60);
+    expect(NEWEST_READING_STALE_AFTER_MINUTES).toBe(COLLECTOR_SILENT_AFTER_MINUTES);
 
-    const html = renderToStaticMarkup(createElement(FigureBlock, { figure }));
-    expect(html).toContain('data-testid="home-figure-alarm"');
-    expect(html).toContain(">1 point at risk of data loss<");
-    expect(html).toContain("background:var(--phb-maroon)");
-    expect(html).toContain("newest reading 2 min ago");
-  });
-
-  it("at three: '3 points at risk of data loss', and the same mark", () => {
-    const html = renderToStaticMarkup(
-      createElement(FigureBlock, {
-        figure: basFigure({ pointsAtRisk: 3, minutesSinceNewestReading: 190 }),
-      }),
-    );
-    expect(html).toContain(">3 points at risk of data loss<");
-    expect(html).toContain('data-testid="home-figure-alarm"');
-    expect(html).toContain("newest reading 3 h 10 min ago");
-  });
-
-  it("is marked exactly when the count is above zero - the tile never looks calmer than the screen", () => {
-    for (let atRisk = 0; atRisk <= 5; atRisk += 1) {
-      const figure = basFigure({ pointsAtRisk: atRisk, minutesSinceNewestReading: 1 });
-      const marked = figure.state === "ok" && figure.alarm === true;
-      expect(marked).toBe(atRisk > 0);
+    const marked = (minutes: number | null) => {
+      const figure = basFreshnessFigure(minutes);
+      return figure.state === "ok" && figure.alarm === true;
+    };
+    for (const minutes of [0, 0.5, 15, 59, 59.9, 60]) {
+      expect(marked(minutes), `${minutes} min`).toBe(false);
+      expect(newestReadingIsStale(minutes), `${minutes} min`).toBe(false);
+    }
+    for (const minutes of [60.1, 61, 120, 2880, 20_000]) {
+      expect(marked(minutes), `${minutes} min`).toBe(true);
+      expect(newestReadingIsStale(minutes), `${minutes} min`).toBe(true);
     }
   });
 
-  it("never carries headroom or 'not full yet' - those belong to Collection Health", () => {
-    const figure = basFigure({ pointsAtRisk: 0, minutesSinceNewestReading: 2 });
-    const text = `${figure.state === "unavailable" ? "" : figure.value} ${figure.status}`;
-    expect(text).not.toMatch(/headroom/i);
-    expect(text).not.toMatch(/not full/i);
+  it("says nothing about risk, headroom or 'not full yet' at any age - those belong to Collection Health", () => {
+    for (const minutes of [null, 0, 2, 59, 61, 190, 20_000]) {
+      const figure = basFreshnessFigure(minutes);
+      const text = `${figure.state === "unavailable" ? "" : figure.value} ${figure.status}`;
+      expect(text).not.toMatch(/risk/i);
+      expect(text).not.toMatch(/headroom/i);
+      expect(text).not.toMatch(/not full/i);
+      expect(html(minutes)).not.toMatch(/at risk/i);
+    }
   });
 
-  it("says 'No readings yet' for a database with none, never an age of zero", () => {
-    const figure = basFigure({ pointsAtRisk: 0, minutesSinceNewestReading: null });
-    expect(figure.status).toBe("No readings yet");
+  it("says 'No readings yet' for a database with none, never an age of zero, and never the mark", () => {
+    const figure = basFreshnessFigure(null);
+    expect(figure).toEqual({
+      state: "none",
+      value: "No readings yet",
+      status: "Nothing has been collected so far",
+    });
+    expect(newestReadingIsStale(null)).toBe(false);
+    expect(html(null)).not.toContain("home-figure-alarm");
   });
 });
 

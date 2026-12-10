@@ -6909,9 +6909,10 @@ and module header already. The semantic tones are teal / orange / maroon —
 anywhere in this platform.
 
 That only holds while **the fill of these cards never carries a semantic
-tone**. State on a Home card is said in words ("3 points at risk"), and a
+tone**. State on a Home card is said in words, and a
 fault is marked in maroon *on* the fill — a box around the headline
-(`app/(platform)/figure-block.tsx`, the `alarm` mark) — never by recolouring
+(`app/(platform)/figure-block.tsx`, the `alarm` mark; its one user today is
+Building Automation's newest reading being over an hour old) — never by recolouring
 the fill itself. A fill that changed with state would let the red card be read
 as an alarm; a maroon box on a cyan card reads as a mark on it. Decorative and
 semantic stay disjoint: cyan is never a state, maroon is never decoration.
@@ -12239,9 +12240,9 @@ missing*, below.)
 **Cause.** Since 2026-09-30 the module opens on **Projects**: one card
 per row of `bas_projects`, never hardcoded, about three across. Collection
 Health moved to `/bas/health` and is otherwise unchanged. That is the one deep
-link that changed; Point Explorer, Analyze and Settings kept theirs. The Home
-card and Home's *new data gaps* line link straight to `/bas/health`, because
-their words are Collection Health's.
+link that changed; Point Explorer, Analyze and Settings kept theirs. Home's
+*new data gaps* line (module admins only) links straight to `/bas/health`; the
+Home card opens Point Explorer.
 
 **The tab is called *Projects* on screen and `dashboard` in code.** The
 component is `app/(modules)/bas/dashboard.tsx`, the route is
@@ -12255,29 +12256,27 @@ means Collection Health.
 
 ### What a card says, and where its numbers come from
 
-Top to bottom: the project's name; its health line in the Home tile's exact
-words - *No points at risk*, or *N points at risk* in a maroon mark; the age
-of the project's newest reading; and *N buildings · N JACEs*.
+Top to bottom: the project's name; the age of the project's newest reading -
+*newest reading 4 min ago*; and *N buildings · N JACEs*. **The card is the
+same for every Building Automation user, module admins included.**
 
-That is a module admin's card. Since 2026-12-07 any other BAS user's card is
-the name, the newest reading's age and the counts, with no health line: the
-server sends them a narrower answer. *A user says Collection Health is
-missing*, below, has the whole of it.
+**No card says anything about points at risk (since 2026-12-10).** Until then
+a module admin's card led with *No points at risk* or *N points at risk of
+data loss*, with a muted *N points: history size unknown* line under it. By
+the owner's decision those figures are on Collection Health alone, where they
+are unchanged. `getDashboard` in `lib/modules/bas/service.ts` no longer reads
+the health view for the cards at all, and `/api/modules/bas/dashboard` sends
+one answer to everyone (from 2026-12-07 to 2026-12-10 it sent two, and
+`narrowDashboard` built the smaller one; that function is gone).
 
-**The at-risk number is Collection Health's, filtered to that project.** The
-service (`getDashboard` in `lib/modules/bas/service.ts`) counts the six
-`roll_risk` states per project over `bas_v_collection_health` on `is_active`
-alone and sums them with `atRiskCount` over `AT_RISK_ROLL_RISKS` - the one
-predicate. Hidden points are in it, as everywhere. If a card and Collection
-Health filtered to the same project ever disagree, the predicate has grown a
-second definition and `tests/bas-at-risk-predicate.test.ts` should already be
-failing; that file holds the card to the filtered screen and was mutated
-twice on 2026-09-30 to prove it can tell (the mutation record is at the
-bottom of the file).
+**The newest-reading age** is the newest `bas_readings` row among the
+project's collected points, in minutes, worded by `newestReadingStatus` in
+`lib/home/bas-figure.ts`. The clock-offset caveat applies (*A BAS station's
+clock is wrong*).
 
-**The newest-reading age** is the *Since newest reading* query scoped to the
-project, worded by `basFigure` - the same function as the Home tile, so the
-same clock-offset caveat applies (*A BAS station's clock is wrong*).
+**Once that reading is more than 60 minutes old the line changes** to *No new
+readings for 2 h 5 min* in a maroon box - *A Projects card says "No new
+readings for …" in a maroon box, or the Home card's age is boxed*, below.
 
 **The counts** are correlated subqueries with no reference to points or
 readings, and the payload carries `projectsInDatabase`, a joinless `count(*)`
@@ -12296,24 +12295,28 @@ colour without recolouring the rest (`projectFills` in
 Red and maroon are deliberately not in it: red reads as an alarm and maroon
 is the mark. A seventh project shares the first's colour.
 
-The state is in the words. *No points at risk* is plain; *N points at risk*
-sits in a maroon box with a white edge (`.card--filled .card-mark` in
-`app/globals.css`). The edge exists because maroon against these fills
-measures under 2:1 — on purple, 1.03 — so the box would otherwise vanish
-into the card. A colour-blind reader tells the two apart by the box and the
+**The colour has never followed the at-risk figure and does not follow the
+age of the readings either** - before 2026-12-10 and after, it is creation
+order and nothing else. The one state a card can show is in the words:
+*newest reading 4 min ago* is plain; *No new readings for 2 h 5 min* sits in a
+maroon box with a white edge (`.card--filled .card-mark` in
+`app/globals.css`), the box that held *N points at risk* until 2026-12-10.
+The edge exists because maroon against these fills measures under 2:1 — on
+purple, 1.03 — so the box would otherwise vanish into the card. A
+colour-blind reader tells a current card from a stale one by the box and the
 wording, not by hue. If two cards ever swap colours after a project is
 deleted, that is the creation-order rule doing what it says, not a fault.
 
-### A card shows counts and no health line
+### A card shows counts and no newest-reading line
 
-**Symptom.** A card reads, say, *1 building · 1 JACE* and nothing about
-points at risk or a newest reading.
+**Symptom.** A card reads, say, *1 building · 1 JACE* and nothing about a
+newest reading.
 
-**Cause.** The project has no active point: no JACE yet, or a JACE that has
-not been discovered. *No points at risk* over zero points would be a verdict
-about nothing, so the line is absent rather than invented. It appears the
-moment one active point exists; with no readings yet it reads *No readings
-yet*, never a healthy zero.
+**Cause.** The project has no collected point: no JACE yet, or a JACE that has
+not been discovered. An age over zero points would be a statement about
+nothing, so the line is absent rather than invented. It appears the moment
+one collected point exists; with no readings yet it reads *No readings yet*,
+never an age of zero and never the maroon box.
 
 ### A card is not clickable
 
@@ -12345,6 +12348,54 @@ Projects tab and a middle-click opens a tab.
 
 ---
 
+## A Projects card says "No new readings for …" in a maroon box, or the Home card's age is boxed
+
+**Symptom.** A Projects card that normally reads *newest reading 4 min ago*
+reads *No new readings for 2 h 5 min* in a maroon box with a white edge. On
+Home, the *Building Automation* card's big figure - the age, *2 h 5 min* - is
+in a maroon box over *since the newest reading*. Both since 2026-12-10;
+before that the same ages were printed plain, however old.
+
+**Cause.** The newest reading the platform holds is more than **60 minutes**
+old - for that project on a Projects card, for all the reader's buildings on
+Home. Sixty is the collector-silent email's number
+(`COLLECTOR_SILENT_AFTER_MINUTES` in `lib/alerts/thresholds.ts`); the cards
+import it as `NEWEST_READING_STALE_AFTER_MINUTES` in `lib/home/bas-figure.ts`,
+so there is one number to change. The mark is **past** 60, not at 60. The
+collector polls every 15 minutes, so a healthy age is well under half an
+hour.
+
+It is the age of a **reading**, not of a collector pass - the same number the
+cards showed before, now marked. So two things other than a stopped
+collector can show it:
+
+- a project whose only collected points log on change, on a day nothing
+  changed for an hour. The collector is fine and the mark is a false alarm;
+- a station that is unreachable or whose histories have stopped, while the
+  collector itself is running and other projects' cards are fresh.
+
+**Fix.**
+
+1. **A module admin** opens Collection Health. A warning above everything
+   says whether any collector pass has completed in two poll intervals; if it
+   has not, the collector is down - *You received a collector silent email*
+   and *The collector stops on "permission denied" for a bas_\* table or
+   sequence* are the two entries to work from.
+2. **If the collector is running and one project is marked**, filter
+   Collection Health to that project: the *Stations* panel shows each
+   station's own last pass and the runs table shows what failed.
+3. **Anyone else** tells a Building Automation module admin; the card is all
+   they are shown.
+
+The mark clears by itself on the first page load after a newer reading is
+held. There is nothing to reset. A project with no collected point shows no
+reading line at all, and *No readings yet* is never marked.
+
+`WHY-ITS-BUILT-THIS-WAY.md` § 110; `tests/bas-collection-health-admin-only.test.tsx`
+(sections 4 and 7) holds the line from both sides.
+
+---
+
 ## A user says Collection Health is missing
 
 **Symptom.** Any of these, from a person who has Building Automation access:
@@ -12353,16 +12404,15 @@ Projects tab and a middle-click opens a tab.
   Explorer · Analyze · Reports*, and no *Settings* either;
 - a bookmark, or a link somebody sent, to `/bas/health` shows the platform's
   *not found* page;
-- their Projects cards show the project's name, *newest reading N ago* and
-  the building and JACE counts, and no *No points at risk* / *N points at
-  risk of data loss* line, while a colleague's cards have one;
 - on Point Explorer an empty chart ends *…or ask a Building Automation module
   admin* where a colleague reads *…or check Collection Health*;
-- on Home their *Building Automation* card reads an age - *5 min* over *since
-  the newest reading* - where a colleague's reads *No points at risk* or *N
-  points at risk of data loss* in a maroon box, and they have no *N new data
-  gaps recorded in Building Automation* line under *Since you were last
-  here*.
+- on Home they have no *N new data gaps recorded in Building Automation*
+  line under *Since you were last here*, where a colleague has one.
+
+(Until 2026-12-10 two more belonged on this list: a module admin's Projects
+cards and Home card carried *No points at risk* / *N points at risk of data
+loss* and everyone else's did not. Nobody's do now - *What a card says, and
+where its numbers come from*, above.)
 
 **Cause.** Not a fault. Since 2026-12-07 Collection Health is for **Building
 Automation module admins only**. It is an operator's screen - collector runs,
@@ -12380,10 +12430,11 @@ Three things enforce it, and only the first is cosmetic:
 | The page | `requireModuleAdmin` in `app/(modules)/bas/health/page.tsx` | the same 404 as on `/bas/settings` |
 | The data | `withBasSettings` on `/api/modules/bas/collection-health` | 404, before the query string is read |
 
-Two other screens showed the same findings and follow the same flag, each
-decided on the server so that nothing is sent and then hidden: the Projects
-cards (`narrowDashboard`, chosen in `app/api/modules/bas/dashboard/route.ts`)
-and Home (`getHomeData` in `lib/home/service.ts`).
+One thing outside the module still follows the same flag, decided on the
+server so that nothing is sent and then hidden: Home's *new data gaps* line
+(`getHomeData` in `lib/home/service.ts`). The Projects cards and the Home
+card followed it from 2026-12-07 to 2026-12-10 and no longer need to: since
+2026-12-10 neither shows an at-risk figure to anyone.
 
 **Fix, if the person should have it.** *Admin → Employees*, expand the
 person's row, and under *Building Automation* turn on **Module admin:
@@ -12414,8 +12465,8 @@ can still tell, and this is what to point them at:
 
 | Question | Where a non-admin reads it |
 |---|---|
-| Is this project's data arriving? | The Projects card: *newest reading N ago*. A collector that has stopped shows as an age that keeps growing - *newest reading 13.0 days ago* - on every card |
-| Is anything arriving at all? | Home → the *Building Automation* card: the age of the newest reading across their buildings, as the card's big figure - *5 min*, or *13.0 days* when collection has stopped. *No readings yet* means the database holds none |
+| Is this project's data arriving? | The Projects card: *newest reading N ago*. Once that is over an hour old the card says so in a maroon box - *No new readings for 13.0 days* - on every card of a collector that has stopped |
+| Is anything arriving at all? | Home → the *Building Automation* card: the age of the newest reading across their buildings, as the card's big figure - *5 min*, or *13.0 days* in a maroon box when collection has stopped. *No readings yet* means the database holds none |
 | Is this point reporting? | Point Explorer → the *Data health* tile: how often it reports, the share of the period missing, the station's history |
 | Where are the holes in this trend? | Point Explorer: the line breaks at each one, the breaks are listed under the chart, the gaps are marked on it |
 | What did we fail to collect? | Point Explorer → the *Known data gaps* card |
@@ -12425,68 +12476,59 @@ at risk of data loss, the count whose history size is unknown, collector
 runs, newly recorded gaps as a count, and the three checks. A report's *Data Health* section is unchanged and still
 says what it says to whoever can read the report.
 
-**"The admin's card says 2 points at risk and mine says nothing."** By
-design, and the two are not disagreeing: the server sends a non-admin a
-narrower answer (`narrowDashboard` in `lib/modules/bas/service.ts`, chosen in
-`app/api/modules/bas/dashboard/route.ts`), with no at-risk figure in it at
-all. The page does not hide a figure it was sent. A non-admin's card never
-says *No points at risk* either - a card that showed the calm line and
-dropped only the alarm would read as "fine" exactly when it is not.
+**"My Projects card used to say *No points at risk* and no longer does."**
+Since 2026-12-10 no card does, a module admin's included. The figure is on
+Collection Health (`/bas/health`), unchanged. A card makes no health claim in
+either direction: it states the newest reading's age and marks it once it is
+over an hour old.
 
 **If a module admin is refused.** Check the grant row with the query above;
 the flag is read from the database on every request, so a stale session is
 not the cause. Then check the module row: a module whose `modules.status` is
 `hidden` answers everybody 404, admins included.
 
-**Home, for the same two kinds of reader (decided 2026-12-07).** Home is
-outside the Building Automation module and showed two of Collection Health's
-findings to every BAS user. Both now follow the flag, in
-`lib/home/service.ts`:
+**Home, for the same two kinds of reader.** Home is outside the Building
+Automation module. Its card is the same for both since 2026-12-10; its gaps
+line still follows the flag (decided 2026-12-07), in `lib/home/service.ts`:
 
 | On Home | A module admin | Anyone else with Building Automation |
 |---|---|---|
-| The *Building Automation* card | *No points at risk*, or *N points at risk of data loss* in a maroon box, over *newest reading N ago* - as before | The newest reading's age as the figure (*5 min*) over *since the newest reading*. Nothing about risk, in either direction |
-| *N new data gaps recorded in Building Automation*, under *Since you were last here* | Shown, linked to `/bas/health` - as before | Not built for them: not on the page and not in the data, so there is no link to a page they cannot open |
+| The *Building Automation* card | The newest reading's age as the figure (*5 min*) over *since the newest reading*, boxed in maroon once it is over an hour old. Nothing about risk, in either direction | The same card |
+| *N new data gaps recorded in Building Automation*, under *Since you were last here* | Shown, linked to `/bas/health` | Not built for them: not on the page and not in the data, so there is no link to a page they cannot open |
 
-The card opens Point Explorer for both. **"My Home card shows a time and my
-colleague's shows points at risk"** is this, and the two are not disagreeing.
-**"The gaps line disappeared from my Home"** is this too if the person is not
-a module admin; the gaps for a point are on Point Explorer's *Known data
-gaps* card. If a module admin's Home shows the age-only card, check the
-grant row with the query above - Home reads the flag from the database on
-every load.
+The card opens Point Explorer for both. **"My Home card used to say *No
+points at risk* and now shows a time"** is the 2026-12-10 change, for a
+module admin; everyone else's card has been the age since 2026-12-07. **"The
+gaps line disappeared from my Home"** is the flag if the person is not a
+module admin; the gaps for a point are on Point Explorer's *Known data gaps*
+card. If a module admin's Home has no gaps line when gaps were recorded,
+check the grant row with the query above - Home reads the flag from the
+database on every load.
 
-`WHY-ITS-BUILT-THIS-WAY.md` § 105; `tests/bas-collection-health-admin-only.test.tsx`.
+`WHY-ITS-BUILT-THIS-WAY.md` §§ 105 and 110; `tests/bas-collection-health-admin-only.test.tsx`.
 
 ## The Home tile says "N points at risk" in a maroon box, and Collection Health should agree
 
-**For Building Automation module admins only since 2026-12-07.** Anyone else
-with the module sees the newest reading's age on this card and no at-risk
-figure at all - *A user says Collection Health is missing* → *Home*. The rest
-of this entry is about a module admin's card.
+**It no longer says that, for anyone (2026-12-10).** The Home card's figure
+is the age of the newest reading - *5 min* over *since the newest reading* -
+and the maroon box now means that age is over an hour (*A Projects card says
+"No new readings for …" in a maroon box, or the Home card's age is boxed*).
+The at-risk count is on Collection Health only. The heading is kept so a
+search for the old words lands here.
 
-**Symptom.** The Building Automation card on Home reads *3 points at risk*
-inside a maroon box, over a small line such as *newest reading 2 min ago*.
-Before 2026-09-30 the big text was the headroom figure and the risk was the
-small line underneath; that was inverted, and headroom is now only on
-Collection Health.
+**History, for reading an old ticket.** Until 2026-09-30 the big text was the
+headroom figure. From then the card read *No points at risk*, or *N points at
+risk* (*of data loss*, from 2026-11-20) in the maroon box, over *newest
+reading N ago* - `totals.pointsAtRisk` from the same service call Collection
+Health makes. From 2026-12-07 only a module admin's card did; from 2026-12-10
+nobody's does. The function that worded it, `basFigure`, is deleted.
 
-**Cause.** The count is `totals.pointsAtRisk` from the same service call
-Collection Health makes, decided by the one at-risk predicate
-(`lib/modules/bas/types.ts`), so the card and the hero tile cannot disagree.
-Since 2026-11-20 the words are *N points at risk of data loss* and a point
-whose history size is unknown is **not** in it - it is the muted line beside
-it (*A Projects card or Collection Health says "N points: history size
-unknown"*); a horizon under four polls is (*Short history*). The maroon is a
-mark *on* the identity-cyan fill, never a change to the fill; see *The red
-Change Orders card looks like an alarm*. The small line is the age of the
-newest reading, the same number as the *Since newest reading* tile; *No
-readings yet* means the database holds none, and is never shown as an age of
-zero.
-
-**If the tile and Collection Health disagree**, one of them has grown a second
-definition of at-risk. `tests/bas-at-risk-predicate.test.ts` and
-`tests/bas-quiet-ui.test.tsx` between them pin both surfaces to the one list.
+**What is still true.** The card's age is `totals.minutesSinceNewestReading`
+from that same service call, so it is the number on Collection Health's
+*Since newest reading* tile; *No readings yet* means the database holds none
+and is never shown as an age of zero. The maroon is a mark *on* the
+identity-cyan fill, never a change to the fill; see *The red Change Orders
+card looks like an alarm*.
 
 ---
 
@@ -12968,8 +13010,12 @@ trigger.
 
 ## A Projects card or Collection Health says "N points: history size unknown"
 
+**Since 2026-12-10 the line is on Collection Health only.** The Projects cards
+carried it for module admins until then; it left with the at-risk figure it
+sat under. The heading is kept so a search for the old words lands here.
+
 **Symptom.** Under the at-risk figure, in muted text: *334 points: history size
-unknown*. For a module admin it is a link to **Settings → Points**, filtered.
+unknown*. It is a link to **Settings → Points**, filtered.
 
 **Cause.** These points' roll horizon cannot be worked out: no full buffer has
 been seen, no interval is entered or measured to multiply a capacity by, and
@@ -14062,7 +14108,7 @@ other way is the failure that matters.
 | The filter sentence (points at risk *outside* the filter) | SQL generated from the list (`atRiskSql`), the only SQL predicate left |
 | The headroom badge's "unknown" share | a numberless point joins "unknown" if `isAtRisk`, else "not full yet" |
 | *"N of M reporting"* | `reportingPoints` = not `isAtRisk` |
-| The Home card | reads `pointsAtRisk` |
+| The Home card and the Projects cards | no longer show it (2026-12-10): the figure is Collection Health's alone |
 
 `describeHiddenRisk` says nothing when no hidden point is at risk, and if the
 hidden count ever exceeds the total it says the figures disagree rather than
@@ -14599,6 +14645,55 @@ amber, and the *Time range* row says "Not stated". It is never rendered as
 
 `npm run bas:analyze:verify` fails outright on either a declared period with
 no gap figure or a time expression with no declared period.
+
+---
+
+## An Analyze answer shows one line, "What was actually queried", and the gaps and rows are not on screen
+
+**Symptom.** Under an answer there is one line: a small arrow, *What was
+actually queried*, and sometimes amber text beside it such as *18 gaps, 971.8
+hours with no readings*. The gap list, the time range, the points and the
+rows the database returned, which were always on screen, are not.
+
+**Cause.** Not a fault. Since 2026-12-10 the section is a dropdown, **closed
+by default**, by the owner's request - on a new answer and on every earlier
+answer of a saved chat. Click the line, or Tab to it and press Enter or
+Space, and it opens; the same again closes it. What is inside is exactly what
+was there before. Each answer opens on its own, and nothing remembers it: a
+reload, or leaving the chat and coming back, shows every one closed.
+
+**The amber text is the section's warnings, in short.** Every line the open
+section prints in amber has a few words on the closed line, in the order the
+section lists them, joined by a dot. No amber text means nothing inside is
+amber.
+
+| The closed line says | The line inside it stands for |
+|---|---|
+| *18 gaps, 971.8 hours with no readings* | *Gaps in the period* - the recorded gaps inside the time range |
+| *period not stated* | the model used a time expression and declared no period (*An Analyze answer carries an amber "Coverage" row, or says "Period not stated"*) |
+| *period not stated, gaps not checked* / *no time range, gaps not checked* | readings were read and there was no period to check gaps against |
+| *readings do not cover the whole period* | the amber *Coverage* row: the figure describes fewer days than were asked about |
+| *N points with an unknown roll horizon* | the roll-horizon line |
+| *N points not collected* | a point in scope the collector is not fetching |
+| *N points with no role left out* | collected points with no role, left out of a question asked by role |
+| *N hidden points read* | the answer read a point hidden in Settings |
+| *results cut off at 200 rows* | the rows table's *Capped at 200 rows* |
+| *not read again, no new figure worked out* | an answer taken from an earlier answer's words - always present on those |
+
+Three things are **never** folded: the answer itself, the *No data matched*
+label, and *No database query was run for this answer.*
+
+**If the closed line and the open section disagree.** The line is built by
+`evidenceCaveats` in `app/(modules)/bas/analyze-client.ts` from the same
+object the section draws, with no arithmetic of its own; the counts and hours
+are the section's. `tests/bas-analyze-evidence-dropdown.test.tsx` holds each
+fragment to the line it stands for, and fails if the section gains an amber
+line the closed header does not mention.
+
+**Fix.** Nothing to fix. To have it open by default again, the state starts
+in `EvidenceDisclosure` in `app/(modules)/bas/analyze.tsx`; the tests that
+fail when it is changed are the record of the decision, so change them with
+it. `WHY-ITS-BUILT-THIS-WAY.md` § 110.
 
 ---
 

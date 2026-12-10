@@ -263,44 +263,33 @@ tabs - Projects, Point Explorer, Analyze, Reports.
 *Projects* on screen; `dashboard` in code (`dashboard.tsx`, `/api/modules/bas/dashboard`,
 `getDashboard`) — renamed on screen the day it shipped, files left alone.
 One rounded card per row of `bas_projects`, about three across, wrapping. Each
-card: the project's name, big; its health in the Home tile's words — *No points
-at risk*, or *N points at risk* in a maroon mark — over the age of its newest
-reading; and *N buildings · N JACEs*. The at-risk number is Collection Health's
-for that project: the same per-state counts over `bas_v_collection_health`,
-summed by `atRiskCount` over the one list, hidden points included.
-`tests/bas-at-risk-predicate.test.ts` holds a card to the filtered screen. A
-project with no active point shows its counts and no health line; one with no
-building is a card and not a link. Clicking a card opens Point Explorer with the
-project set and **no point loaded** (`?project=<id>&point=none`) — the person
-picks. The payload carries a joinless project count beside the cards, and the
-screen says so in red if they differ. The cards are filled in six brand
-colours by creation order — decorative only, no red, no maroon — and the
-at-risk mark carries a white edge so it reads on every fill. `runbook.md` →
-*The BAS module opens on Projects*.
+card: the project's name, big; the age of its newest reading - *newest reading
+4 min ago*; and *N buildings · N JACEs*. **The card is the same for every BAS
+user.** A project with no collected point shows its counts and no reading
+line; one with no building is a card and not a link. Clicking a card opens
+Point Explorer with the project set and **no point loaded**
+(`?project=<id>&point=none`) — the person picks. The payload carries a
+joinless project count beside the cards, and the screen says so in red if
+they differ. The cards are filled in six brand colours by creation order —
+decorative only, no red, no maroon. `runbook.md` → *The BAS module opens on
+Projects*.
 
-**That is a module admin's card. Everyone else is sent a narrower one
-(2026-12-07).** A card's at-risk figure is Collection Health's, and
-Collection Health is the module admins' screen, so `/api/modules/bas/dashboard`
-answers in two shapes and decides which on the server, with the Settings
-check (`hasModuleAdmin` after `withBas`, which together are
-`requireModuleAdmin`):
+**No card carries an at-risk figure (2026-12-10).** Until then a module
+admin's card led with *No points at risk* or *N points at risk* in a maroon
+mark, and from 2026-12-07 `/api/modules/bas/dashboard` answered in two shapes
+so that nobody else was sent it. By the owner's decision the figure is on
+Collection Health alone. The route sends one answer (`BasDashboard`: name,
+counts, `newestReading: { minutesAgo }` per project); `getDashboard` no
+longer reads the health view; `narrowDashboard`, `NarrowBasDashboard` and the
+cards' *history size unknown* line are gone.
 
-| | A module admin | Any other BAS user |
-|---|---|---|
-| Type | `BasDashboard` | `NarrowBasDashboard` |
-| Per project | name, counts, `health` (active points, points at risk, history-size-unknown, the per-state counts, newest reading's age) | name, counts, `newestReading: { minutesAgo }` |
-| Card | as above | the name, *newest reading N ago*, *N buildings · N JACEs* |
-
-The narrow response has **no `health` key and no figure that counts a risk
-state** - `narrowDashboard` (`lib/modules/bas/service.ts`) builds it field by
-field, an allowlist, so a field added to the full card later stays out of it.
-The page draws what it was sent and hides nothing; the *history size unknown*
-line goes with the figure, since it is one of the same per-state counts. A
-non-admin's card never says *No points at risk* either: the claim went, calm
-and alarmed alike, and the age stayed, in `basFigure`'s own words through
-`newestReadingStatus`. `getDashboard` is unchanged and is still what the
-at-risk tests hold to Collection Health. `runbook.md` → *A user says
-Collection Health is missing*; `WHY-ITS-BUILT-THIS-WAY.md` § 105;
+**A stale reading is marked.** Once a project's newest reading is more than
+60 minutes old the line becomes *No new readings for 2 h 5 min* in the maroon
+mark, white-edged so it reads on every fill. Sixty is the collector-silent
+alert's number, imported from `lib/alerts/thresholds.ts`
+(`NEWEST_READING_STALE_AFTER_MINUTES` in `lib/home/bas-figure.ts`).
+`runbook.md` → *A Projects card says "No new readings for …" in a maroon box,
+or the Home card's age is boxed*; `WHY-ITS-BUILT-THIS-WAY.md` §§ 105 and 110;
 `tests/bas-collection-health-admin-only.test.tsx`.
 
 ### Collection Health — `/bas/health`
@@ -312,11 +301,11 @@ the screen fetches, `/api/modules/bas/collection-health`, is wrapped by
 `withBasSettings` and refuses anybody else before it reads the query string.
 No permission, role, table or migration was added. Nothing below changed for
 a module admin. The service function `getCollectionHealth` is still called on
-the server by Home, which follows the same flag (`getHomeData` in
-`lib/home/service.ts`): a module admin's *Building Automation* card and *new
-data gaps* line are as before; anyone else's card carries the newest
-reading's age and nothing about risk (`basFreshnessFigure`), and the gaps
-line is not built for them. The switch that grants the flag reads *Module
+the server by Home (`getHomeData` in `lib/home/service.ts`). Home's
+*Building Automation* card is the same for every BAS user since 2026-12-10:
+the newest reading's age and nothing about risk (`basFreshnessFigure`),
+boxed in maroon once it is over an hour old. Home's *new data gaps* line
+still follows the flag and is not built for anyone else. The switch that grants the flag reads *Module
 admin: Settings and Collection Health* on Building Automation's card in
 *Admin → Employees*.
 
@@ -353,10 +342,10 @@ it explain the *UI* (gone: *refreshes every minute while this tab is open*;
 *dashed outlines are the gaps the collector recorded*; *a backlog, not a
 fault*). Units are symbols everywhere — °F, %, inWC — from one formatter in
 `lib/modules/bas/units.ts`, and the stored `unit` column is untouched. The
-Home tile leads with the state, *No points at risk* or *3 points at risk* in
-a maroon mark, over the newest reading's age (a module admin's tile only
-since 2026-12-07; anyone else's is the age alone); headroom is Collection
-Health's alone. `tests/bas-quiet-ui.test.tsx` drives every quieted element into its
+Home tile led with the state, *No points at risk* or *3 points at risk* in
+a maroon mark, until 2026-12-10; it is now the newest reading's age for
+everyone, in the same mark once that age is over an hour. Headroom and the
+at-risk count are Collection Health's alone. `tests/bas-quiet-ui.test.tsx` drives every quieted element into its
 failure state and asserts the loud wording survived.
 
 **Two things here have semantics that must not drift.** Headroom over a partly
@@ -458,7 +447,17 @@ A question in plain English; one `SELECT` written by the model; the answer
 beside **what was actually queried**. The BAS grant is enough — the tab reads
 what the other tabs read and nothing more.
 
-What is on screen for every result that ran, and cannot be collapsed: the
+**The section is a dropdown, closed by default (2026-12-10).** Its header is
+a button - *What was actually queried* - and beside it, in amber, a few words
+for every warning inside: *18 gaps, 971.8 hours with no readings · results
+cut off at 200 rows*. Nothing beside it means nothing inside is a warning.
+Open or closed is per answer and is not remembered. The answer, the *No data
+matched* label and the no-query label are outside the fold. `runbook.md` →
+*An Analyze answer shows one line, "What was actually queried", and the gaps
+and rows are not on screen*; `WHY-ITS-BUILT-THIS-WAY.md` § 110.
+
+What is inside it for every result that ran (until 2026-12-10 it could not
+be collapsed): the
 hours of recorded gaps inside the resolved time range (clipped to it, from
 `bas_data_gaps`), the points in scope whose roll horizon is unknown, the time
 range as resolved, the points and sites by name, what the database holds for

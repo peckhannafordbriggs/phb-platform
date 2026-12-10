@@ -5,9 +5,9 @@ import type { Figure } from "@/lib/home/service";
  * status, or the honest absence of both.
  *
  * Its own file, not a function inside page.tsx, because a Next.js page module
- * may export only the page and its config, and tests/bas-home-tile.test.tsx
- * renders this with the BAS figure at zero and at one to read the text and
- * the mark off the HTML.
+ * may export only the page and its config, and tests/bas-quiet-ui.test.tsx
+ * renders this with the BAS figure fresh and stale to read the text and the
+ * mark off the HTML.
  */
 export function FigureBlock({ figure }: { figure: Figure }) {
   if (figure.state === "unavailable") {
@@ -32,8 +32,10 @@ export function FigureBlock({ figure }: { figure: Figure }) {
    * (page.tsx) and never changes with state. White on maroon measures well
    * above AA, and the mark is a box around the words rather than a colour on
    * them, because maroon text on the cyan ink would not clear AA. One size
-   * down from the calm headline, so "3 points at risk" fits the card at every
-   * width without wrapping the mark.
+   * down from the calm headline, so the boxed value fits the card at every
+   * width without wrapping the mark. Today the one value marked is Building
+   * Automation's newest-reading age once it is more than an hour old
+   * (lib/home/bas-figure.ts).
    */
   const alarm = figure.state === "ok" && figure.alarm === true;
 

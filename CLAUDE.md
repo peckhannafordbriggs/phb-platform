@@ -829,7 +829,9 @@ until a test tried it. Statement timeout 15s, row cap 200, six questions a
 minute per employee. **Provenance is computed by our code after the query
 runs** — gap hours clipped to the resolved range from `bas_data_gaps`,
 unknown-horizon points from `horizon_state = 'unknown'`, coverage from
-`bas_readings` — and rendered on every result, never collapsible. **Zero
+`bas_readings` — and rendered on every result, never collapsible (until
+2026-12-10: a dropdown since, closed by default, its warnings on the closed
+header - that entry, below). **Zero
 rows is not zero:** a result with no rows, or one row that is all NULL, is
 its own `no_data` kind, the summariser is never called for it, and the
 explanation is written from coverage. Every question is one audit row
@@ -1012,8 +1014,9 @@ runs in both states: `evaluateChecks` is the one place either verdict is
 decided, and *pass* is stricter than *green* (a filtered zero with vanished
 points elsewhere fails). The Home tile leads with the state — *No points at
 risk*, or *3 points at risk* in a maroon **mark on** the cyan fill, never a
-recoloured fill — over the newest reading's age; headroom is Collection
-Health's alone. Units are symbols everywhere (°F, %, inWC) from ONE formatter,
+recoloured fill — over the newest reading's age (until 2026-12-10: the tile
+is the age alone since, in the same mark once over an hour old); headroom is
+Collection Health's alone. Units are symbols everywhere (°F, %, inWC) from ONE formatter,
 `lib/modules/bas/units.ts`, driven by the unit column and leaving the stored
 value untouched. Every table in the module scrolls in the same seven-row box
 with the count in its heading. About a dozen sentences of meta-commentary
@@ -1030,7 +1033,8 @@ Collection Health moved to `/bas/health` and is the one deep link that changed
 (Home's *new data gaps* line points there; Home's card itself opens Point
 Explorer since 2026-10-13, its figure still Collection Health's). One card per row of
 `bas_projects`, never hardcoded: name, the Home tile's health line via the same
-`basFigure`, newest-reading age, *N buildings · N JACEs*. **The per-project
+`basFigure`, newest-reading age, *N buildings · N JACEs* (the health line and
+`basFigure` went on 2026-12-10; that entry, below). **The per-project
 at-risk number is the one predicate scoped to the project** — per-state counts
 over the view, `atRiskCount` over `AT_RISK_ROLL_RISKS`, hidden points in — and
 `tests/bas-at-risk-predicate.test.ts` now holds the card to Collection Health
@@ -2392,7 +2396,10 @@ risk - and the *new data gaps* line is not built for them at all; an admin's
 Home is unchanged; the page never asks who is reading. **The switch that
 grants the flag reads *Module admin: Settings and Collection Health* for
 Building Automation** (`MODULE_ADMIN_OPENS` in `lib/module-settings.ts`) and
-*Can change settings* for every other module, as before.
+*Can change settings* for every other module, as before. **Since 2026-12-10
+the two shapes and Home's two figures are gone** - every BAS user gets the
+non-admin's card; who can open Collection Health is unchanged (that entry,
+below).
 `WHY-ITS-BUILT-THIS-WAY.md` § 105; `runbook.md` → *A user says Collection
 Health is missing*; `tests/bas-collection-health-admin-only.test.tsx`.
 
@@ -2572,6 +2579,47 @@ mutations of the view each fail a named test. **Production was not read**:
 the shape is the one this repository recorded in September.
 `WHY-ITS-BUILT-THIS-WAY.md` § 109; `runbook.md` → *A point reads "Data
 lost", or read it every quiet night and no longer does*.
+
+**Analyze's "What was actually queried" is a dropdown, and "points at risk"
+is on Collection Health alone (2026-12-10, both by the owner's request).**
+Interface only; no migration, no API change to Analyze or Collection Health.
+(1) **The evidence section under every Analyze answer is closed by default**
+- a new answer and every earlier answer of a saved chat - behind a real
+button (`EvidenceDisclosure` in `analyze.tsx`: native `<button>`,
+`aria-expanded`, `aria-controls`, the kit's chevron; the content stays in
+the DOM under `hidden`, unchanged). Open or closed is per answer and **not
+remembered**. This reverses B5's "never collapsible", and what keeps the
+reason for that rule is the **closed header's summary**: one fragment, in the
+section's amber, for every line inside that is amber - *18 gaps, 971.8 hours
+with no readings · readings do not cover the whole period · results cut off
+at 200 rows* - and nothing when nothing warns. `evidenceCaveats`
+(`analyze-client.ts`) builds it from the object the section draws, with no
+arithmetic. **Never folded:** the answer, *No data matched*, and *No
+database query was run for this answer.* (2) **No Projects card and no Home
+card says anything about points at risk, for anyone.** Module admins get the
+card everyone else had since 2026-12-07: name, newest reading's age,
+building and JACE counts. `basFigure`, `narrowDashboard`, the two response
+shapes and the cards' *history size unknown* line are deleted;
+`getDashboard` no longer reads the health view and
+`/api/modules/bas/dashboard` sends one answer. **Collection Health, its
+route, the view and who may open it are untouched**, and Home's *new data
+gaps* line is still a module admin's alone. **The card colour was and is
+creation order** (`projectFills`); it never followed the figure. **New: a
+stale reading is marked.** Neither card warned on an old reading before -
+*newest reading 13.0 days ago* was printed plain. Past **60 minutes** (the
+collector-silent alert's constant, imported as
+`NEWEST_READING_STALE_AFTER_MINUTES` in `lib/home/bas-figure.ts`; past, not
+at) a Projects card reads *No new readings for 2 h 5 min* in the maroon
+`.card-mark`, and Home's card boxes its age through `FigureBlock`'s `alarm`.
+It is a reading's age from the source each card already used, not a
+collector pass's, so a project whose only points log on change can be marked
+on a quiet hour. Sixteen mutations run, all caught, recorded in the two test
+headers. **Not verified: neither screen was opened in a browser.**
+`WHY-ITS-BUILT-THIS-WAY.md` § 110; `runbook.md` → *An Analyze answer shows
+one line, "What was actually queried", and the gaps and rows are not on
+screen*, *A Projects card says "No new readings for …" in a maroon box, or
+the Home card's age is boxed*; `tests/bas-analyze-evidence-dropdown.test.tsx`,
+`tests/bas-collection-health-admin-only.test.tsx`.
 
 **The Collection Health read has a chosen limit, the database stops before
 it, and every read says where its time went (2026-12-10).** Production, 9

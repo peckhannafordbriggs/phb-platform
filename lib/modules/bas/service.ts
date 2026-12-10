@@ -11,7 +11,6 @@ import type {
   HiddenDuplicateNote,
   HorizonSource,
   IngestRunRow,
-  NarrowBasDashboard,
   PointExplorer,
   PointHealthRow,
   PointHorizon,
@@ -1402,16 +1401,7 @@ interface DashboardRow {
   org_name: string;
   buildings: number;
   stations: number;
-  active_points: number;
-  risk_ok: number;
-  risk_at_risk: number;
-  risk_data_lost: number;
-  risk_short_horizon: number;
-  risk_buffer_not_full: number;
-  risk_roll_horizon_unknown: number;
-  risk_never_collected: number;
-  risk_stopped_at_station: number;
-  risk_empty_at_station: number;
+  has_active_point: boolean;
   minutes_since: number | null;
 }
 
@@ -1436,23 +1426,29 @@ function projectScope(entitled: bigint[] | null): Prisma.Sql {
 /**
  * The Projects tab: one card per project. (`dashboard` in code, *Projects* on screen.)
  *
- * Each card's at-risk figure is the Collection Health tile's, scoped to the
- * project: the same six per-state counts over `bas_v_collection_health`,
- * filtered on `is_active` alone (hidden points count, as everywhere), summed
- * in TypeScript by `atRiskCount` over the one list. Nothing here decides
- * at-risk-ness on its own - four private definitions of it were found and
- * unified in September, and a fifth on a new screen would be the regression.
- * tests/bas-at-risk-predicate.test.ts holds a card to
- * `getCollectionHealth(viewer, { projectId })` for the same project.
+ * A card is the project's name, its building and JACE counts, and the age of
+ * its newest reading. NOTHING HERE COUNTS A RISK STATE (2026-12-10): until
+ * that day the query joined the health view and returned nine per-state
+ * counts for an at-risk figure on the card. The figure was taken off the
+ * Projects page by the owner's decision - it is Collection Health's, and is
+ * shown there alone - and the join and the counts went with it. The one
+ * answer for everyone: there is no narrower card for a non-admin any more,
+ * because there is nothing left on the full one to narrow.
  *
  * The newest-reading age is the Collection Health "Since newest reading"
  * query, project-scoped - `now() - max(ts)` over the readings the project's
- * points hold - so the card and that tile cannot disagree about it either.
+ * points hold - so the card and that tile cannot disagree about it.
+ *
+ * `has_active_point` is whether there is anything whose reading could be new
+ * or old: one collected point under the project's buildings. It reads
+ * `bas_points.is_active` directly, the column the health view's own
+ * `is_active` is, so the cards that show an age are the cards that showed a
+ * health line before.
  *
  * Building and JACE counts are correlated subqueries with no reference to
  * points or readings, and `projectsInDatabase` is a joinless `count(*)` over
- * the same scope: if the card join ever drops or doubles a project, the screen
- * can tell. One transaction, one `now()`, like every other read here.
+ * the same scope: if the card query ever drops or doubles a project, the
+ * screen can tell. One transaction, one `now()`, like every other read here.
  */
 export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
   const scope = await basSiteScope(viewer);
@@ -1478,26 +1474,14 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
           JOIN bas_sites s ON s.site_id = st.site_id
           WHERE s.project_id = pr.project_id
             AND ${siteFilter(entitled, Prisma.sql`s.site_id`)})::int AS stations,
-        -- THE RISK RULE, as on Collection Health: every FILTER is on is_active
-        -- alone. is_visible appears nowhere. A hidden point is still collected
-        -- and can still lose data, so it is in the card's figure.
-        count(*) FILTER (WHERE h.is_active)::int AS active_points,
-        -- shown_risk, as on Collection Health: a history stopped or empty at
-        -- the station is its own state, not data_lost / never_collected.
-        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'ok')::int AS risk_ok,
-        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'at_risk')::int AS risk_at_risk,
-        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'data_lost')::int AS risk_data_lost,
-        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'short_horizon')::int AS risk_short_horizon,
-        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'buffer_not_full')::int
-          AS risk_buffer_not_full,
-        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'roll_horizon_unknown')::int
-          AS risk_roll_horizon_unknown,
-        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'never_collected')::int
-          AS risk_never_collected,
-        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'stopped_at_station')::int
-          AS risk_stopped_at_station,
-        count(*) FILTER (WHERE h.is_active AND h.shown_risk = 'empty_at_station')::int
-          AS risk_empty_at_station,
+        -- Is anything collected here at all? is_active alone: a hidden point
+        -- is still collected, so it still makes the card show an age.
+        EXISTS (SELECT 1 FROM bas_points ap
+          JOIN bas_stations ast USING (station_id)
+          JOIN bas_sites asi ON asi.site_id = ast.site_id
+          WHERE asi.project_id = pr.project_id
+            AND ap.is_active
+            AND ${siteFilter(entitled, Prisma.sql`asi.site_id`)}) AS has_active_point,
         -- Collection Health's "Since newest reading", scoped to the project.
         (SELECT (EXTRACT(EPOCH FROM (now() - max(r.ts))) / 60.0)::float8
            FROM bas_readings r
@@ -1508,14 +1492,7 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
             AND ${siteFilter(entitled, Prisma.sql`rs.site_id`)}) AS minutes_since
       FROM bas_projects pr
       JOIN bas_orgs o ON o.org_id = pr.org_id
-      -- LEFT, twice: a project with no buildings, or buildings with no
-      -- points, is still a project and still gets a card.
-      LEFT JOIN bas_sites ps
-        ON ps.project_id = pr.project_id
-       AND ${siteFilter(entitled, Prisma.sql`ps.site_id`)}
-      LEFT JOIN ${HEALTH_AS_SHOWN} h ON h.site_id = ps.site_id
       WHERE ${projectScope(entitled)}
-      GROUP BY pr.project_id, pr.name, o.name
       ORDER BY o.name, pr.name
     `;
 
@@ -1532,38 +1509,14 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
 
   const dashboard: BasDashboard = {
     observedAt: result.observedAt.toISOString(),
-    projects: result.rows.map((row) => {
-      const riskCounts: Record<RollRisk, number> = {
-        ok: row.risk_ok,
-        at_risk: row.risk_at_risk,
-        data_lost: row.risk_data_lost,
-        short_horizon: row.risk_short_horizon,
-        buffer_not_full: row.risk_buffer_not_full,
-        roll_horizon_unknown: row.risk_roll_horizon_unknown,
-        never_collected: row.risk_never_collected,
-        stopped_at_station: row.risk_stopped_at_station,
-        empty_at_station: row.risk_empty_at_station,
-      };
-      return {
-        projectId: row.project_id.toString(),
-        name: row.name,
-        orgName: row.org_name,
-        buildings: row.buildings,
-        stations: row.stations,
-        health:
-          row.active_points === 0
-            ? null
-            : {
-                activePoints: row.active_points,
-                // By the one list. See AT_RISK_ROLL_RISKS.
-                pointsAtRisk: atRiskCount(riskCounts),
-                // The muted line beside it, never added to it (2026-11-20).
-                pointsHistoryUnknown: historyUnknownCount(riskCounts),
-                riskCounts,
-                minutesSinceNewestReading: row.minutes_since,
-              },
-      };
-    }),
+    projects: result.rows.map((row) => ({
+      projectId: row.project_id.toString(),
+      name: row.name,
+      orgName: row.org_name,
+      buildings: row.buildings,
+      stations: row.stations,
+      newestReading: row.has_active_point ? { minutesAgo: row.minutes_since } : null,
+    })),
     projectsInDatabase: result.inDatabase,
   };
 
@@ -1571,49 +1524,10 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
     employeeId: scope.employeeId,
     moduleKey: "bas",
     count: dashboard.projects.length,
-    outcome: dashboard.projects.some((p) => (p.health?.pointsAtRisk ?? 0) > 0)
-      ? "at_risk"
-      : "ok",
+    outcome: "ok",
   });
 
   return dashboard;
-}
-
-/**
- * The full cards, cut down to what a BAS user who is not a module admin is
- * sent (2026-12-07). Pure.
- *
- * AN ALLOWLIST, WRITTEN OUT. Each field is copied by name; nothing is spread
- * and nothing is deleted. A field added to `DashboardProject` later therefore
- * stays out of a non-admin's response until somebody adds it here on purpose,
- * which is the direction a mistake should fail in.
- *
- * `newestReading` is `null` exactly where `health` is - a project with no
- * active point - so the two audiences' cards agree about which projects have
- * anything to report. The age is the same number the admin's card prints
- * under its figure, from the same query and the same `now()`.
- *
- * WHO GETS WHICH is the route's decision (/api/modules/bas/dashboard), made
- * with the Settings check: narrowing is a decision about a response, not
- * about the data. `getDashboard` stays the whole figure, because it is what
- * the at-risk tests hold to Collection Health, project by project.
- */
-export function narrowDashboard(dashboard: BasDashboard): NarrowBasDashboard {
-  return {
-    observedAt: dashboard.observedAt,
-    projects: dashboard.projects.map((project) => ({
-      projectId: project.projectId,
-      name: project.name,
-      orgName: project.orgName,
-      buildings: project.buildings,
-      stations: project.stations,
-      newestReading:
-        project.health === null
-          ? null
-          : { minutesAgo: project.health.minutesSinceNewestReading },
-    })),
-    projectsInDatabase: dashboard.projectsInDatabase,
-  };
 }
 
 export function clampWindowDays(requested: number | undefined): number {

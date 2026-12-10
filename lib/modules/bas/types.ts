@@ -358,27 +358,18 @@ export interface CollectionHealthTotals {
 }
 
 /**
- * One project's health, for its Projects card. `null` on the card when the
- * project has no active point - see `DashboardProject.health`.
+ * One project, for its Projects card.
  *
- * The SAME shape `basFigure` (lib/home/bas-figure.ts) reads from the
- * Collection Health totals, so the card's health line is worded by the same
- * function as the Home tile: "No points at risk" or "N points at risk", over
- * the age of the newest reading. `pointsAtRisk` is `atRiskCount(riskCounts)`
- * by the one list in AT_RISK_ROLL_RISKS, scoped to the project, and
- * tests/bas-at-risk-predicate.test.ts holds it to Collection Health filtered
- * to the same project.
+ * THE SAME CARD FOR EVERYONE, AND NO FIGURE ABOUT RISK (2026-12-10). From
+ * 2026-12-07 a module admin was sent a card with the project's at-risk
+ * figure and everyone else a narrower one without it; the figure was then
+ * taken off the Projects page (and off Home) for admins too, by the owner's
+ * decision, and the narrower card became the only one. Points at risk is
+ * Collection Health's figure and is shown there alone. So nothing here
+ * counts a risk state - no `pointsAtRisk`, no `riskCounts`, no
+ * `pointsHistoryUnknown` - and the card query no longer reads the health
+ * view at all.
  */
-export interface DashboardProjectHealth {
-  activePoints: number;
-  pointsAtRisk: number;
-  /** `roll_horizon_unknown` points: the card's muted line, never in `pointsAtRisk`. */
-  pointsHistoryUnknown: number;
-  riskCounts: Record<RollRisk, number>;
-  /** Minutes since the project's newest reading; `null` when it has none. */
-  minutesSinceNewestReading: number | null;
-}
-
 export interface DashboardProject {
   projectId: string;
   name: string;
@@ -389,11 +380,14 @@ export interface DashboardProject {
   stations: number;
   /**
    * `null` when the project has no active point: no stations yet, or stations
-   * that have not discovered a point. The card then shows its counts and no
-   * health line at all, because "No points at risk" over zero points is a
-   * claim about nothing dressed as a verdict.
+   * that have not discovered a point. There is then nothing whose reading
+   * could be new or old, and the card shows its counts and stops.
+   * Otherwise the minutes since the project's newest reading, `null` inside
+   * when it holds none yet - said as "No readings yet", never as zero. Past
+   * `NEWEST_READING_STALE_AFTER_MINUTES` (lib/home/bas-figure.ts) the card
+   * marks it.
    */
-  health: DashboardProjectHealth | null;
+  newestReading: { minutesAgo: number | null } | null;
 }
 
 export interface BasDashboard {
@@ -402,56 +396,13 @@ export interface BasDashboard {
   projects: DashboardProject[];
   /**
    * `count(*)` of the same projects with no joins at all - the guard the
-   * Points list carries (`stationsAccountedFor`). The card query joins
-   * buildings and the health view to build each card; if a join ever drops or
-   * doubles a project, `projects.length` and this disagree and the screen
-   * says so in red rather than quietly showing fewer cards than there are
-   * projects.
+   * Points list carries (`stationsAccountedFor`). The card query joins the
+   * organisation to build each card; if a join ever drops or doubles a
+   * project, `projects.length` and this disagree and the screen says so in
+   * red rather than quietly showing fewer cards than there are projects.
    */
   projectsInDatabase: number;
 }
-
-/**
- * A Projects card as a BAS user who is NOT a module admin is sent it
- * (2026-12-07). The narrower response, decided on the server.
- *
- * Collection Health became the module admins' screen that day, and a card's
- * at-risk figure is Collection Health's, scoped to the project. So a
- * non-admin's card is the project's name, its two counts and ONE fact about
- * collection: how old the newest reading is - the thing anybody looking at
- * the data needs, and can see for themselves is wrong when it says "13 d".
- *
- * NO `health` KEY, AND NOTHING THAT COUNTS A RISK STATE: no `pointsAtRisk`,
- * no `riskCounts`, no `pointsHistoryUnknown`, no `activePoints`. The page
- * cannot hide what the response does not carry, and that is the point - a
- * figure sent and not drawn is still in the browser. `narrowDashboard`
- * (service.ts) builds this field by field, never by spreading the full card.
- */
-export interface NarrowDashboardProject {
-  projectId: string;
-  name: string;
-  orgName: string;
-  buildings: number;
-  stations: number;
-  /**
-   * `null` exactly when the admin's card has no health line: the project has
-   * no active point, so there is nothing whose reading could be new or old.
-   * Otherwise the minutes since the project's newest reading, `null` inside
-   * when it holds none yet - said as "No readings yet", never as zero.
-   */
-  newestReading: { minutesAgo: number | null } | null;
-}
-
-export interface NarrowBasDashboard {
-  observedAt: string;
-  projects: NarrowDashboardProject[];
-  /** The same joinless guard as `BasDashboard.projectsInDatabase`. */
-  projectsInDatabase: number;
-}
-
-/** What the Projects route answers: the full cards to a module admin, the narrow ones to everyone else. */
-export type DashboardPayload = BasDashboard | NarrowBasDashboard;
-export type DashboardCard = DashboardProject | NarrowDashboardProject;
 
 export interface PointHealthRow {
   pointId: string;
