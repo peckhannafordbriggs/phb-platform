@@ -162,6 +162,48 @@ export function describeStoppedRow(
   return words.charAt(0).toLowerCase() + words.slice(1);
 }
 
+/**
+ * What a hidden point's state reads as in the point panel (2026-12-09).
+ *
+ * The panel said "Hidden" for every hidden point, which reads as somebody's
+ * decision. A point the PLATFORM hid says why, in the words the rest of the
+ * module uses for that reason: `label` is the short state ("Stopped at the
+ * station", "Empty at the station", "Duplicate copy") and `detail` is the
+ * sentence under it, with the date a stopped history stopped on. A point a
+ * PERSON hid is plain "Hidden" with no detail, as before. Null for a point
+ * that is shown.
+ */
+export function describeHiddenState(
+  point: Pick<SettingsPoint, "visible" | "hiddenReason" | "stoppedSince" | "duplicateOf">,
+  locale?: string,
+  timeZone?: string,
+): { label: string; detail: string | null; automatic: boolean } | null {
+  if (point.visible) return null;
+  if (pointIsHiddenStopped(point)) {
+    const kind = point.hiddenReason === "empty_at_station" ? "empty" : "stopped";
+    const words = describeStoppedPoint({ kind, since: point.stoppedSince ?? null }, locale, timeZone);
+    return {
+      label: describeStoppedPoint({ kind, since: null }, locale, timeZone),
+      detail:
+        kind === "stopped"
+          ? `${words}. Hidden automatically; shown again when a new reading arrives.`
+          : `${words}: it has never held a record. Hidden automatically; shown again when a reading arrives.`,
+      automatic: true,
+    };
+  }
+  if (pointIsHiddenCopy(point)) {
+    return {
+      label: "Duplicate copy",
+      detail:
+        point.duplicateOf === null
+          ? "Hidden automatically: a copy of a point collected live on another station."
+          : `Hidden automatically: ${describeCopyOf(point.duplicateOf)}.`,
+      automatic: true,
+    };
+  }
+  return { label: "Hidden", detail: null, automatic: false };
+}
+
 /** The card's predicate, for one row. */
 export function pointHistoryUnknown(point: Pick<SettingsPoint, "collected" | "rollRisk">): boolean {
   return point.collected && point.rollRisk === "roll_horizon_unknown";
@@ -2166,6 +2208,9 @@ function PointDrawer({
     equipmentId !== point.equipmentId ||
     visible !== point.visible;
   const name = pointDisplayName(point);
+  // Why it is hidden, when the platform hid it (2026-12-09). The point as
+  // saved, not the selection below: it describes what is, not what Save will do.
+  const hiddenState = describeHiddenState(point);
 
   const save = async () => {
     setSaving(true);
@@ -2272,15 +2317,23 @@ function PointDrawer({
               label="Shown on the browsing screens"
               options={[
                 { value: "shown", label: "Shown" },
-                { value: "hidden", label: "Hidden" },
+                // The reason, while the platform has it hidden; "Hidden" when a person did.
+                { value: "hidden", label: hiddenState?.label ?? "Hidden" },
               ]}
               value={visible ? "shown" : "hidden"}
               onChange={(next) => setVisible(next === "shown")}
             />
-            <p className="text-xs text-[var(--muted)]">
-              Hidden leaves Point Explorer and the Collection Health table only. The point is still
-              collected and still counts in every risk figure.
-            </p>
+            {hiddenState !== null && hiddenState.automatic ? (
+              <p className="text-xs text-[var(--muted)]" data-testid="bas-point-drawer-hidden-why">
+                {hiddenState.detail} Choosing Shown makes it a person&rsquo;s choice, and it is never hidden
+                automatically again.
+              </p>
+            ) : (
+              <p className="text-xs text-[var(--muted)]">
+                Hidden leaves the browsing screens, reports, Analyze and the stuck-value check. The point is
+                still collected and still counts in every data-loss figure.
+              </p>
+            )}
           </div>
 
           <div className="rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs">

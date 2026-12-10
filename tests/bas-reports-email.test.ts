@@ -694,6 +694,14 @@ describe("report email, through the queue, the worker and the routes", () => {
 
   it("the scheduler's guard fails a delivery due for an hour and never taken, and the scaler's count returns to zero", async () => {
     const runId = await readyRun();
+    // TWO CLOCKS (2026-12-09). The delivery's due time was stamped a moment
+    // ago by THIS process's clock; the scaler's query judges it against the
+    // DATABASE's now(). Asked straight away, a database clock a few
+    // milliseconds behind this machine's - Docker Desktop's VM drifts by
+    // that much - answers "not due yet" and the count reads 0. That was this
+    // test's random failure. A delivery is counted once the database says it
+    // is due, so wait for exactly that.
+    await untilDatabaseClockPasses((await rows(runId))[0]!.nextAttemptAt);
     expect(await scalerCount()).toBe(1);
     const now = new Date(Date.now() + DELIVERY_UNCLAIMED_AFTER_MS + 60_000);
     const report = await failAbandonedWork(now);
@@ -703,10 +711,54 @@ describe("report email, through the queue, the worker and the routes", () => {
     expect(await scalerCount()).toBe(0);
     // A delivery in its backoff is not counted, so the scaler does not start a worker for it early.
     await resendFailedDeliveries(viewerOf(owner), runId.toString());
-    await testDb.basReportDelivery.updateMany({ where: { runId }, data: { nextAttemptAt: new Date(Date.now() + 60_000), attempts: 1 } });
+    await testDb.basReportDelivery.updateMany({
+      where: { runId },
+      data: { nextAttemptAt: new Date((await databaseNow()).getTime() + 60_000), attempts: 1 },
+    });
     expect(await scalerCount()).toBe(0);
   });
+
+  it("the scaler counts a delivery by the database's clock: not before its due time there, and as soon as it passes", async () => {
+    // What a database clock 400 ms behind this machine's looks like to the
+    // scaler: a delivery this process considers due now is 400 ms in the
+    // database's future. The assertion the test above used to make straight
+    // away is the first one here, and it reads 0.
+    const runId = await readyRun();
+    const due = new Date((await databaseNow()).getTime() + 400);
+    await testDb.basReportDelivery.updateMany({ where: { runId }, data: { nextAttemptAt: due } });
+    expect(await scalerCount()).toBe(0);
+    await untilDatabaseClockPasses(due);
+    expect(await scalerCount()).toBe(1);
+  });
 });
+
+/** The test database's clock, which is the one the scaler's `now()` reads. */
+async function databaseNow(): Promise<Date> {
+  const result = await testDb.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AS now`;
+  return result[0]!.now;
+}
+
+/**
+ * Resolve once the database's clock is past `instant`. Milliseconds when the
+ * two clocks agree; it throws, naming the difference, if the database is more
+ * than a few seconds behind - that is a broken clock (a laptop woken from
+ * sleep with Docker running), not something to wait out.
+ */
+async function untilDatabaseClockPasses(instant: Date): Promise<void> {
+  const LIMIT_MS = 5_000;
+  const started = Date.now();
+  for (;;) {
+    const behind = instant.getTime() - (await databaseNow()).getTime();
+    if (behind < 0) return;
+    if (Date.now() - started > LIMIT_MS) {
+      throw new Error(
+        `The test database's clock is still ${behind} ms short of ${instant.toISOString()} after ${LIMIT_MS} ms. ` +
+          "Its clock is behind this machine's: restart Docker Desktop (or the database container's host) and run again.",
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(behind + 1, 250)));
+  }
+}
 
 /** The worker job's KEDA query, exactly as the template carries it (tests/bas-reports-queue-guards.test.ts reads it the same way). */
 async function scalerCount(): Promise<number> {

@@ -512,9 +512,11 @@ export function RunsTable({
     return (
       <section className="card p-8 text-center">
         <p className="text-sm font-medium">No reports have been generated yet</p>
-        <p className="mt-1 text-sm text-[var(--muted)]">
-          A run appears here when one is made. Until the scheduler and worker exist, a run is started from the
-          command line with the dev script; the runbook has the command.
+        {/* 2026-12-09: this named the dev script as the only way to make a
+            run, from before the scheduler, the worker and Run now existed. */}
+        <p className="mt-1 text-sm text-[var(--muted)]" data-testid="runs-empty-how">
+          A run is listed here when a report runs: on its schedule, or when you start one with Run now at the
+          top right.
         </p>
       </section>
     );

@@ -16,6 +16,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => undefined, replace: () => undefined }),
 }));
 
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describeAuditEvent } from "@/lib/admin/audit-describe";
@@ -36,7 +38,6 @@ const Shell = BasShell as unknown as (props: { blurb: string; canAdminister?: bo
 import { ReportsTable } from "@/app/(modules)/bas/reports-list";
 import { OwnerRow, QuestionsChecklist, SelectedQuestionsList, StateChip, initialQuestionsTab, type QuestionsTab } from "@/app/(modules)/bas/reports-editor";
 import { SharedLibraryTable } from "@/app/(modules)/bas/reports-library";
-import { GeneratedPlaceholder } from "@/app/(modules)/bas/reports-placeholders";
 import { RunsTable } from "@/app/(modules)/bas/reports-generated";
 import { PRINT_PAGE_CSS, REPORT_PRINT_ID, RunActions } from "@/app/(modules)/bas/reports-run-actions";
 import { PDF_NOT_AVAILABLE_TOOLTIP, RENDER_IN_PROGRESS_PREFIX, type PdfState } from "@/lib/modules/bas/reports/pdf/naming";
@@ -197,11 +198,40 @@ describe("the editor's fixed pieces", () => {
   });
 });
 
-describe("the placeholder", () => {
-  it("says there are no runs rather than promising any", () => {
-    const generated = renderToStaticMarkup(createElement(GeneratedPlaceholder));
-    expect(generated).toContain("No reports have been generated yet");
-    expect(generated).toContain("nothing fires");
+// 2026-12-09. Both empty states described the tab as it was before
+// 2026-12-07: the runs list named the command-line dev script as the only
+// way to make a run, and the Scheduled list said nothing of New report, or of
+// the two buttons a saved draft gets. The words are held to the buttons'
+// own labels, read from the components that draw them.
+describe("the two empty states say what the screen offers", () => {
+  const source = (file: string) => readFileSync(path.join(process.cwd(), "app/(modules)/bas", file), "utf8");
+
+  it("the runs list: on its schedule or from Run now, and nothing about a command line", () => {
+    const empty = renderToStaticMarkup(
+      createElement(RunsTable, { data: { runs: [], runsInDatabase: 0 } }),
+    );
+    expect(empty).toContain("No reports have been generated yet");
+    expect(empty).toContain("on its schedule, or when you start one with Run now at the");
+    expect(empty).not.toMatch(/dev script|command line|scheduler and worker|runbook/i);
+    // The button it names is the one in the header.
+    expect(source("reports-run-now.tsx")).toMatch(/>\s*Run now\s*</);
+  });
+
+  it("the Scheduled list: New report, then Activate or Activate and run now", () => {
+    const empty = renderToStaticMarkup(createElement(ReportsTable, { data: list0({ reports: [], reportsInDatabase: 0 }) }));
+    expect(empty).toContain("No reports yet");
+    expect(empty).toContain("Create one with New report at the top right.");
+    expect(empty).toContain("Activate starts its schedule");
+    expect(empty).toContain("Activate and run now also runs it once");
+    expect(empty).not.toContain("stays a draft until you activate it");
+    // The three buttons it names exist under those names.
+    expect(source("reports-screens.tsx")).toMatch(/>\s*New report\s*</);
+    expect(source("reports-editor.tsx")).toMatch(/>\s*Activate and run now\s*</);
+    expect(source("reports-editor.tsx")).toMatch(/>\s*Activate\s*</);
+  });
+
+  it("the Phase 1 placeholder, which no screen drew, is gone", () => {
+    expect(existsSync(path.join(process.cwd(), "app/(modules)/bas/reports-placeholders.tsx"))).toBe(false);
   });
 });
 

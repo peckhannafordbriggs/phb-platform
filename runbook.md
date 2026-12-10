@@ -255,6 +255,7 @@ Base parts, in file order. The name is the entry's heading: search for it.
 | `npm test` fails four tests with `invalid URI query parameter: "schema"` | DEV |
 | The test suite refuses to start, naming `TEST_DATABASE_URL` | DEV |
 | One test file reports "failed" and every test in it passed | DEV |
+| Two tests that failed "at random": the collector-role script at 30 seconds, and the report-email scaler count | DEV |
 | `tests/deploy-guards.test.ts` loads no tests, or fails naming an id in a document | DEV |
 | Ten Knowledge Base tests fail on Windows with `Invalid factory url` | DEV |
 | `npm ci` or `npm install` cannot replace Next's compiler while the dev server runs | DEV |
@@ -6336,6 +6337,62 @@ build. If a database named `zz_migrate_guard_probe` is left behind, drop it.
 
 **Who can fix it.** DEV.
 
+## Two tests that failed "at random": the collector-role script at 30 seconds, and the report-email scaler count
+
+Both were fixed at the cause on 2026-12-09. Neither was random, and neither
+was a slow machine.
+
+**Symptom, first.** `tests/bas-migration-scripts.test.ts` →
+*setup-bas-collector-role.sql* → *creates a role that writes bas_\* and is
+refused everywhere else (fresh cluster only)* times out at 30 seconds (31.5 s
+measured). Only on a Windows machine, only when the test database server is
+new, and then every time.
+
+**Cause.** `TEST_DATABASE_URL` named `localhost`. Windows resolves `localhost`
+to the IPv6 address first; a test database in Docker is published on
+`127.0.0.1` only, so every NEW connection waits about two seconds for the
+IPv6 attempt to fail before it tries IPv4 (one `psql` login: 2.1 to 2.2 s to
+`localhost`, 0.1 s to `127.0.0.1`, measured 2026-12-04). That test starts
+about fourteen `psql` processes, one login each. The rest of the suite never
+showed it, because node-postgres pools its connections and pays once. It
+looked like chance because the test skips itself wherever the `bas_collector`
+role already exists, so it only runs on a fresh server.
+
+**Fix, in the suite.** `tests/setup.ts` hands every test file its
+`DATABASE_URL` through `tests/loopback.ts`, which spells the word `localhost`
+as `127.0.0.1` and touches nothing else; every `psql` the suite starts reads
+that variable. `.env.example` now says `127.0.0.1` too. The timeout was not
+raised. If this test times out again, it is new: time one login by hand,
+`psql "<the URL>" -c "select 1"`. A database that really listens on IPv6 only
+is spelled `[::1]`, which is left alone.
+
+**Symptom, second.** `tests/bas-reports-email.test.ts` → *the scheduler's
+guard fails a delivery due for an hour and never taken, and the scaler's
+count returns to zero* fails on its first assertion, *expected 0 to be 1*,
+once in many runs.
+
+**Cause: two clocks.** A delivery's due time (`next_attempt_at`) is stamped
+by the process that queues it; the worker job's scaler query judges it with
+`next_attempt_at <= now()`, the DATABASE's clock. The test asked the scaler
+within a millisecond or two of queueing. With the test database in Docker
+Desktop, its clock (the VM's) sits a few milliseconds either side of
+Windows' - measured +1 ms on 2026-12-09 on a fresh container - and whenever
+it was behind by more than the test took to ask, the delivery was "not due
+yet" and the count read 0.
+
+**Fix, in the test.** It waits until the database's own clock has passed the
+delivery's due time (`untilDatabaseClockPasses`, milliseconds), then counts;
+and a second test pins the mechanism - a delivery due 400 ms in the
+database's future is not counted, and is counted once that passes. No timeout
+changed. In production the same two clocks exist (the worker's and the
+server's, both kept by Azure): a few milliseconds of difference can only
+delay the scaler by one polling interval, never lose a delivery, so nothing
+in the product changed. If the helper throws *the test database's clock is
+still N ms short*, the container's clock is seconds behind - a laptop woken
+from sleep with Docker running; restart Docker Desktop.
+
+**Who can fix it.** DEV.
+
 ## `tests/deploy-guards.test.ts` loads no tests, or fails naming an id in a document
 
 **Symptom, first form.** The file reports zero tests on Windows. **Cause:**
@@ -10628,9 +10685,12 @@ platform's browsing screens alone. The service joins `bas_points` for it.
 **Symptom.** The card *No longer reported by the station* is amber and lists
 one or more points with their station and *last record …*.
 
-**Cause.** On its last `discover`, the collector *(phb-bas)* found that the
-station no longer offers that history and set `is_active = false` with
-`inactive_reason = 'no_longer_reported'`. The collector cannot tell why. A
+**Cause.** The collector *(phb-bas)* found that the station no longer offers that history
+and set `is_active = false` with `inactive_reason = 'no_longer_reported'`.
+Since 2026-12-04 a collector pass does this by itself, once the history has
+been missing from three of the station's listings in a row and the station
+has stopped answering for it - about half an hour; a hand-run `discover`
+still does it on one listing. The collector cannot tell why. A
 deleted trend, a dropped device and a renamed history all look exactly like
 this from oBIX.
 
@@ -10658,11 +10718,55 @@ sentence says it.
 
 | What you find | Do |
 |---|---|
-| The history was **renamed** | The new name was registered as a new point on the same `discover`. The old row keeps every reading it collected and stays inactive. Give the new point the old one's role and equipment (the pickers on the Points list, since B8.5). Then retire the old row: `UPDATE bas_points SET inactive_reason = 'manual' WHERE point_id = …;` - it leaves this card and stays out of the figures |
+| The history was **renamed** | The new name was registered as a new point, and collected, by the first collector pass after the rename. The old row keeps every reading it collected and stays inactive. Give the new point the old one's role and equipment (the pickers on the Points list, since B8.5). Then retire the old row: `UPDATE bas_points SET inactive_reason = 'manual' WHERE point_id = …;` - it leaves this card and stays out of the figures |
 | The trend was **deleted** on purpose | Same `UPDATE`. Its readings stay; nothing is lost that was collected |
 | A **device dropped** or a history stopped by accident | Fix it on the station. The next `discover` sees the history again and **re-activates the point itself**, clearing the reason - the collector's own decision, reversed by the station. The card empties on the next refresh |
 
 Do not delete the row. Its readings exist nowhere else.
+
+**If the point should not be there.** A point marked by mistake - the history
+is still on the station - puts itself right: the next collector pass whose
+listing names the history re-activates the point and collects everything since
+its checkpoint that the station still holds. No SQL, no `discover`.
+
+---
+
+## A collector run reads "1 note", or read "1 error" in red on a run that was fine
+
+Changed 2026-12-09. **Symptom:** on Collection Health, in *Collector runs*, a
+run's status is followed by *1 note* in grey. Before that date the same run
+read *1 error* in red, on a pass that had finished `ok`.
+
+**Cause.** Since the collector update of 2026-12-04 a pass lists each station
+before it collects, and when it registers a new history, collects one again
+or marks one no longer reported it writes what it did into
+`bas_ingest_runs.errors` as one entry with `"stage": "discovery"`. That column
+is the only place a pass can leave itself a note without a schema change, and
+the next pass reads the entry back (it is how "missing from three listings in
+a row" is counted). The screen counted every entry in the column as an error.
+
+**What the screen does now** (`lib/modules/bas/service.ts`, the runs query):
+an entry with stage `discovery` and **no `error` key** is a NOTE, counted
+apart and shown in grey; everything else in the column is an error, as
+before. The collector gives its discovery entry an `error` key only when
+something went wrong - the listing was refused, the step stopped partway -
+and that entry still reads *1 error* in red. Counts only reach the browser,
+as for errors. To read a note:
+
+```sql
+SELECT run_id, started_at, status, e ->> 'summary' AS what_it_did
+  FROM bas_ingest_runs, jsonb_array_elements(errors) AS e
+ WHERE e ->> 'stage' = 'discovery'
+ ORDER BY started_at DESC
+ LIMIT 20;
+```
+
+**Nothing to fix.** A note beside `ok` is a healthy pass that changed which
+points exist; look at Settings → General for *N points look renamed* if the
+note follows a rename (*A point's trend stops on one date...*, below). A note
+beside `partial` is the two passes in which the old name's requests fail
+before it is marked. `tests/bas-collection-health.test.ts` → *a collector's
+discovery note is a note, never an error*.
 
 ---
 
@@ -10969,7 +11073,7 @@ otherwise. What each reads as on screen, and what it means:
 | `alarm_history` | alarm history: real building data, excluded until it has a table of its own | `discover`, for `Global_Alarm` |
 | `reconfigured_cfg0` | retired half of a reconfigured `_cfg0` pair | a person, after checking Workbench |
 | `manual` | turned off by a person | a person |
-| `no_longer_reported` | no longer reported by the station | `discover`, when a history vanishes from the station |
+| `no_longer_reported` | no longer reported by the station | a collector pass, after the history has been missing from three listings in a row and the station has stopped answering for it; or `discover`, on one listing |
 | NULL | reason not recorded | nobody — the row was deactivated without one |
 
 `Global_Alarm` is deliberately **not** a system log. It is building data — what
@@ -11795,13 +11899,64 @@ became `VAV_1_ZoneTemperature`, and so on), and Unit Status on or about
 The collector itself kept running until 11 November; it was `discover` not
 running that left the new names uncollected until 19 November.
 
+**Since the collector update of 2026-12-04 a rename no longer stops collection.**
+Every collector pass (15 minutes) lists each station's histories before it
+collects, so a renamed history is registered as a new point and collected by
+the next pass, back to the oldest record the station still holds. Nothing is
+lost while the collector is running, and nobody has to run `discover`. The old
+name is not marked straight away: it stays *collected* for two more passes
+while its own requests fail (those two runs read `partial`), and on the third
+pass, about half an hour after the rename, it is marked *Not collected · no
+longer reported* - provided the station has stopped answering for it. The hole
+of days described above is what a rename looked like before that update, and
+what it still looks like if the collector was not running, or had discovery
+switched off (`AUTO_DISCOVER=0` in the collector's `.env`), when the rename
+happened. phb-bas `RUNBOOK.md` → *A history was added or renamed on the
+station - what the collector does on its own*.
+
 **What the platform does: proposes, never merges.**
 `lib/modules/bas/renamed-points.ts` pairs, on ONE station, a point no longer
 reported (with readings) with a collected point first seen after the old
-one's last reading, when their data types and units do not disagree and they
+one's last reading (give or take 30 minutes for the station's clock, since
+2026-12-09: *A renamed pair that is never offered*, below), when their data
+types and units do not disagree and they
 have the same name once Niagara's escapes, separators, case and leading zeros
 are ignored, OR the same equipment and the same role. One partner per point;
 an ambiguous point proposes nothing. Nothing is merged on a schedule.
+
+**What a rename looks like now.** Within 15 minutes: a new point on the
+station's Points list, collected, with readings. On Collection Health the
+station's runs read `partial` for two passes (the old name's requests
+failing), then `ok` with *1 note* beside it on the pass that marks the old
+name. That note is the collector's record of what it did, not a fault: it is
+the entry with `"stage": "discovery"` in `bas_ingest_runs.errors`, and it
+names the histories added and marked. (Until 2026-12-09 the screen counted it
+with the errors and printed *1 error* in red; *A collector run reads "1
+note"*, above.) About half an hour after the rename the old point is on the
+*No longer reported by the station* card, and the station's row in Settings →
+General shows *N points look renamed*. The two points now OVERLAP where they
+used to leave a hole: the new point's first readings are the same records the
+old point already holds. Preview says the readings meet or overlap and records
+no gap; a reading at the same instant with the same value is kept once. Merge
+as before.
+
+**A renamed pair that is never offered.** The list pairs a new point only if
+it was first seen AFTER the old point's last reading. *First seen* is this
+database's clock; a reading's time is stamped by the station's. The new point
+is now registered minutes after the rename rather than days, so on a station
+whose clock runs ahead of true time the new point can look OLDER than the old
+point's last reading. Since 2026-12-09 `couldBeRenamed` in
+`lib/modules/bas/renamed-points.ts` allows for it: the new point may have been
+first seen up to **30 minutes** before the old point's last reading - two
+collector passes, `RENAME_CLOCK_TOLERANCE_MS`. That covers the office JACE,
+measured 22 minutes ahead in September 2026, and still refuses a point that
+was collected beside the old one for longer than that. A station whose clock
+is MORE than 30 minutes ahead still hides the pair, and such a pair cannot be
+merged from the screen. Check the station's clock
+(`bas_stations.clock_offset_s`; *A BAS station's clock is wrong*). Correcting
+it helps the next rename, not this one: readings already collected keep the
+times they were stamped with. Nothing is lost by waiting: the new point goes
+on collecting and the old point keeps every reading it has.
 
 **The fix: Settings → General → the station's *N points look renamed* →
 the list.** Each row is old name → new name, the old name's last reading,
@@ -15849,8 +16004,8 @@ and *Restore N runs*). The run is back on the list whole - same id, same
 page, same findings, same PDF. **A restored run is never taken by retention
 again** (`restored_at` is set); delete it by hand if it should go. 3: the run
 is gone from the database; the only copies are the server's point-in-time
-restore (7 days on live, `postgresBackupRetentionDays`) and the nightly dump
-once it is turned on (*Nightly database backup*), both whole-database
+restore (35 days on live, read 2026-12-04; `postgresBackupRetentionDays`) and
+the nightly dump (*Nightly database backup*), both whole-database
 restores, and not worth it for one report. *Run now* (top right of Reports
 or Scheduled) makes a new run, for the period ending now.
 
@@ -18036,11 +18191,13 @@ days.
 is a parameter.** `az postgres flexible-server show` on 2026-12-04 read
 `backupRetentionDays: 35` and an `earliestRestoreDate` of 2026-11-01; on
 2026-10-21 it had read 7. It is `postgresBackupRetentionDays` in the
-template, range 7 to 35, and **the template's default is still 7**: the
-owner's `infra/main.parameters.json` carries 35, and a deployment from any
-parameters file that does not would put 7 back and discard every restore
-point older than a week, for good. **Read the live value before every
-deployment and pass it**, the same way as `containerImage`.
+template, range 7 to 35. **The template's default is 35 since 2026-12-09**
+(it was 7), so a parameters file that leaves the value out keeps the 35 days;
+the owner's `infra/main.parameters.json` carries 35 as well. What can still
+shorten it is a file that SAYS a smaller number - `main.parameters.example.json`
+shows 7, and a deployment from a copy of it would put 7 back and discard
+every restore point older than a week, for good. **Read the live value before
+every deployment and pass it**, the same way as `containerImage`.
 
 **Why pg_dump runs as the administrator and not a backup role.** The office
 PC's dump runs as `bas_backup`, a member of `pg_read_all_data`

@@ -1626,7 +1626,10 @@ describe("the nightly database backup is conditional, identity-only, and holds n
 
   it("makes the server's own point-in-time retention a parameter, defaulting to the live value", async () => {
     const code = codeOnly(await readFile("infra/main.bicep"));
-    expect(code).toMatch(/^param postgresBackupRetentionDays int = 7$/m);
+    // 35 since 2026-12-09 (7 before): the live value, and the most the service
+    // allows, so a parameters file that leaves it out cannot shorten the window.
+    expect(code).toMatch(/^param postgresBackupRetentionDays int = 35$/m);
+    expect(code).toMatch(/@minValue\(7\)\s*@maxValue\(35\)\s*@description\([^\n]*\)\s*param postgresBackupRetentionDays int/);
     expect(code).toMatch(/backupRetentionDays: postgresBackupRetentionDays/);
     expect(code).not.toMatch(/backupRetentionDays: \d/);
   });
@@ -1682,7 +1685,7 @@ describe("the nightly database backup is conditional, identity-only, and holds n
         resources: Record<string, ArmResource> | ArmResource[];
       };
       expect(arm.parameters.enableDbBackup).toMatchObject({ type: "bool", defaultValue: false });
-      expect(arm.parameters.postgresBackupRetentionDays).toMatchObject({ type: "int", defaultValue: 7 });
+      expect(arm.parameters.postgresBackupRetentionDays).toMatchObject({ type: "int", defaultValue: 35 });
 
       const resources = Array.isArray(arm.resources) ? arm.resources : Object.values(arm.resources);
       const ofType = (type: string) => resources.filter((r) => r.type === type);
