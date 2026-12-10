@@ -10,7 +10,12 @@ import {
   type Planner,
 } from "@/lib/modules/bas/analyze/service";
 import { QuestionRateLimiter } from "@/lib/modules/bas/analyze/rate-limit";
-import { databaseQueried, type PriorTurn } from "@/lib/modules/bas/analyze/types";
+import {
+  SUMMARY_FALLBACK_ANSWER,
+  databaseQueried,
+  isSummaryFallback,
+  type PriorTurn,
+} from "@/lib/modules/bas/analyze/types";
 import { answerTextOf, querySqlOf, toPriorTurn } from "@/lib/modules/bas/analyze/history";
 import { resetSchemaContextCache } from "@/lib/modules/bas/analyze/schema-context";
 import type {
@@ -754,6 +759,12 @@ describe("saying I don't know", () => {
     if (result.kind !== "answered") return;
     expect(result.answer).toContain("no summary could be written");
     expect(result.table.rows[0]).toEqual([72]);
+    // The exact sentence, and the screen's test for it: this is the one
+    // answer whose "What was actually queried" starts open, because the
+    // table it sends the reader to is in there
+    // (tests/bas-analyze-evidence-dropdown.test.tsx, section 7).
+    expect(result.answer).toBe(SUMMARY_FALLBACK_ANSWER);
+    expect(isSummaryFallback(result)).toBe(true);
   });
 });
 

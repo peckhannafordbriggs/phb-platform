@@ -2588,7 +2588,11 @@ Interface only; no migration, no API change to Analyze or Collection Health.
 button (`EvidenceDisclosure` in `analyze.tsx`: native `<button>`,
 `aria-expanded`, `aria-controls`, the kit's chevron; the content stays in
 the DOM under `hidden`, unchanged). Open or closed is per answer and **not
-remembered**. This reverses B5's "never collapsible", and what keeps the
+remembered**. **One answer starts open** (same day, the owner's): the fixed
+sentence written when no summary could be written - *…Read the table
+directly.* - because the table is inside the section; recognised by its
+exact text, new or reopened (`SUMMARY_FALLBACK_ANSWER`, `isSummaryFallback`
+in `analyze/types.ts`, the one constant `core.ts` writes). This reverses B5's "never collapsible", and what keeps the
 reason for that rule is the **closed header's summary**: one fragment, in the
 section's amber, for every line inside that is amber - *18 gaps, 971.8 hours
 with no readings · readings do not cover the whole period · results cut off
@@ -2620,6 +2624,46 @@ one line, "What was actually queried", and the gaps and rows are not on
 screen*, *A Projects card says "No new readings for …" in a maroon box, or
 the Home card's age is boxed*; `tests/bas-analyze-evidence-dropdown.test.tsx`,
 `tests/bas-collection-health-admin-only.test.tsx`.
+
+**Every BAS read has a chosen limit, the database stops before it, and
+every read says where its time went (2026-12-10).** Production, 9 December:
+two first loads of Collection Health said *That did not load* and worked on
+reload - `getCollectionHealth`'s one transaction (sixteen statements, eighteen
+under a filter; a transaction for one `now()`, not for a snapshot) overran
+Prisma's DEFAULT 5,000 ms at 5,525 and 8,529 ms, at two different statements.
+`lib/modules/bas/timed-read.ts` is now how a BAS read opens its transaction:
+each named `section` first sets a transaction-local `statement_timeout` to
+what is left of the budget, so PostgreSQL cancels the running statement
+itself - without it Prisma waits for that statement to finish, measured - and
+one line, **`bas.route_timing`** (`route`, `outcome`, `durationMs`, `limitMs`,
+`sectionsMs`, `failedSection` on a failure; numbers and section names only),
+is written per read. **The rule, the owner's: a page a person opens on
+purpose and waits for gets 20 seconds; a card on a landing page gives up at 5
+and fails soft.** Two named limits and no default - `BAS_PAGE_READ_LIMIT`
+(20 s, the database stopping at 18.5): Collection Health, Point Explorer, the
+readings table, the trend summary's Point Explorer read, and Projects;
+`BAS_CARD_READ_LIMIT` (5 s, stopping at 4.5): **Home's two reads and nothing
+else**, held by a walk of the source. Projects is the tab a person opens the
+module on: it had the card's limit for a few hours, the live read measured
+4.57 s against the 4.5 s stop, and the owner moved it. Its *newest reading*
+per project is now each point's newest reading through the primary key and
+the newest of those - Home's lookup - not `max(ts)` over the join to
+`bas_readings` (synthetic data, 2.88 million readings: about 560 ms to about
+3 ms); a test holds each project's age to the old statement's answer, an
+uncollected and a hidden point included. **Home no longer runs the Collection Health read**: since #176 its
+card shows only the newest reading's age, so `lib/modules/bas/home-reads.ts`
+asks for that in one statement (each point's newest reading through the
+primary key, not a scan of `bas_readings`) and, for module admins, counts the
+new gaps in one more, over Collection Health's own list of the newest 100 -
+that list's cap kept, so the line says what it said. A slow Home read is
+*Status unavailable* on the card and no gaps line, the rest of Home drawn, as
+before. **No Collection Health query changed and nothing is cached.** Not yet
+known: which section is slow in production - `reading_totals` counts every
+row of `bas_readings` on every load and is the first suspect. The CSV export
+streams outside a transaction and is not on the helper. `runbook.md` →
+*Collection Health says "That did not load" on a first load and works on
+reload* (the rule and the table of limits); `tests/bas-health-read-timing.test.ts`,
+`tests/bas-read-limits.test.ts`, `tests/bas-home-soft-failure.test.ts`.
 
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 

@@ -26,5 +26,6 @@ const ROUTE = "/api/modules/bas/dashboard";
  * The response carries nothing that counts a risk state, for anybody.
  */
 export async function GET() {
-  return withBas(ROUTE, async (viewer) => ok(await getDashboard(viewer)));
+  // `route` is the label on the read's timing line (bas.route_timing).
+  return withBas(ROUTE, async (viewer) => ok(await getDashboard(viewer, { route: ROUTE })));
 }

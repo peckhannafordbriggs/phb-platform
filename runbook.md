@@ -9367,6 +9367,133 @@ Prisma alone passes either way, which is exactly how this survived four phases.
 
 ---
 
+## Collection Health says "That did not load" on a first load and works on reload
+
+**Symptom.** A module admin opens Collection Health and gets *That did not
+load*. Reloading the page works. Seen in production on 2026-12-09.
+
+**Cause.** The screen is one read, `getCollectionHealth`: sixteen statements
+(eighteen under a filter) inside one transaction, so every figure is measured
+from one `now()`. Until 2026-12-10 that transaction ran on Prisma's default
+limit of 5,000 ms. A first load took 5,525 ms and then 8,529 ms, each cut off
+at a different statement - the total ran over, not one query - and the log
+said `bas.route_failed` with *A query cannot be executed on an expired
+transaction*. A warm load takes about 3 seconds, which is why a reload worked.
+
+**What was changed (2026-12-10).** No Collection Health query, and no cache.
+
+- **The limit is 20 seconds**, chosen in `lib/modules/bas/timed-read.ts`: more
+  than twice the slowest load seen, and well inside the screen's 60-second
+  poll, so a cut-off request is never still running when the next one starts.
+- **PostgreSQL stops the work 1.5 seconds before that.** Each part of the read
+  first sets a transaction-local `statement_timeout` to what is left of 18.5
+  seconds. Without it Prisma does not cancel the statement that is running; it
+  waits for it. A read stopped this way fails with `57014`, *canceling
+  statement due to statement timeout*, or *BAS read timeout: the … database
+  budget was spent before section "…" started*.
+- **Every read writes one line, `bas.route_timing`**, on success and on
+  failure.
+
+**The rule for every Building Automation read, and the limit each has.** A
+page a person opens on purpose and waits for gets 20 seconds. A card on a
+landing page gives up at 5 seconds and fails soft: the card says its figure
+is unavailable and the rest of the page is drawn. **Only Home's two reads
+have the 5-second limit.**
+
+| Read | `route` on the timing line | Limit | PostgreSQL stops at |
+|---|---|---|---|
+| Collection Health | `/api/modules/bas/collection-health` | 20 s | 18.5 s |
+| Point Explorer | `/api/modules/bas/point-explorer` | 20 s | 18.5 s |
+| The readings table | `/api/modules/bas/point-readings` | 20 s | 18.5 s |
+| *Explain this trend* (its Point Explorer read) | `trend-summary:point-explorer` | 20 s | 18.5 s |
+| Projects | `/api/modules/bas/dashboard` | 20 s | 18.5 s |
+| Home's Building Automation card | `home:bas-card` | 5 s | 4.5 s |
+| Home's *new data gaps* line | `home:new-gaps` | 5 s | 4.5 s |
+
+The two limits are `BAS_PAGE_READ_LIMIT` and `BAS_CARD_READ_LIMIT` in
+`lib/modules/bas/timed-read.ts`; a read names one of them and there is no
+default. `tests/bas-read-limits.test.ts` holds each read to its row, and
+fails if anything but Home's two reads uses the 5-second limit. The CSV
+export of the readings table is not one of these: it streams, in chunks,
+outside a transaction.
+
+**Projects is a page, not a card.** It is the tab a person opens the module
+on and waits for. It had the 5-second limit for a few hours on 2026-12-10;
+the live read was then measured at 4.57 seconds, past the 4.5-second stop,
+and it was moved to 20. The same day its *newest reading* stopped walking
+every reading of the project: each point is asked for its newest reading
+through the readings table's primary key, and the project takes the newest
+of those - the lookup Home's card uses. On a test database with synthetic
+data (850 points, 2.88 million readings, three projects) the statement went
+from about 560 ms warm to about 3 ms. Each project's age is unchanged, held
+by `tests/bas-read-limits.test.ts` to the old statement's answer.
+
+**What a person sees at the limit.**
+
+- Collection Health, Point Explorer, the readings table, Projects: *That did
+  not load*, as for any failed request, and `bas.route_failed` in the log
+  beside the timing line.
+- Home's card: *Status unavailable* in place of the reading's age, with
+  `home.bas_figure_failed` in the log. Home's *new data gaps* line: left out.
+  The rest of Home is drawn either way. This is what Home did before.
+
+**Home does not run the Collection Health read (since 2026-12-10).** Its card
+shows the newest reading's age and nothing else, so it asks for that alone:
+one statement, the newest reading of each point through the readings table's
+primary key, section `newest_reading`. The *new data gaps* line, built for
+module admins only, is one count over the newest 100 recorded gaps - the list
+Collection Health shows, with that list's cap - section `new_gaps`. Both are
+in `lib/modules/bas/home-reads.ts`. Until that date Home ran the whole
+Collection Health read twice per page load for these two numbers.
+
+**How to read the timing line.**
+
+```
+{"level":"info","event":"bas.route_timing","route":"/api/modules/bas/collection-health","outcome":"ok","durationMs":374,"limitMs":20000,"sectionsMs":{"begin":109,"now":9,"selection":13,"totals":15,"reading_totals":129,"points":14,"vanished":7,"stopped":7,"plausibility":50,"runs":6,"newest_run":2,"collector_pass":2,"run_records":3,"run_gap":3,"data_gaps":3,"commit":2}}
+```
+
+(From a test database with synthetic readings. The numbers are not
+production's.)
+
+- `durationMs` is the whole read; `limitMs` is the limit it ran under.
+- `sectionsMs` is milliseconds per part, in the order they run. `begin` is the
+  wait for a database connection; `commit` is the end of the transaction. A
+  filtered screen adds `unfiltered_totals` and `unfiltered_plausibility`.
+- `outcome` is `ok`, `failed` (level `warn`), or `refused` - a building or
+  station that is not available, which the screen answers 404.
+- `failedSection` is the part that was running when it failed.
+- The line holds numbers and section names only: no point, building or person.
+- The example is Collection Health's. Every read in the table above writes
+  the same line with its own `route`, `limitMs` (20000 or 5000) and section
+  names.
+
+**What to look for.** Compare a slow first load with a warm one, section by
+section. Two parts read `bas_readings` itself and grow with it:
+`reading_totals` counts every reading in scope on every load, and
+`plausibility` walks back up to 90 days for each point whose value has stopped
+changing. Neither was changed; which one is slow in production is what the
+line is for.
+
+**The log query** (Log Analytics, the platform's workspace):
+
+```
+ContainerAppConsoleLogs_CL | where ContainerAppName_s == 'phbplat-prod-app' | where Log_s has_any ('collection-health','timeout') | project TimeGenerated, Log_s | order by TimeGenerated asc
+```
+
+For the timing lines alone, Home's included, replace the second `where` with
+`where Log_s contains 'bas.route_timing'`.
+
+**If it still fails at 20 seconds**, the limit is not the fix: read
+`failedSection` and the section times, and decide about that statement. Do not
+raise the limit past the 60-second poll.
+
+**If Home's card says *Status unavailable***, find the timing line with
+`route` `home:bas-card` and `outcome` `failed`. Do not raise a card's limit to
+a page's: a landing page that waits 20 seconds for one card is the failure
+this rule is there to prevent.
+
+---
+
 ## Collection Health disagrees with Grafana
 
 **Grafana is the oracle, not the other way round.** It reads the same data and
@@ -14592,6 +14719,20 @@ Space, and it opens; the same again closes it. What is inside is exactly what
 was there before. Each answer opens on its own, and nothing remembers it: a
 reload, or leaving the chat and coming back, shows every one closed.
 
+**One answer starts open.** When the rows came back and no summary could be
+written, the answer is one fixed sentence: *The rows below were retrieved,
+but no summary could be written for them. Read the table directly.* The table
+it points to is inside the section, so for that answer, and only that one,
+the section starts open - on a new answer and when a saved chat is reopened.
+It closes and opens with the same line like any other, and a reload shows it
+open again. It is recognised by the answer's exact text
+(`SUMMARY_FALLBACK_ANSWER` and `isSummaryFallback` in
+`lib/modules/bas/analyze/types.ts`); an answer that only quotes the sentence
+stays closed. For an earlier answer in a chat, the rows inside the open
+section are still behind the one *Rows the database returned* line that
+every earlier answer has. If that sentence appears often, the summary call is
+failing: look for `bas.analyze.summarise_failed` in the log.
+
 **The amber text is the section's warnings, in short.** Every line the open
 section prints in amber has a few words on the closed line, in the order the
 section lists them, joined by a dot. No amber text means nothing inside is
@@ -18288,11 +18429,13 @@ is a parameter.** `az postgres flexible-server show` on 2026-12-04 read
 2026-10-21 it had read 7. It is `postgresBackupRetentionDays` in the
 template, range 7 to 35. **The template's default is 35 since 2026-12-09**
 (it was 7), so a parameters file that leaves the value out keeps the 35 days;
-the owner's `infra/main.parameters.json` carries 35 as well. What can still
-shorten it is a file that SAYS a smaller number - `main.parameters.example.json`
-shows 7, and a deployment from a copy of it would put 7 back and discard
-every restore point older than a week, for good. **Read the live value before
-every deployment and pass it**, the same way as `containerImage`.
+the owner's `infra/main.parameters.json` carries 35 as well, and so does
+`main.parameters.example.json` since 2026-12-10 (it showed 7 until then, and a
+file copied from it before that date may still say 7). What can still shorten
+it is a file that SAYS a smaller number: a deployment from one would put that
+number back and discard every restore point older than it, for good. **Read
+the live value before every deployment and pass it**, the same way as
+`containerImage`.
 
 **Why pg_dump runs as the administrator and not a backup role.** The office
 PC's dump runs as `bas_backup`, a member of `pg_read_all_data`

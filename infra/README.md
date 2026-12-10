@@ -372,8 +372,9 @@ parameterised the same day so that a template deployment cannot silently reset
 a value raised in the portal. Its default is **35** since 2026-12-09 - the live
 value (read 2026-12-04) and the most the service allows; it was 7 before, the
 live value on 2026-10-21. Read it before a deployment and pass what the server
-holds, or the number you mean. `main.parameters.example.json` still shows 7:
-a file copied from it must be given the live value.
+holds, or the number you mean. `main.parameters.example.json` shows 35 since
+2026-12-10; it showed 7 until then, so a file copied from it earlier must be
+given the live value.
 
 ## Four things that are deliberate
 

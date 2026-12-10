@@ -300,8 +300,9 @@ module admins are who can act on it. The tab is `adminOnly`, the page is
 the screen fetches, `/api/modules/bas/collection-health`, is wrapped by
 `withBasSettings` and refuses anybody else before it reads the query string.
 No permission, role, table or migration was added. Nothing below changed for
-a module admin. The service function `getCollectionHealth` is still called on
-the server by Home (`getHomeData` in `lib/home/service.ts`). Home's
+a module admin. Home (`getHomeData` in `lib/home/service.ts`) no longer
+calls the service function `getCollectionHealth`: since 2026-12-10 it runs
+two one-statement reads of its own, in `lib/modules/bas/home-reads.ts`. Home's
 *Building Automation* card is the same for every BAS user since 2026-12-10:
 the newest reading's age and nothing about risk (`basFreshnessFigure`),
 boxed in maroon once it is over an hour old. Home's *new data gaps* line
@@ -451,8 +452,11 @@ what the other tabs read and nothing more.
 a button - *What was actually queried* - and beside it, in amber, a few words
 for every warning inside: *18 gaps, 971.8 hours with no readings · results
 cut off at 200 rows*. Nothing beside it means nothing inside is a warning.
-Open or closed is per answer and is not remembered. The answer, the *No data
-matched* label and the no-query label are outside the fold. `runbook.md` →
+Open or closed is per answer and is not remembered. One answer starts open:
+the fixed sentence written when no summary could be written (*…Read the
+table directly.*), because the table it points to is inside the section. The
+answer, the *No data matched* label and the no-query label are outside the
+fold. `runbook.md` →
 *An Analyze answer shows one line, "What was actually queried", and the gaps
 and rows are not on screen*; `WHY-ITS-BUILT-THIS-WAY.md` § 110.
 

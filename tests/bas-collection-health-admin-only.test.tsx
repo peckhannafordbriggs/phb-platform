@@ -772,7 +772,9 @@ describe("4. Projects is the same card for a module admin and for everyone else"
     const route = withoutComments(await readFile(repo("app/api/modules/bas/dashboard/route.ts"), "utf8"));
     // One answer: no admin check to choose between two, and no second shape.
     expect(route).not.toMatch(/hasModuleAdmin|requireModuleAdmin|narrowDashboard/);
-    expect(route).toContain("getDashboard(viewer)");
+    // The second argument is the route's own path, a constant: the label on
+    // the read's timing line (2026-12-10). It is nothing about the viewer.
+    expect(route).toContain("getDashboard(viewer, { route: ROUTE })");
     // Nothing the browser sent takes part: the handler takes no request.
     expect(route).toContain("export async function GET()");
 

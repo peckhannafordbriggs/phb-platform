@@ -5994,6 +5994,17 @@ a clean answer. So the closed header carries a summary.
   database was consulted is not evidence to go looking for.
 - **The summary stays when the section is open**, so the header does not
   change under the pointer.
+- **One answer starts open (same day, the owner's).** When the rows came
+  back and the model could not write a summary, the answer is a fixed
+  sentence that ends *Read the table directly* - and the table is inside the
+  section. An answer that sends the reader to something folded away is a dead
+  end, so that answer alone starts open, new or reopened from a saved chat.
+  It is recognised by its exact text, from the one constant that
+  `analyze/core.ts` writes (`SUMMARY_FALLBACK_ANSWER`,
+  `lib/modules/bas/analyze/types.ts`), not by a new field: a saved turn holds
+  the sentence and nothing else that says so. **If you reword the sentence,
+  keep recognising the old one**, or turns saved under it go back to closed.
+  An answer that merely quotes it stays closed.
 
 **2. Projects and Home: no at-risk figure for anyone.** § 105 took it from
 everyone but module admins; this takes it from them too. It is on Collection

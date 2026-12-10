@@ -51,6 +51,7 @@ import {
   type CsvWideColumn,
 } from "./csv";
 import type { ParsedInput } from "./route-helpers";
+import { BAS_PAGE_READ_LIMIT, timedRead } from "./timed-read";
 import {
   HIDDEN_POINT_MESSAGE,
   POINT_NOT_AVAILABLE_MESSAGE,
@@ -166,7 +167,12 @@ export interface ReadingsRequest {
 export interface PointReadingsOptions extends ReadingsRequest {
   /** Test seam. Nothing in the application passes it. */
   pageSize?: number;
+  /** What the `bas.route_timing` line calls this read. Changes no query. */
+  route?: string;
 }
+
+/** The timing line's `route` for a caller that names none (a test). */
+export const INTERNAL_READINGS_ROUTE = "internal:point-readings";
 
 export interface ExportOptions extends ReadingsRequest {
   /** Test seams. Nothing in the application passes either. */
@@ -324,32 +330,40 @@ export async function getPointReadings(
   const { from, to } = resolveRange(options);
   const scope = await basSiteScope(viewer);
 
-  const result = await prisma.$transaction(async (tx) => {
-    const point = await loadPoint(tx, scope.entitled, options.pointId);
+  // A PAGE'S LIMIT, 20 SECONDS (2026-12-10): the readings table is asked for
+  // and waited for. Every statement in a named section - see timed-read.ts for
+  // the rule, the database-side stop and the timing line.
+  const result = await timedRead(
+    { route: options.route ?? INTERNAL_READINGS_ROUTE, limit: BAS_PAGE_READ_LIMIT },
+    async (tx, section) => {
+    const point = await section("point", () => loadPoint(tx, scope.entitled, options.pointId));
     const pointId = point.point_id;
-    const valueKind = await resolveValueKind(tx, point.data_type, pointId, from, to);
+    const valueKind = await section("value_kind", () =>
+      resolveValueKind(tx, point.data_type, pointId, from, to),
+    );
 
     const total = (
-      await tx.$queryRaw<Array<{ total: number }>>`
+      await section("count", () => tx.$queryRaw<Array<{ total: number }>>`
         SELECT count(*)::int AS total
         FROM bas_readings
         WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to}
-      `
+      `)
     )[0]!.total;
 
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(Math.max(1, options.page ?? 1), pages);
 
-    const rows = await tx.$queryRaw<RawReadingRow[]>`
+    const rows = await section("rows", () => tx.$queryRaw<RawReadingRow[]>`
       SELECT ${TS_EXACT} AS ts, value_num, value_bool, value_str, status
       FROM bas_readings
       WHERE point_id = ${pointId} AND ts >= ${from} AND ts < ${to}
       ORDER BY ts DESC
       LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
-    `;
+    `);
 
     return { point, valueKind, total, pages, page, rows };
-  });
+    },
+  );
 
   logger.info("bas.point_readings", {
     employeeId: scope.employeeId,
