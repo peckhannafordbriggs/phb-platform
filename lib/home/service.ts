@@ -336,7 +336,8 @@ async function basCardFor(
       };
     }
 
-    const health = await getCollectionHealth(viewer);
+    // `route` is only the label on the read's timing line (bas.route_timing).
+    const health = await getCollectionHealth(viewer, { route: "home:bas-card" });
 
     return {
       ...card,
@@ -444,7 +445,7 @@ async function newGapsSince(
     const availability = await basDataAvailability();
     if (!availability.available) return null;
 
-    const health = await getCollectionHealth(viewer);
+    const health = await getCollectionHealth(viewer, { route: "home:new-gaps" });
 
     /**
      * Dated by `detectedAt`, never by `gapStart`. A gap is recorded once it is

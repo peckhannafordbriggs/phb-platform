@@ -9366,6 +9366,76 @@ Prisma alone passes either way, which is exactly how this survived four phases.
 
 ---
 
+## Collection Health says "That did not load" on a first load and works on reload
+
+**Symptom.** A module admin opens Collection Health and gets *That did not
+load*. Reloading the page works. Seen in production on 2026-12-09.
+
+**Cause.** The screen is one read, `getCollectionHealth`: sixteen statements
+(eighteen under a filter) inside one transaction, so every figure is measured
+from one `now()`. Until 2026-12-10 that transaction ran on Prisma's default
+limit of 5,000 ms. A first load took 5,525 ms and then 8,529 ms, each cut off
+at a different statement - the total ran over, not one query - and the log
+said `bas.route_failed` with *A query cannot be executed on an expired
+transaction*. A warm load takes about 3 seconds, which is why a reload worked.
+
+**What was changed (2026-12-10).** No query, and no cache.
+
+- **The limit is 20 seconds**, chosen in `lib/modules/bas/timed-read.ts`: more
+  than twice the slowest load seen, and well inside the screen's 60-second
+  poll, so a cut-off request is never still running when the next one starts.
+- **PostgreSQL stops the work 1.5 seconds before that.** Each part of the read
+  first sets a transaction-local `statement_timeout` to what is left of 18.5
+  seconds. Without it Prisma does not cancel the statement that is running; it
+  waits for it. A read stopped this way fails with `57014`, *canceling
+  statement due to statement timeout*, or *BAS read timeout: the … database
+  budget was spent before section "…" started*.
+- **Every read writes one line, `bas.route_timing`**, on success and on
+  failure.
+
+**How to read the timing line.**
+
+```
+{"level":"info","event":"bas.route_timing","route":"/api/modules/bas/collection-health","outcome":"ok","durationMs":374,"limitMs":20000,"sectionsMs":{"begin":109,"now":9,"selection":13,"totals":15,"reading_totals":129,"points":14,"vanished":7,"stopped":7,"plausibility":50,"runs":6,"newest_run":2,"collector_pass":2,"run_records":3,"run_gap":3,"data_gaps":3,"commit":2}}
+```
+
+(From a test database with synthetic readings. The numbers are not
+production's.)
+
+- `durationMs` is the whole read; `limitMs` is the limit it ran under.
+- `sectionsMs` is milliseconds per part, in the order they run. `begin` is the
+  wait for a database connection; `commit` is the end of the transaction. A
+  filtered screen adds `unfiltered_totals` and `unfiltered_plausibility`.
+- `outcome` is `ok`, `failed` (level `warn`), or `refused` - a building or
+  station that is not available, which the screen answers 404.
+- `failedSection` is the part that was running when it failed.
+- The line holds numbers and section names only: no point, building or person.
+- **Home runs the same read twice per page load**, for its Building Automation
+  card and its *new data gaps* line. Those lines carry `route` `home:bas-card`
+  and `home:new-gaps`.
+
+**What to look for.** Compare a slow first load with a warm one, section by
+section. Two parts read `bas_readings` itself and grow with it:
+`reading_totals` counts every reading in scope on every load, and
+`plausibility` walks back up to 90 days for each point whose value has stopped
+changing. Neither was changed; which one is slow in production is what the
+line is for.
+
+**The log query** (Log Analytics, the platform's workspace):
+
+```
+ContainerAppConsoleLogs_CL | where ContainerAppName_s == 'phbplat-prod-app' | where Log_s has_any ('collection-health','timeout') | project TimeGenerated, Log_s | order by TimeGenerated asc
+```
+
+For the timing lines alone, Home's included, replace the second `where` with
+`where Log_s contains 'bas.route_timing'`.
+
+**If it still fails at 20 seconds**, the limit is not the fix: read
+`failedSection` and the section times, and decide about that statement. Do not
+raise the limit past the 60-second poll.
+
+---
+
 ## Collection Health disagrees with Grafana
 
 **Grafana is the oracle, not the other way round.** It reads the same data and
@@ -18193,11 +18263,13 @@ is a parameter.** `az postgres flexible-server show` on 2026-12-04 read
 2026-10-21 it had read 7. It is `postgresBackupRetentionDays` in the
 template, range 7 to 35. **The template's default is 35 since 2026-12-09**
 (it was 7), so a parameters file that leaves the value out keeps the 35 days;
-the owner's `infra/main.parameters.json` carries 35 as well. What can still
-shorten it is a file that SAYS a smaller number - `main.parameters.example.json`
-shows 7, and a deployment from a copy of it would put 7 back and discard
-every restore point older than a week, for good. **Read the live value before
-every deployment and pass it**, the same way as `containerImage`.
+the owner's `infra/main.parameters.json` carries 35 as well, and so does
+`main.parameters.example.json` since 2026-12-10 (it showed 7 until then, and a
+file copied from it before that date may still say 7). What can still shorten
+it is a file that SAYS a smaller number: a deployment from one would put that
+number back and discard every restore point older than it, for good. **Read
+the live value before every deployment and pass it**, the same way as
+`containerImage`.
 
 **Why pg_dump runs as the administrator and not a backup role.** The office
 PC's dump runs as `bas_backup`, a member of `pg_read_all_data`

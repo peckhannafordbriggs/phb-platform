@@ -1639,7 +1639,10 @@ describe("the nightly database backup is conditional, identity-only, and holds n
       parameters: Record<string, { value: unknown }>;
     };
     expect(example.parameters.enableDbBackup?.value).toBe(false);
-    expect(example.parameters.postgresBackupRetentionDays?.value).toBe(7);
+    // 35 since 2026-12-10 (7 before): production's value and the template's
+    // default. A file copied from the example must not be the one that says a
+    // smaller number and shortens the server's restore window.
+    expect(example.parameters.postgresBackupRetentionDays?.value).toBe(35);
   });
 
   it("is documented: the README lists what is created, and the runbook has the restore steps", async () => {

@@ -2573,6 +2573,28 @@ the shape is the one this repository recorded in September.
 `WHY-ITS-BUILT-THIS-WAY.md` § 109; `runbook.md` → *A point reads "Data
 lost", or read it every quiet night and no longer does*.
 
+**The Collection Health read has a chosen limit, the database stops before
+it, and every read says where its time went (2026-12-10).** Production, 9
+December: two first loads of Collection Health said *That did not load* and
+worked on reload - `getCollectionHealth`'s one transaction (sixteen
+statements, eighteen under a filter; a transaction for one `now()`, not for a
+snapshot) overran Prisma's DEFAULT 5,000 ms at 5,525 and 8,529 ms, at two
+different statements. `lib/modules/bas/timed-read.ts`: the transaction is
+opened with **20 seconds** (and `maxWait` written down at 2); each named
+`section` first sets a transaction-local `statement_timeout` to what is left
+of 18.5 seconds, so PostgreSQL cancels the running statement itself - without
+it Prisma waits for that statement to finish, measured; and one line,
+**`bas.route_timing`** - `route`, `outcome`, `durationMs`, `limitMs`,
+`sectionsMs`, `failedSection` on a failure - is written per read, numbers and
+section names only. **No query changed and nothing is cached.** Home calls the
+same read twice per page load (`home:bas-card`, `home:new-gaps`) and has the
+same limit. The other three BAS read transactions (Projects, Point Explorer,
+the readings table) are still on the default; `timedRead` is there for them.
+Not yet known: which section is slow in production - `reading_totals` counts
+every row of `bas_readings` on every load and is the first suspect.
+`runbook.md` → *Collection Health says "That did not load" on a first load
+and works on reload*; `tests/bas-health-read-timing.test.ts`.
+
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 
 ---
