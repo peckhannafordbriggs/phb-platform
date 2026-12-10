@@ -13,9 +13,9 @@ import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
 import { BasError } from "@/lib/modules/bas/errors";
 import { resetBasAvailabilityCache } from "@/lib/modules/bas/route-helpers";
 import {
-  BAS_READ_DB_STOP_MARGIN_MS,
+  BAS_CARD_READ_LIMIT,
+  BAS_PAGE_READ_LIMIT,
   BAS_READ_MAX_WAIT_MS,
-  BAS_READ_TIMEOUT_MS,
   BAS_ROUTE_TIMING_EVENT,
   BasReadDeadlineError,
   timedRead,
@@ -151,12 +151,16 @@ afterAll(async () => {
 });
 
 describe("the limit", () => {
-  it("is 20 seconds, with the database stopping 1.5 seconds before it", () => {
-    // Literals, on purpose: changing either constant should have to change
-    // this line too, and the comment in timed-read.ts that argues for it.
-    expect(BAS_READ_TIMEOUT_MS).toBe(20_000);
+  it("is 20 seconds for a page and 5 for a card, with the database stopping before each", () => {
+    // Literals, on purpose: changing a limit should have to change this line
+    // too, and the comment in timed-read.ts that argues for it. Which read
+    // gets which is tests/bas-read-limits.test.ts.
+    expect(BAS_PAGE_READ_LIMIT).toEqual({ timeoutMs: 20_000, dbStopMarginMs: 1_500 });
+    expect(BAS_CARD_READ_LIMIT).toEqual({ timeoutMs: 5_000, dbStopMarginMs: 500 });
     expect(BAS_READ_MAX_WAIT_MS).toBe(2_000);
-    expect(BAS_READ_DB_STOP_MARGIN_MS).toBe(1_500);
+    // Shared objects: nothing may lower a limit for everyone by assignment.
+    expect(Object.isFrozen(BAS_PAGE_READ_LIMIT)).toBe(true);
+    expect(Object.isFrozen(BAS_CARD_READ_LIMIT)).toBe(true);
   });
 
   it("opens the route's transaction with it, not with Prisma's default", async () => {
@@ -175,7 +179,7 @@ describe("the limit", () => {
   it("gives every section what is left of the database's budget, inside the transaction only", async () => {
     const seen: number[] = [];
 
-    await timedRead({ route: "test:budget" }, async (tx, section) => {
+    await timedRead({ route: "test:budget", limit: BAS_PAGE_READ_LIMIT }, async (tx, section) => {
       for (const name of ["first", "second"]) {
         const rows = await section(name, () =>
           tx.$queryRaw<Array<{ ms: string }>>`
@@ -186,7 +190,7 @@ describe("the limit", () => {
       }
     });
 
-    const budget = BAS_READ_TIMEOUT_MS - BAS_READ_DB_STOP_MARGIN_MS;
+    const budget = BAS_PAGE_READ_LIMIT.timeoutMs - BAS_PAGE_READ_LIMIT.dbStopMarginMs;
     // Under the budget, and close to it: the read has only just begun.
     expect(seen[0]).toBeGreaterThan(budget - 5_000);
     expect(seen[0]).toBeLessThanOrEqual(budget);
@@ -211,7 +215,7 @@ describe("the limit", () => {
     // A limit of 2 s with a margin of 1.7 s is a database budget of 300 ms.
     // The statement asks to sleep for ten seconds.
     const read = timedRead(
-      { route: "test:stop", timeoutMs: 2_000, dbStopMarginMs: 1_700 },
+      { route: "test:stop", limit: { timeoutMs: 2_000, dbStopMarginMs: 1_700 } },
       async (tx, section) => {
         await section("quick", () => tx.$queryRaw`SELECT 1`);
         await section("slow", () => tx.$queryRaw`SELECT pg_sleep(10)`);
@@ -245,7 +249,7 @@ describe("the limit", () => {
 
     // Limit and margin equal: a budget of nothing.
     const read = timedRead(
-      { route: "test:spent", timeoutMs: 1_000, dbStopMarginMs: 1_000 },
+      { route: "test:spent", limit: { timeoutMs: 1_000, dbStopMarginMs: 1_000 } },
       async (tx, section) =>
         section("never", async () => {
           sent = true;
@@ -354,7 +358,7 @@ describe("the timing line", () => {
     const boom = new Error("boom");
 
     await expect(
-      timedRead({ route: "test:fails" }, async (tx, section) => {
+      timedRead({ route: "test:fails", limit: BAS_PAGE_READ_LIMIT }, async (tx, section) => {
         await section("first", () => tx.$queryRaw`SELECT 1`);
         await section("second", async () => {
           throw boom;
@@ -377,7 +381,7 @@ describe("the timing line", () => {
 
   it("adds up a section that runs twice, and calls a refusal a refusal", async () => {
     await expect(
-      timedRead({ route: "test:twice" }, async (tx, section) => {
+      timedRead({ route: "test:twice", limit: BAS_PAGE_READ_LIMIT }, async (tx, section) => {
         await section("same", () => tx.$queryRaw`SELECT 1`);
         await section("same", () => tx.$queryRaw`SELECT 1`);
         throw new BasError("site_not_found", "That building is not available.");

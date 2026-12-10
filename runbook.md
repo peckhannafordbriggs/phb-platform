@@ -9380,7 +9380,7 @@ at a different statement - the total ran over, not one query - and the log
 said `bas.route_failed` with *A query cannot be executed on an expired
 transaction*. A warm load takes about 3 seconds, which is why a reload worked.
 
-**What was changed (2026-12-10).** No query, and no cache.
+**What was changed (2026-12-10).** No Collection Health query, and no cache.
 
 - **The limit is 20 seconds**, chosen in `lib/modules/bas/timed-read.ts`: more
   than twice the slowest load seen, and well inside the screen's 60-second
@@ -9393,6 +9393,47 @@ transaction*. A warm load takes about 3 seconds, which is why a reload worked.
   budget was spent before section "…" started*.
 - **Every read writes one line, `bas.route_timing`**, on success and on
   failure.
+
+**The rule for every Building Automation read, and the limit each has.** A
+page a person opens on purpose and waits for gets 20 seconds. A card on a
+landing page gives up at 5 seconds and fails soft: the card says its figure
+is unavailable and the rest of the page is drawn.
+
+| Read | `route` on the timing line | Limit | PostgreSQL stops at |
+|---|---|---|---|
+| Collection Health | `/api/modules/bas/collection-health` | 20 s | 18.5 s |
+| Point Explorer | `/api/modules/bas/point-explorer` | 20 s | 18.5 s |
+| The readings table | `/api/modules/bas/point-readings` | 20 s | 18.5 s |
+| *Explain this trend* (its Point Explorer read) | `trend-summary:point-explorer` | 20 s | 18.5 s |
+| Projects cards | `/api/modules/bas/dashboard` | 5 s | 4.5 s |
+| Home's Building Automation card | `home:bas-card` | 5 s | 4.5 s |
+| Home's *new data gaps* line | `home:new-gaps` | 5 s | 4.5 s |
+
+The two limits are `BAS_PAGE_READ_LIMIT` and `BAS_CARD_READ_LIMIT` in
+`lib/modules/bas/timed-read.ts`; a read names one of them and there is no
+default. `tests/bas-read-limits.test.ts` holds each read to its row. The CSV
+export of the readings table is not one of these: it streams, in chunks,
+outside a transaction.
+
+**What a person sees at the limit.**
+
+- Collection Health, Point Explorer, the readings table: *That did not load*,
+  as for any failed request, and `bas.route_failed` in the log beside the
+  timing line.
+- Projects: the same. It ran on Prisma's default 5 seconds before; the limit
+  is now written down, and PostgreSQL stops the work at 4.5.
+- Home's card: *Status unavailable* in place of the reading's age, with
+  `home.bas_figure_failed` in the log. Home's *new data gaps* line: left out.
+  The rest of Home is drawn either way. This is what Home did before.
+
+**Home does not run the Collection Health read (since 2026-12-10).** Its card
+shows the newest reading's age and nothing else, so it asks for that alone:
+one statement, the newest reading of each point through the readings table's
+primary key, section `newest_reading`. The *new data gaps* line, built for
+module admins only, is one count over the newest 100 recorded gaps - the list
+Collection Health shows, with that list's cap - section `new_gaps`. Both are
+in `lib/modules/bas/home-reads.ts`. Until that date Home ran the whole
+Collection Health read twice per page load for these two numbers.
 
 **How to read the timing line.**
 
@@ -9411,9 +9452,9 @@ production's.)
   station that is not available, which the screen answers 404.
 - `failedSection` is the part that was running when it failed.
 - The line holds numbers and section names only: no point, building or person.
-- **Home runs the same read twice per page load**, for its Building Automation
-  card and its *new data gaps* line. Those lines carry `route` `home:bas-card`
-  and `home:new-gaps`.
+- The example is Collection Health's. Every read in the table above writes
+  the same line with its own `route`, `limitMs` (20000 or 5000) and section
+  names.
 
 **What to look for.** Compare a slow first load with a warm one, section by
 section. Two parts read `bas_readings` itself and grow with it:
@@ -9434,6 +9475,11 @@ For the timing lines alone, Home's included, replace the second `where` with
 **If it still fails at 20 seconds**, the limit is not the fix: read
 `failedSection` and the section times, and decide about that statement. Do not
 raise the limit past the 60-second poll.
+
+**If Home's card says *Status unavailable* or a Projects page does not load**,
+find the timing line with that `route` and `outcome` `failed`. Do not raise a
+card's limit to a page's: a landing page that waits 20 seconds for one card is
+the failure this rule is there to prevent.
 
 ---
 

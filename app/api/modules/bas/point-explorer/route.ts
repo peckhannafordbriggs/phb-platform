@@ -94,6 +94,8 @@ export async function GET(request: Request) {
       try {
         return ok(
           await getPointExplorer(viewer, {
+            // The label on the read's timing line (bas.route_timing).
+            route: ROUTE,
             windowDays: input.days,
             range:
               input.from !== undefined && input.to !== undefined

@@ -1,6 +1,5 @@
 import { Prisma } from "@/lib/generated/prisma/client";
 import type { Viewer } from "@/lib/authz";
-import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { BasError } from "./errors";
 import type {
@@ -69,7 +68,7 @@ import {
   type PlausibilitySummary,
 } from "./plausibility";
 import { plausibilityLateral } from "./plausibility-sql";
-import { timedRead } from "./timed-read";
+import { BAS_CARD_READ_LIMIT, BAS_PAGE_READ_LIMIT, timedRead } from "./timed-read";
 import { orderStationTree } from "./station-tree";
 import { loadSeriesStats } from "./auto-hide";
 import { decodeNiagaraName } from "./suggestions";
@@ -737,14 +736,16 @@ export interface CollectionHealthOptions extends BasSelectionRequest {
   windowDays?: number;
   /**
    * What the `bas.route_timing` line calls this read (2026-12-10): the route's
-   * path from the route, a label of their own from Home's two calls. Written to
-   * the log and read by nothing else - it changes no query and no figure.
+   * path. Written to the log and read by nothing else - it changes no query
+   * and no figure. (Home no longer calls this read: lib/modules/bas/home-reads.ts.)
    */
   route?: string;
 }
 
 /** The timing line's `route` for a caller that names none (a script, a test). */
 export const INTERNAL_READ_ROUTE = "internal:collection-health";
+export const INTERNAL_DASHBOARD_ROUTE = "internal:dashboard";
+export const INTERNAL_EXPLORER_ROUTE = "internal:point-explorer";
 
 /**
  * Everything the Collection Health screen shows, in one round trip.
@@ -762,8 +763,9 @@ export const INTERNAL_READ_ROUTE = "internal:collection-health";
  * each statement sees the rows committed when IT started, and a collector pass
  * that commits between two of them is in the later one only. It sets no role.
  * Its one SET LOCAL is the statement timeout timed-read.ts puts before each
- * section. The limit is 20 seconds, chosen there; until this date it was
- * Prisma's default of 5, which a first load in production overran twice.
+ * section. The limit is a page's, 20 seconds, chosen there; until this date
+ * it was Prisma's default of 5, which a first load in production overran
+ * twice.
  *
  * Read-only. Nothing in this module writes to `bas_*` - the collector owns those
  * rows, and `bas_readings` cannot be re-fetched from anywhere once the station
@@ -782,7 +784,9 @@ export async function getCollectionHealth(
   // and writes the `bas.route_timing` line - see timed-read.ts. A statement
   // added outside a section is one production cannot time, and
   // tests/bas-health-read-timing.test.ts fails on it.
-  const result = await timedRead({ route: options.route ?? INTERNAL_READ_ROUTE }, async (tx, section) => {
+  const result = await timedRead(
+    { route: options.route ?? INTERNAL_READ_ROUTE, limit: BAS_PAGE_READ_LIMIT },
+    async (tx, section) => {
     const observedAt = firstRow(
       await section("now", () => tx.$queryRaw<Array<{ now: Date }>>`SELECT now() AS now`),
       "now()",
@@ -1450,17 +1454,26 @@ function projectScope(entitled: bigint[] | null): Prisma.Sql {
  * the same scope: if the card query ever drops or doubles a project, the
  * screen can tell. One transaction, one `now()`, like every other read here.
  */
-export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
+export async function getDashboard(
+  viewer: Viewer,
+  read: { route?: string } = {},
+): Promise<BasDashboard> {
   const scope = await basSiteScope(viewer);
   const entitled = scope.entitled;
 
-  const result = await prisma.$transaction(async (tx) => {
+  // A CARD'S LIMIT, 5 SECONDS (2026-12-10): the Projects tab is a landing page
+  // of cards, and five is what this read ran on before it had a chosen limit.
+  // Every statement in a named section, as in getCollectionHealth - see
+  // timed-read.ts for the rule, the database-side stop and the timing line.
+  const result = await timedRead(
+    { route: read.route ?? INTERNAL_DASHBOARD_ROUTE, limit: BAS_CARD_READ_LIMIT },
+    async (tx, section) => {
     const observedAt = firstRow(
-      await tx.$queryRaw<Array<{ now: Date }>>`SELECT now() AS now`,
+      await section("now", () => tx.$queryRaw<Array<{ now: Date }>>`SELECT now() AS now`),
       "now()",
     ).now;
 
-    const rows = await tx.$queryRaw<DashboardRow[]>`
+    const rows = await section("cards", () => tx.$queryRaw<DashboardRow[]>`
       SELECT
         pr.project_id,
         pr.name,
@@ -1494,18 +1507,19 @@ export async function getDashboard(viewer: Viewer): Promise<BasDashboard> {
       JOIN bas_orgs o ON o.org_id = pr.org_id
       WHERE ${projectScope(entitled)}
       ORDER BY o.name, pr.name
-    `;
+    `);
 
     // No joins. The guard against the query above.
     const inDatabase = firstRow(
-      await tx.$queryRaw<Array<{ n: number }>>`
+      await section("project_count", () => tx.$queryRaw<Array<{ n: number }>>`
         SELECT count(*)::int AS n FROM bas_projects pr WHERE ${projectScope(entitled)}
-      `,
+      `),
       "project count",
     ).n;
 
     return { observedAt, rows, inDatabase };
-  });
+    },
+  );
 
   const dashboard: BasDashboard = {
     observedAt: result.observedAt.toISOString(),
@@ -2286,6 +2300,8 @@ export interface CustomRangeRequest {
 
 export interface PointExplorerOptions extends BasSelectionRequest {
   windowDays?: number;
+  /** What the `bas.route_timing` line calls this read. Changes no query. */
+  route?: string;
   /** Absent means "the first point the picker would offer". */
   pointId?: bigint | null;
   /**
@@ -2386,16 +2402,23 @@ export async function getPointExplorer(
   // platform hid (2026-11-23); the screen then shows the note, not a chart.
   let hiddenDuplicate: HiddenDuplicateNote | null = null;
 
-  const result = await prisma.$transaction(async (tx) => {
+  // A PAGE'S LIMIT, 20 SECONDS (2026-12-10): Point Explorer is opened on
+  // purpose and waited for. Every statement in a named section, as in
+  // getCollectionHealth - see timed-read.ts for the rule, the database-side
+  // stop and the timing line. A section named twice (a line's value kind, a
+  // compared line's readings) is summed on the line.
+  const result = await timedRead(
+    { route: options.route ?? INTERNAL_EXPLORER_ROUTE, limit: BAS_PAGE_READ_LIMIT },
+    async (tx, section) => {
     const observedAt = firstRow(
-      await tx.$queryRaw<Array<{ now: Date }>>`SELECT now() AS now`,
+      await section("now", () => tx.$queryRaw<Array<{ now: Date }>>`SELECT now() AS now`),
       "now()",
     ).now;
 
     // The same three-level cascade as Collection Health, and it narrows WHICH
     // POINTS ARE SELECTABLE - the picker below is built from healthSitesV, so a
     // JACE filter reduces the list rather than merely greying out the chart.
-    const selection = await resolveSelection(tx, entitled, options);
+    const selection = await section("selection", () => resolveSelection(tx, entitled, options));
     const { siteIds, stationId } = selection;
 
     // Grafana's $point variable query, plus the columns the screen needs that a
@@ -2410,7 +2433,7 @@ export async function getPointExplorer(
     // Aliased, because bas_points is joined below and both carry station_id.
     const healthSitesV = Prisma.sql`${siteFilter(siteIds, Prisma.sql`v.site_id`)}
       AND ${stationFilter(stationId, Prisma.sql`v.station_id`)}`;
-    const pointRows = await tx.$queryRaw<PointOptionRow[]>`
+    const pointRows = await section("point_options", () => tx.$queryRaw<PointOptionRow[]>`
       SELECT ${pointOptionColumns()}
       FROM bas_v_point v
       -- B8.3: a hidden point leaves this picker. It is still collected and
@@ -2422,7 +2445,7 @@ export async function getPointExplorer(
       -- By the name on screen, so the picker reads alphabetically to the
       -- person using it; point_id breaks ties, as before.
       ORDER BY v.site_name, ${shownPointName(Prisma.sql`v`)}, v.point_id
-    `;
+    `);
 
     // No point at all when the caller said so; otherwise the requested point,
     // or the first the picker offers.
@@ -2440,7 +2463,7 @@ export async function getPointExplorer(
       // yesterday must not read as the point having ceased to exist - and the
       // fix is a checkbox, not a query. Scoped exactly as the picker is, so
       // this can only ever describe a point the viewer could see if shown.
-      const hidden = await tx.$queryRaw<HiddenPointRow[]>`
+      const hidden = await section("hidden_point", () => tx.$queryRaw<HiddenPointRow[]>`
         SELECT v.point_id, p.niagara_history_name, p.unit, p.hidden_source, p.hidden_reason,
                p.duplicate_of, p.stopped_since,
                COALESCE(st.display_name, st.niagara_station_name) AS station_name
@@ -2449,12 +2472,16 @@ export async function getPointExplorer(
         JOIN bas_stations st ON st.station_id = p.station_id
         WHERE v.point_id = ${requestedPointId}
           AND v.is_active AND NOT p.is_visible AND ${healthSitesV}
-      `;
+      `);
       // A dead copy the PLATFORM hid (2026-11-23) is not an error: the screen
       // says what it reads and links to the live point. One a person hid is
       // refused as before.
       const copy = hidden[0];
-      if (copy !== undefined) hiddenDuplicate = await loadHiddenDuplicate(tx, copy, siteIds, observedAt);
+      if (copy !== undefined) {
+        hiddenDuplicate = await section("hidden_duplicate", () =>
+          loadHiddenDuplicate(tx, copy, siteIds, observedAt),
+        );
+      }
       if (hiddenDuplicate === null) {
         throw new BasError(
           "point_not_found",
@@ -2498,18 +2525,18 @@ export async function getPointExplorer(
     // the database so that "today" and the bounds are read off one clock.
     const range = firstRow(
       customRange !== null
-        ? await tx.$queryRaw<RangeRow[]>`
+        ? await section("range", () => tx.$queryRaw<RangeRow[]>`
             SELECT
               (${customRange.from}::date::timestamp AT TIME ZONE ${zone}) AS from_ts,
               ((${customRange.to}::date + 1)::timestamp AT TIME ZONE ${zone}) AS to_ts,
               to_char((now() AT TIME ZONE ${zone})::date, 'YYYY-MM-DD') AS today
-          `
-        : await tx.$queryRaw<RangeRow[]>`
+          `)
+        : await section("range", () => tx.$queryRaw<RangeRow[]>`
             SELECT
               now() - make_interval(days => ${windowDays}::int) AS from_ts,
               now() AS to_ts,
               to_char((now() AT TIME ZONE ${zone})::date, 'YYYY-MM-DD') AS today
-          `,
+          `),
       "range",
     );
 
@@ -2535,7 +2562,7 @@ export async function getPointExplorer(
     // poll; the whole-table min/max would be a sequential scan, because a
     // BRIN index cannot answer min or max.
     const calendar = firstRow(
-      await tx.$queryRaw<CalendarRow[]>`
+      await section("calendar", () => tx.$queryRaw<CalendarRow[]>`
         WITH per_point AS (
           SELECT
             (SELECT min(r.ts) FROM bas_readings r WHERE r.point_id = p.point_id) AS earliest,
@@ -2553,7 +2580,7 @@ export async function getPointExplorer(
           extract(year FROM (max(latest) AT TIME ZONE ${zone}))::int AS last_year,
           to_char((now() AT TIME ZONE ${zone})::date, 'YYYY-MM-DD') AS today
         FROM per_point
-      `,
+      `),
       "calendar",
     );
 
@@ -2564,7 +2591,9 @@ export async function getPointExplorer(
     // in a building the viewer may see, on any JACE; each one's kind is
     // resolved over the range, then the axis rule runs over all of them in
     // order and a line that would need a third axis is left off, named.
-    const primaryKind = await resolveValueKind(tx, selectedPoint.data_type, pointId, from, to);
+    const primaryKind = await section("value_kind", () =>
+      resolveValueKind(tx, selectedPoint.data_type, pointId, from, to),
+    );
     const asked = [...new Set((options.comparePointIds ?? []).map(String))]
       .filter((id) => id !== pointId.toString())
       .map((id) => BigInt(id));
@@ -2574,14 +2603,14 @@ export async function getPointExplorer(
     const found =
       wanted.length === 0
         ? []
-        : await tx.$queryRaw<PointOptionRow[]>`
+        : await section("compare_points", () => tx.$queryRaw<PointOptionRow[]>`
             SELECT ${pointOptionColumns()}
             FROM bas_v_point v
             ${POINT_OPTION_JOINS}
             WHERE v.point_id IN (${Prisma.join(wanted)})
               AND v.is_active AND p.is_visible
               AND ${siteFilter(entitled, Prisma.sql`st.site_id`)}
-          `;
+          `);
     const byId = new Map(found.map((row) => [row.point_id, row]));
     const unavailable = wanted.filter((id) => !byId.has(id)).length;
     if (unavailable > 0) comparisonNotes.push(describeUnavailableLines(unavailable));
@@ -2590,7 +2619,12 @@ export async function getPointExplorer(
     for (const id of wanted) {
       const row = byId.get(id);
       if (row === undefined) continue;
-      others.push({ row, valueKind: await resolveValueKind(tx, row.data_type, row.point_id, from, to) });
+      others.push({
+        row,
+        valueKind: await section("value_kind", () =>
+          resolveValueKind(tx, row.data_type, row.point_id, from, to),
+        ),
+      });
     }
     const identity = (row: PointOptionRow, kind: ValueKind): LineIdentity => {
       const option = toPointOption(row, kind);
@@ -2612,26 +2646,28 @@ export async function getPointExplorer(
     const lineMaxRaw = lineShare(maxRaw, lineCount);
     const lineMaxBuckets = lineShare(maxBuckets, lineCount);
 
-    const series = await loadSeries(tx, {
-      pointId,
-      dataType: selectedPoint.data_type,
-      zone,
-      from,
-      to,
-      maxRaw: lineMaxRaw,
-      maxBuckets: lineMaxBuckets,
-      valueKind: primaryKind,
-    });
+    const series = await section("series", () =>
+      loadSeries(tx, {
+        pointId,
+        dataType: selectedPoint.data_type,
+        zone,
+        from,
+        to,
+        maxRaw: lineMaxRaw,
+        maxBuckets: lineMaxBuckets,
+        valueKind: primaryKind,
+      }),
+    );
     const { valueKind, stats, latest, trend, buckets, bucketSeconds } = series;
 
     // The first and last reading held for this point, ever. What the screen
     // says when the range starts before the data does, or holds none of it.
     const extent = firstRow(
-      await tx.$queryRaw<ExtentRow[]>`
+      await section("extent", () => tx.$queryRaw<ExtentRow[]>`
         SELECT min(ts) AS earliest, max(ts) AS latest
         FROM bas_readings
         WHERE point_id = ${pointId}
-      `,
+      `),
       "point extent",
     );
 
@@ -2652,20 +2688,22 @@ export async function getPointExplorer(
       readings: stats.readings,
       periodS,
     });
-    const breakRows = await breaksOver(tx, pointId, from, to, expected.breakThresholdS);
+    const breakRows = await section("breaks", () =>
+      breaksOver(tx, pointId, from, to, expected.breakThresholdS),
+    );
     // What the collector recorded as lost inside the range: holes for every
     // point, and the only holes a point with no interval can have.
-    const recordedGaps = await tx.$queryRaw<Array<{ gap_start: Date; gap_end: Date }>>`
+    const recordedGaps = await section("recorded_gaps", () => tx.$queryRaw<Array<{ gap_start: Date; gap_end: Date }>>`
       SELECT gap_start, gap_end
       FROM bas_data_gaps
       WHERE point_id = ${pointId} AND gap_end > ${from} AND gap_start < ${to}
-    `;
+    `);
 
     // The same row Collection Health shows for this point: its horizon, with
     // where the capacity and the interval behind it came from.
     const history =
       (
-        await tx.$queryRaw<HistoryRow[]>`
+        await section("history", () => tx.$queryRaw<HistoryRow[]>`
           SELECT h.shown_risk, h.horizon_state,
                  (h.horizon_s / 3600.0)::float8 AS roll_horizon_hours,
                  (h.current_full_span_s / 3600.0)::float8 AS current_horizon_hours,
@@ -2673,10 +2711,10 @@ export async function getPointExplorer(
                  h.effective_interval_s, h.interval_source
           FROM ${HEALTH_AS_SHOWN} h
           WHERE h.point_id = ${pointId}
-        `
+        `)
       )[0] ?? null;
 
-    const dataGaps = await tx.$queryRaw<GapRow[]>`
+    const dataGaps = await section("data_gaps", () => tx.$queryRaw<GapRow[]>`
       SELECT
         g.gap_id,
         ${shownPointName(Prisma.sql`h`)} AS point_name,
@@ -2694,7 +2732,7 @@ export async function getPointExplorer(
       WHERE g.point_id = ${pointId}
       ORDER BY g.gap_start DESC, g.gap_id DESC
       LIMIT ${DATA_GAPS_LIMIT}
-    `;
+    `);
 
     // --- the other lines' readings ---------------------------------------
     //
@@ -2704,16 +2742,18 @@ export async function getPointExplorer(
     // a dead line must not cost the person the chart they came for.
     const comparisons: LoadedLine[] = [];
     for (const line of placed) {
-      const loaded = await loadSeries(tx, {
-        pointId: line.row.point_id,
-        dataType: line.row.data_type,
-        zone,
-        from,
-        to,
-        maxRaw: lineMaxRaw,
-        maxBuckets: lineMaxBuckets,
-        valueKind: line.valueKind,
-      });
+      const loaded = await section("compare_series", () =>
+        loadSeries(tx, {
+          pointId: line.row.point_id,
+          dataType: line.row.data_type,
+          zone,
+          from,
+          to,
+          maxRaw: lineMaxRaw,
+          maxBuckets: lineMaxBuckets,
+          valueKind: line.valueKind,
+        }),
+      );
       comparisons.push({
         row: line.row,
         series: loaded,
@@ -2751,7 +2791,8 @@ export async function getPointExplorer(
       comparisonNotes,
       lineMaxRaw,
     };
-  });
+    },
+  );
 
   const intervalS = result.selectedPoint?.collection_interval_s ?? null;
   const expected: ExpectedInterval = result.expected ?? {

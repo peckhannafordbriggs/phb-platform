@@ -10,7 +10,7 @@ import {
 } from "@/lib/modules/change-orders/mail/service";
 import { BAS_MODULE_KEY } from "@/lib/modules/bas/constants";
 import { basDataAvailability } from "@/lib/modules/bas/route-helpers";
-import { getCollectionHealth } from "@/lib/modules/bas/service";
+import { countGapsDetectedSince, getNewestReadingAge } from "@/lib/modules/bas/home-reads";
 import { basFreshnessFigure } from "./bas-figure";
 
 /**
@@ -335,12 +335,18 @@ async function basCardFor(viewer: Viewer, modules: MeModule[]): Promise<HomeModu
       };
     }
 
-    // `route` is only the label on the read's timing line (bas.route_timing).
-    const health = await getCollectionHealth(viewer, { route: "home:bas-card" });
+    // ONE STATEMENT, NOT THE COLLECTION HEALTH READ (2026-12-10). The card
+    // shows the newest reading's age and nothing else, so that is all it asks
+    // for - lib/modules/bas/home-reads.ts. A card's limit, 5 seconds: slower
+    // than that and the catch below says the figure is unavailable while the
+    // rest of Home is drawn. `route` is the label on its timing line.
+    const minutesSinceNewestReading = await getNewestReadingAge(viewer, {
+      route: "home:bas-card",
+    });
 
     return {
       ...card,
-      figure: basFreshnessFigure(health.totals.minutesSinceNewestReading),
+      figure: basFreshnessFigure(minutesSinceNewestReading),
     };
   } catch (error) {
     logger.warn("home.bas_figure_failed", {
@@ -442,23 +448,25 @@ async function newGapsSince(
     const availability = await basDataAvailability();
     if (!availability.available) return null;
 
-    const health = await getCollectionHealth(viewer, { route: "home:new-gaps" });
-
     /**
      * Dated by `detectedAt`, never by `gapStart`. A gap is recorded once it is
      * discovered, so a silence from last month found this morning is new to the
      * reader - and filtering on when it happened would hide precisely that.
+     *
+     * ONE STATEMENT, NOT THE COLLECTION HEALTH READ (2026-12-10): the count,
+     * over the same list that screen shows, by the same comparison this made
+     * in JavaScript - lib/modules/bas/home-reads.ts. A card's limit, 5
+     * seconds; slower than that and the line is left out, as any failure here
+     * always was.
      */
-    const fresh = health.dataGaps.filter(
-      (gap) => new Date(gap.detectedAt).getTime() > since.getTime(),
-    );
-    if (fresh.length === 0) return null;
+    const fresh = await countGapsDetectedSince(viewer, since, { route: "home:new-gaps" });
+    if (fresh === 0) return null;
 
-    const noun = fresh.length === 1 ? "gap" : "gaps";
+    const noun = fresh === 1 ? "gap" : "gaps";
 
     return {
       key: "gaps",
-      text: `${fresh.length} new data ${noun} recorded in Building Automation`,
+      text: `${fresh} new data ${noun} recorded in Building Automation`,
       // The recorded gaps are a Collection Health table.
       href: `/${BAS_MODULE_KEY}/health`,
     };

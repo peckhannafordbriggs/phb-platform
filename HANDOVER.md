@@ -539,8 +539,7 @@ screen does not show a mail send, a BAS question or a profile change*).
 
 **Someone leaves.** Disable them in Admin. Don't delete.
 
-**Checking BAS health.** The Projects tab at `/bas` shows how old each project's newest reading is, in a maroon box once that is over an hour (since 2026-12-10; the cards showed points at risk before). The Collection Health screen at `/bas/health` has the points at risk and the detail, and **needs the Building Automation module-admin permission** (since 2026-12-07): without it `/bas/health` answers *not found* — `runbook.md` → *A user says Collection Health is missing*. *Points at risk* counts
-both confirmed data loss and points whose capacity is unknown — **unknown is not safe and
+**Checking BAS health.** The Projects tab at `/bas` shows how old each project's newest reading is, in a maroon box once that is over an hour (since 2026-12-10; the cards showed points at risk before). The Collection Health screen at `/bas/health` has the points at risk and the detail, and **needs the Building Automation module-admin permission** (since 2026-12-07): without it `/bas/health` answers *not found* — `runbook.md` → *A user says Collection Health is missing*. *Points at risk* is shown on Collection Health and nowhere else. It counts four things: data confirmed lost, a point the collector has fallen behind on, a history that rolls over in under four collector passes, and a point never collected. A point whose history size (capacity) is unknown is **not** counted in it (since 2026-11-20): it is its own grey line beside the figure, *N points: history size unknown* — **unknown is not safe and
 never renders green.**
 
 **Deploying a change.** Every change reaches `main` through a pull request, including the

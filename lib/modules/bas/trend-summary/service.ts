@@ -137,6 +137,8 @@ export async function summariseTrend(
   deps: TrendSummaryDeps = {},
 ): Promise<TrendSummaryResult> {
   const explorer = await getPointExplorer(viewer, {
+    // The label on the read's timing line (bas.route_timing).
+    route: "trend-summary:point-explorer",
     pointId: request.pointId,
     windowDays: request.windowDays,
     range: request.range,

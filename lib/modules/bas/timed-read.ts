@@ -16,12 +16,24 @@ import { BasError } from "./errors";
  * and the screen said "That did not load" until it was reloaded. Nothing had
  * decided that 5 seconds was the right limit; nothing said which part was slow.
  *
- * THE LIMIT: 20 SECONDS, `BAS_READ_TIMEOUT_MS`. Chosen against three numbers.
- * The slowest observed load was 8.5 s, so 20 s clears it more than twice over.
- * The screen polls every 60 s, so a request that is cut off at 20 s can never
- * still be running when its successor starts. And a person waits about that
- * long for a first load before reloading anyway. It is a ceiling for a cold
- * start, not a target: a warm load takes about 3 s.
+ * THE RULE, AND THE TWO LIMITS (the owner's, 2026-12-10).
+ *
+ *   A PAGE A PERSON OPENS ON PURPOSE AND WAITS FOR gets 20 seconds
+ *   (`BAS_PAGE_READ_LIMIT`): Collection Health, Point Explorer, the readings
+ *   table. Twenty against three numbers - the slowest load seen was 8.5 s, so
+ *   it clears that more than twice over; Collection Health polls every 60 s,
+ *   so a request cut off at 20 s is never still running when its successor
+ *   starts; and it is a ceiling for a cold start, not a target.
+ *
+ *   A CARD ON A LANDING PAGE GIVES UP EARLY AND FAILS SOFT (`BAS_CARD_READ_LIMIT`,
+ *   5 seconds): Home's Building Automation card, Home's "new data gaps" line,
+ *   and the Projects cards. Five is what all three ran on before this file
+ *   existed. Nobody opened Home to wait for a BAS figure: a slow read there
+ *   is caught by its caller and the card says the figure is unavailable,
+ *   while the rest of the page is drawn.
+ *
+ * Every caller names its limit. There is no default, on purpose: the defect
+ * this file answers was a limit nobody had chosen.
  *
  * `maxWait` - how long Prisma waits to be given a connection and begin - is
  * written down at its default, 2,000 ms. Nothing observed says it is wrong; the
@@ -31,10 +43,11 @@ import { BasError } from "./errors";
  * statement that is running: it marks the transaction expired, queues ROLLBACK
  * behind that statement on the same connection, and refuses the NEXT one ("A
  * query cannot be executed on an expired transaction"). So a cut-off request
- * leaves its last statement running to the end with nobody waiting for it.
- * Here every section first sets `statement_timeout` to what is left of the
- * database's budget - the limit less `BAS_READ_DB_STOP_MARGIN_MS` - so
- * PostgreSQL cancels the running statement itself, 1.5 s before Prisma's limit,
+ * waits for its last statement however long that takes (measured: a 30-second
+ * statement under a 2-second limit failed after 30.3 seconds). Here every
+ * section first sets `statement_timeout` to what is left of the database's
+ * budget - the limit less its margin, 18.5 s for a page and 4.5 s for a card -
+ * so PostgreSQL cancels the running statement itself, before Prisma's limit,
  * and the error that reaches the log (`57014`, "canceling statement due to
  * statement timeout") arrives while the section it belongs to is still known.
  * A section that would start with nothing left is refused without being sent.
@@ -54,14 +67,33 @@ import { BasError } from "./errors";
  * NOT A CACHE AND NOT A REWRITE. Every statement is the one it was.
  */
 
-/** The transaction's limit. See the file comment for why this number. */
-export const BAS_READ_TIMEOUT_MS = 20_000;
+/** A read's limit, and how long before it PostgreSQL cancels the running statement. */
+export interface BasReadLimit {
+  /** The transaction's limit, in milliseconds. Prisma's `timeout`. */
+  readonly timeoutMs: number;
+  /** The database's budget is `timeoutMs` less this. */
+  readonly dbStopMarginMs: number;
+}
+
+/** A page a person opens on purpose and waits for. See the file comment. */
+export const BAS_PAGE_READ_LIMIT: BasReadLimit = Object.freeze({
+  timeoutMs: 20_000,
+  dbStopMarginMs: 1_500,
+});
+
+/**
+ * A card on a landing page: gives up early, and its caller fails soft. The
+ * margin is half a second rather than the page's 1.5 s scaled exactly (375 ms),
+ * because what it has to cover - the cancel reaching the client before
+ * Prisma's own timer fires - does not shrink with the limit.
+ */
+export const BAS_CARD_READ_LIMIT: BasReadLimit = Object.freeze({
+  timeoutMs: 5_000,
+  dbStopMarginMs: 500,
+});
 
 /** Prisma's default wait for a connection, written down rather than inherited. */
 export const BAS_READ_MAX_WAIT_MS = 2_000;
-
-/** How long before the transaction's limit PostgreSQL cancels the running statement. */
-export const BAS_READ_DB_STOP_MARGIN_MS = 1_500;
 
 export const BAS_ROUTE_TIMING_EVENT = "bas.route_timing";
 
@@ -77,10 +109,10 @@ export interface TimedReadOptions {
    * label where there is no route (Home's two calls).
    */
   route: string;
-  /** For tests. Production callers leave all three alone. */
-  timeoutMs?: number;
+  /** `BAS_PAGE_READ_LIMIT` or `BAS_CARD_READ_LIMIT`. Tests pass small ones. */
+  limit: BasReadLimit;
+  /** For tests. Production callers leave it alone. */
   maxWaitMs?: number;
-  dbStopMarginMs?: number;
 }
 
 /**
@@ -108,9 +140,9 @@ export async function timedRead<T>(
   options: TimedReadOptions,
   work: (tx: Prisma.TransactionClient, section: ReadSection) => Promise<T>,
 ): Promise<T> {
-  const timeoutMs = options.timeoutMs ?? BAS_READ_TIMEOUT_MS;
+  const timeoutMs = options.limit.timeoutMs;
   const maxWaitMs = options.maxWaitMs ?? BAS_READ_MAX_WAIT_MS;
-  const budgetMs = timeoutMs - (options.dbStopMarginMs ?? BAS_READ_DB_STOP_MARGIN_MS);
+  const budgetMs = timeoutMs - options.limit.dbStopMarginMs;
 
   const sectionsMs: Record<string, number> = {};
   const record = (name: string, since: number) => {

@@ -300,8 +300,9 @@ module admins are who can act on it. The tab is `adminOnly`, the page is
 the screen fetches, `/api/modules/bas/collection-health`, is wrapped by
 `withBasSettings` and refuses anybody else before it reads the query string.
 No permission, role, table or migration was added. Nothing below changed for
-a module admin. The service function `getCollectionHealth` is still called on
-the server by Home (`getHomeData` in `lib/home/service.ts`). Home's
+a module admin. Home (`getHomeData` in `lib/home/service.ts`) no longer
+calls the service function `getCollectionHealth`: since 2026-12-10 it runs
+two one-statement reads of its own, in `lib/modules/bas/home-reads.ts`. Home's
 *Building Automation* card is the same for every BAS user since 2026-12-10:
 the newest reading's age and nothing about risk (`basFreshnessFigure`),
 boxed in maroon once it is over an hour old. Home's *new data gaps* line
