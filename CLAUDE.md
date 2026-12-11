@@ -625,7 +625,10 @@ LibreOffice changes nothing it writes; cutover item 1.7's premise is
 corrected in `docs/PHASE-14.md`, `docs/12-ai-layer-inventory.md` § 3c and
 `docs/phase-12-part-c-verification.md`.
 
-**Cutover prep is built, on hold (2026-11-02).** Two draft pull requests
+**Cutover prep was built on 2026-11-02 and held until the day. Cutover
+happened on 2026-12-11 and both pull requests merged that morning** (the
+cutover entry at the end of this log). As written while it was held: two
+draft pull requests
 titled `[HOLD until Part E passes]`, one per repository, not to be merged
 until the shadow window passes. In `phb-co-engine`: the one code change that
 is cutover — `GraphFileStore` no longer refuses `CO Managment Process` by
@@ -2505,7 +2508,10 @@ never-collected histories qualify as empty from 2026-12-20.
 automatically and should not have been*; `tests/bas-stopped-points.test.tsx`.
 
 **Phase 13 Parts B and C - the alerts: built 2026-11-02, brought up to
-`main` 2026-12-08, not deployed, no rule has fired.** Part A's schedule
+`main` 2026-12-08, deployed 2026-12-10. Rules fire in Azure and no email
+from them had been seen by 2026-12-11; the two acceptance tests are
+unfinished** (the cutover entry at the end of this log; what follows is the
+entry as written before any deployment). Part A's schedule
 mechanism was delivered by Part E's E5 (the three shadow jobs); this is the
 alerting beside it, all in `infra/main.bicep` behind `enableAlerts` (default
 false): one action group emailing `alertContactEmails` (**a shared mailbox
@@ -2755,6 +2761,55 @@ is not measured**, and the tile was not opened in a browser.
 `WHY-ITS-BUILT-THIS-WAY.md` § 112; `runbook.md` → *Collection Health's Total
 readings says "about", or the tile is not there*;
 `tests/bas-health-reading-totals.test.tsx`.
+
+**Cutover happened on Friday 2026-12-11: the cloud engine is the live
+change-order engine, and the laptop is the rollback.** The laptop's two
+tasks were disabled at 11:14 ET (the owner's word). Deployment
+`cutover-20261211` created `<baseName>-co-intake-scrub` and
+`<baseName>-co-resp-classifier` with their four alert rules at 11:34 ET,
+after a what-if shown to the owner, the parked `basCollectorCheckCron` on
+its command line. The first intake run, by hand, read `LIVE TREE` and exited
+0, and the 17:00 UTC scheduled run went alone. **The classifier failed on
+its first run**, in 38 seconds, having written nothing: `ForbiddenPath`,
+because `infra/co-classifier-job.sh` roots the store on `Change Order Step
+2` and passes the intake state folder beside it. The shadow window never
+took that path - its batch reads a snapshot of the state inside its own
+root. Fixed the same day in `phb-co-engine` #29 (a second store rooted on
+the state folder alone, behind a view that can only read; the classifier's
+own store not widened), image `phb-co-engine:cutover-20261211b`, a second
+deployment at 12:26 ET and a clean run at 17:26 UTC, which was also the
+first tracker read as the engine app (item 1.14). **An engine image for the
+live jobs is built from `phb-co-engine` `main` at or after `0bdc59b`.**
+The first scheduled classifier run, 18:00 UTC, went alone and exited 0 with
+nothing to process.
+**Read what the day does not show:** no new change order and no new vendor
+reply reached either job, so the cloud engine has written no state file, no
+sentinel and no classification on the live tree. Items 1.1, 1.4, 1.5, 1.9,
+1.10 and 1.11 wait for the first real one. **Item 0.5 was accepted by the
+owner with a caveat that is still open:** the grep found `scrub_timestamp`
+in Intake 2 and `drafted_timestamp` in Intake 3, each only inside a Parse
+JSON schema and read by no expression, but all eleven exports are dated
+2026-08-04. Intake 2's and Intake 3's run history on the first cloud-written
+sentinel closes it, and only the flows' owner, signed in as `changeorder@`,
+can read that. Three things differ from the laptop's runs and are normal:
+a run report is dated in UTC, `1 - New Requests/_parse` was emptied of 28
+stale staging files, and no lock file sits in the live root between runs.
+**The alerts fire and nobody is told.** Phase 13's rules were deployed on
+2026-12-10; the action group has been triggered for the parked check job's
+silence since that evening and, on the day, for the classifier's real
+failure, ninety seconds after it; its one receiver is enabled and reads
+`controlls@phb1899.com` letter for letter; and no email from Azure Monitor
+has been seen. A ticket is with Vitis. **The two acceptance tests are
+unfinished**: the forced failure has not been run, and the check job is
+parked on the command line only, so **every template deployment carries
+`basCollectorCheckCron="0 0 1 1 *"` until they are finished** - one that
+leaves it off un-parks the job. **Not done on the day:** the SharePoint
+spec edits and relabelling (2.1, 2.3, 2.4, the owner's), and § 9 step 9,
+parked by the owner until the following week - the shadow's five jobs and
+five rules are still there and the feed still runs every hour.
+`docs/PHASE-14.md` § 10 is the record and its *Still open* table the list;
+`runbook.md` → *the classifier job fails within a minute*, *a rule fired in
+Azure and no email arrived*, *Where Phase 13 stands (2026-12-11)*.
 
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 

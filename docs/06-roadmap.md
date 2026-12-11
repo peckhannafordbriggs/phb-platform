@@ -438,7 +438,11 @@ point of failure in the current system and costs a day.
 
 ---
 
-## Phase 14 — Cutover and Production Hardening — NOT STARTED
+## Phase 14 — Cutover and Production Hardening — CUTOVER DONE 2026-12-11, HARDENING OPEN
+
+> **Cutover happened on 2026-12-11.** `docs/PHASE-14.md` § 10 is the record
+> of the day and lists what is still open. The laptop is the rollback for a
+> month. The section below is the phase as planned.
 
 Prove the centralized version is correct, then retire the old path.
 

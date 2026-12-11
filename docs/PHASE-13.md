@@ -26,7 +26,7 @@ Phase 13 does not wait for Phase 12 to finish. It **drives** Phase 12 Part E:
                                                            2026-10-16, on the JOB - never the web app)
 13       schedule the container against the COPY           ← Part A: delivered by Part E as three jobs;
                                                            Part B and C: the alerts, built 2026-11-02, held
-                                                           until 2026-12-08; not deployed as of that day
+                                                           until 2026-12-08; deployed 2026-12-10, no email seen yet
                                                            (phase-13-verification.md, sections 4 and 7)
 12 E     weeks of shadow running on that schedule
 14       new image without the by-name refusal, THEN repoint from copy to live, retire the laptop

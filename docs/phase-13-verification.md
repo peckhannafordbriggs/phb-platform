@@ -145,11 +145,33 @@ fifteen minutes fires on the first and not on the second.
 
 ## 4 · What has NOT been verified
 
-- **No rule has been deployed, and none has fired.** `docs/PHASE-13.md`'s
-  acceptance boxes *A forced failure produces an email alert* and *A disabled
-  job produces a silence alert within its window* are **open**. The steps are
-  `runbook.md` → *Alerts* → *Testing the alerts*, in order; the first one is
-  a half-hour's work once `enableAlerts` is on.
+- **Deployed on 2026-12-10; rules have fired in Azure; no email has been
+  seen (as of 2026-12-11).** `docs/PHASE-13.md`'s acceptance boxes *A forced
+  failure produces an email alert* and *A disabled job produces a silence
+  alert within its window* are **open**, because both ask for an email and
+  none has arrived. *(Until 2026-12-10 this bullet read: no rule has been
+  deployed, and none has fired.)* What was read on 2026-12-11, read-only:
+  - `PHB job silent - <baseName>-bas-collector-check` first fired at 18:14
+    UTC on 2026-12-10 and at every evaluation after it; the check job is
+    parked and has completed nothing, which is the silence test's condition.
+    The alert's history records *Action group … executed* at 18:14, 00:14,
+    06:14 and 12:14 UTC, once per six-hour mute.
+  - `PHB job failed - <baseName>-co-resp-classifier` fired at 16:40:26 UTC
+    on 2026-12-11 for a real execution that failed at 16:38:55 with
+    `BackoffLimitExceeded`: about ninety seconds, on a rule evaluated every
+    five minutes. It was not forced; it was the classifier's first live run
+    (`docs/PHASE-14.md` § 10).
+  - `PHB job silent - <baseName>-co-resp-classifier` fired at 16:35:32 UTC,
+    a minute after the job was created with no completed run, inside its
+    hours: the first-day email `runbook.md` said to expect.
+  - The action group's one email receiver is enabled and its address is
+    `controlls@phb1899.com` letter for letter. No alert processing rule
+    exists. No email from Azure Monitor has been seen in the mailbox (the
+    owner's word); where the notifications went is with IT.
+  - **Not done:** the forced failure (step 3 of *Testing the alerts*),
+    Deployment two (the check job is still parked, by a command-line
+    argument on every deployment since), and the times from a fired alert to
+    its email, which is what the boxes ask for.
 - **The shadow rules have never fired in Azure.** *(As written on
   2026-11-02: no shadow job had run, the bands were written from the crons,
   and "a false silence alert on the first weekday is a band to correct, not
