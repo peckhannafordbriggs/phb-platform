@@ -290,8 +290,22 @@ export interface PointHorizon {
 export interface CollectionHealthTotals {
   /** Active points. Inactive ones are excluded everywhere on this screen. */
   activePoints: number;
-  /** Every reading row, matching the Grafana "Total readings" panel. */
-  totalReadings: number;
+  /**
+   * ABOUT how many readings the platform holds - an estimate from PostgreSQL's
+   * statistics for `bas_readings`, never a count (2026-12-11; row-estimate.ts).
+   * Until then this was `totalReadings`, a `count(*)` over the whole table on
+   * every load, and most of the page's time.
+   *
+   * `null` means the screen shows no "Total readings" tile at all:
+   *   - a project, building or JACE is chosen. The statistics are the whole
+   *     table's and know nothing about a selection, so there is no figure for
+   *     one, and a whole-table figure beside a filter would be a wrong number;
+   *   - or the statistics cannot say (a table never analysed).
+   *
+   * Nothing may treat this as exact. A caller that needs the count runs
+   * `count(*)` itself, as Grafana's panel and the oracle script do.
+   */
+  readingsEstimate: number | null;
   /** Active points with no `point_role`. A backlog, not an error. */
   unclassifiedPoints: number;
   /** Active points at risk of data loss, by AT_RISK_ROLL_RISKS. */

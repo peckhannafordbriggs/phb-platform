@@ -45,7 +45,9 @@ import {
   describeScope,
   fetchCollectionHealth,
   formatChartTick,
+  ESTIMATE_QUALIFIER,
   formatCount,
+  formatEstimate,
   formatHours,
   formatMinutes,
   formatTimestamp,
@@ -510,52 +512,7 @@ export function CollectionHealth({ canAdminister = false }: { canAdminister?: bo
 
       {/* -------------------------------------------------- secondary row */}
 
-      <section
-        aria-label="Collection summary"
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
-      >
-        <Tile
-          label={`Active points${suffix}`}
-          value={formatCount(totals.activePoints)}
-          tone={activePointsTone()}
-          /*
-            A live ratio rather than a static count. It goes to "3 of 4" the
-            moment something stops reporting, which a bare 4 never would.
-          */
-          badge={`${formatCount(reportingPoints(health.points))} of ${formatCount(
-            totals.activePoints,
-          )} reporting`}
-          // Decorative fill, and only ever a colour the semantic set does not
-          // use - see .card--tinted in globals.css.
-          tint="var(--phb-cyan)"
-        />
-
-        <Tile
-          label={`Total readings${suffix}`}
-          value={formatCount(totals.totalReadings)}
-          tone={totalReadingsTone()}
-        />
-
-        <Tile
-          label={`Unclassified points${suffix}`}
-          value={formatCount(totals.unclassifiedPoints)}
-          tone={unclassifiedTone(totals.unclassifiedPoints)}
-        />
-
-        <Tile
-          label={`Since newest reading${suffix}`}
-          value={formatMinutes(totals.minutesSinceNewestReading)}
-          tone={stalenessTone(totals.minutesSinceNewestReading)}
-          // Not a delta - a reference value, so the number above is judgeable.
-          badge={`every ${COLLECTOR_POLL_INTERVAL_MINUTES} min`}
-          // The dash above is not a zero, and the one sentence says which.
-          detail={
-            totals.minutesSinceNewestReading === null
-              ? "No readings at all."
-              : undefined
-          }
-        />
-      </section>
+      <SummaryTiles health={health} suffix={suffix} />
 
       {/* ------------------------------------------------ checks that passed */}
 
@@ -608,6 +565,84 @@ export function CollectionHealth({ canAdminister = false }: { canAdminister?: bo
 // ------------------------------------------------------------------ pieces
 
 /**
+ * The row of tiles under the run chart: active points, total readings,
+ * unclassified points, since newest reading.
+ *
+ * A component of its own, exported, for one reason: the "Total readings" tile
+ * is an estimate that is sometimes not drawn at all (2026-12-11), and
+ * tests/bas-health-reading-totals.test.tsx renders this row to hold both
+ * halves - what it says when it is there, and that nothing stands in for it
+ * when it is not.
+ *
+ * Four tiles with no filter, three under one. The grid takes the count it
+ * has, so the row never ends in an empty cell that reads as a missing figure.
+ */
+export function SummaryTiles({ health, suffix }: { health: CollectionHealthData; suffix: string }) {
+  const { totals } = health;
+
+  return (
+    <section
+      aria-label="Collection summary"
+      className={
+        "grid grid-cols-1 gap-4 sm:grid-cols-2 " +
+        (totals.readingsEstimate === null ? "xl:grid-cols-3" : "xl:grid-cols-4")
+      }
+    >
+      <Tile
+        label={`Active points${suffix}`}
+        value={formatCount(totals.activePoints)}
+        tone={activePointsTone()}
+        /*
+          A live ratio rather than a static count. It goes to "3 of 4" the
+          moment something stops reporting, which a bare 4 never would.
+        */
+        badge={`${formatCount(reportingPoints(health.points))} of ${formatCount(
+          totals.activePoints,
+        )} reporting`}
+        // Decorative fill, and only ever a colour the semantic set does not
+        // use - see .card--tinted in globals.css.
+        tint="var(--phb-cyan)"
+      />
+
+      {/*
+        AN ESTIMATE, AND IT SAYS SO: "about 5.8 million", from PostgreSQL's
+        statistics for the readings table, where a count of every row used
+        to be most of this page's load time. Null - a filter is chosen, or
+        the statistics cannot say - draws no tile and nothing in its place.
+      */}
+      {totals.readingsEstimate !== null && (
+        <Tile
+          label={`Total readings${suffix}`}
+          qualifier={ESTIMATE_QUALIFIER}
+          value={formatEstimate(totals.readingsEstimate)}
+          tone={totalReadingsTone()}
+        />
+      )}
+
+      <Tile
+        label={`Unclassified points${suffix}`}
+        value={formatCount(totals.unclassifiedPoints)}
+        tone={unclassifiedTone(totals.unclassifiedPoints)}
+      />
+
+      <Tile
+        label={`Since newest reading${suffix}`}
+        value={formatMinutes(totals.minutesSinceNewestReading)}
+        tone={stalenessTone(totals.minutesSinceNewestReading)}
+        // Not a delta - a reference value, so the number above is judgeable.
+        badge={`every ${COLLECTOR_POLL_INTERVAL_MINUTES} min`}
+        // The dash above is not a zero, and the one sentence says which.
+        detail={
+          totals.minutesSinceNewestReading === null
+            ? "No readings at all."
+            : undefined
+        }
+      />
+    </section>
+  );
+}
+
+/**
  * The collector-silence banner: nothing when the collector is completing
  * passes, the bad tone when it is not. The rule is describeCollectorSilence's.
  */
@@ -647,6 +682,7 @@ export function ToneBadge({ children, tone }: { children: React.ReactNode; tone:
 function Tile({
   label,
   value,
+  qualifier,
   tone,
   detail,
   headline,
@@ -657,6 +693,12 @@ function Tile({
 }: {
   label: string;
   value: string;
+  /**
+   * A word in front of the value, small, in the value's own line: "about" on
+   * a figure that is an estimate. Part of the figure's text, so it cannot be
+   * read, copied or announced without it.
+   */
+  qualifier?: string;
   tone: Tone;
   detail?: string;
   headline?: string;
@@ -711,6 +753,9 @@ function Tile({
         className="mt-1.5 font-display text-[2.125rem] font-semibold leading-none tabular-nums"
         style={{ color: TONE_INK[tone] }}
       >
+        {qualifier !== undefined && (
+          <span className="text-base font-medium">{qualifier} </span>
+        )}
         {value}
       </p>
       {headline !== undefined && (

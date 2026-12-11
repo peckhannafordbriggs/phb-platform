@@ -866,6 +866,30 @@ export function formatCount(value: number): string {
   return value.toLocaleString("en-US");
 }
 
+/** The word in front of a figure that is an estimate and not a count. */
+export const ESTIMATE_QUALIFIER = "about";
+
+/**
+ * An estimate, to TWO significant figures and no more: "5.8 million",
+ * "87,000", "120 million", "3". Shown after ESTIMATE_QUALIFIER - "about 5.8
+ * million" - for the "Total readings" tile, whose number is PostgreSQL's
+ * statistics for the readings table and not a count (2026-12-11).
+ *
+ * Two figures on purpose. The estimate is good to a fraction of a percent on
+ * a table that only grows, and can be a few percent out after rows were
+ * deleted; printing 5,759,600 would claim seven figures of a number that has
+ * two or three. Rounded first, then named, so 999,600 is "1 million" and
+ * never "1,000,000".
+ */
+export function formatEstimate(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  const rounded = Number(value.toPrecision(2));
+  const scaled = (divisor: number) => String(Number((rounded / divisor).toPrecision(2)));
+  if (rounded >= 1_000_000_000) return `${scaled(1_000_000_000)} billion`;
+  if (rounded >= 1_000_000) return `${scaled(1_000_000)} million`;
+  return formatCount(rounded);
+}
+
 /**
  * A duration in minutes as something readable at every scale this screen sees:
  * ten minutes after a poll, and sixty-four hours after a laptop lid closed.

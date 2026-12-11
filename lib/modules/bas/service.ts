@@ -68,6 +68,7 @@ import {
   type PlausibilitySummary,
 } from "./plausibility";
 import { plausibilityLateral } from "./plausibility-sql";
+import { tableRowEstimate } from "./row-estimate";
 import { BAS_PAGE_READ_LIMIT, timedRead } from "./timed-read";
 import { orderStationTree } from "./station-tree";
 import { loadSeriesStats } from "./auto-hide";
@@ -626,7 +627,8 @@ interface TotalsRow {
 }
 
 interface ReadingTotalsRow {
-  total_readings: bigint;
+  /** tableRowEstimate's answer, or NULL: a filtered read, or statistics that cannot say. */
+  estimated_readings: number | null;
   minutes_since: number | null;
 }
 
@@ -901,16 +903,43 @@ export async function getCollectionHealth(
       "collection health totals",
     );
 
-    // Grafana runs "Total readings" and "Minutes since newest reading" as two
-    // panels over the same join. One statement, the same two numbers.
+    // "Total readings" and "Since newest reading". One statement, as before,
+    // under the same section name, so the timing line reads across the change.
+    //
+    // NEITHER HALF READS THE TABLE ANY MORE (2026-12-11). Until this date the
+    // statement was count(*) and max(ts) over bas_readings joined to its
+    // points - every reading in scope, on every load: 2.9 s warm and 6.0 s
+    // cold in production, 70 to 80 percent of the page.
+    //
+    //   THE AGE IS THE SAME FIGURE, FOUND ANOTHER WAY. Each point in scope is
+    //   asked for its newest reading through the primary key (point_id, ts) -
+    //   one backward index probe - and the tile is now() less the newest of
+    //   those: the lookup Projects and Home use (getDashboard, home-reads.ts).
+    //   Every point of the stations in scope, collected or not, hidden or
+    //   not, exactly as the join had it; no reading at all is still NULL.
+    //   tests/bas-health-reading-totals.test.ts holds it to the old
+    //   statement's answer with no filter and under each one.
+    //
+    //   THE TOTAL IS AN ESTIMATE, AND ONLY FOR THE WHOLE TABLE. Nothing
+    //   maintained anywhere gives the stored count exactly (held_count is the
+    //   count inside the station's own buffer span; records_written is per
+    //   run and misses rows), so with no filter the tile is PostgreSQL's own
+    //   statistics for bas_readings - row-estimate.ts - and says "about".
+    //   Those statistics are the table's: they know nothing about a building
+    //   or a JACE, so under any narrowing the column is NULL and the screen
+    //   leaves the tile out. Never a whole-table figure beside a filter.
+    const wholeTable = siteIds === null && stationId === null;
+    const estimatedReadings = wholeTable ? tableRowEstimate("bas_readings") : Prisma.sql`NULL::float8`;
     const readingTotals = firstRow(
       await section("reading_totals", () => tx.$queryRaw<ReadingTotalsRow[]>`
         SELECT
-          count(*)::bigint AS total_readings,
-          (EXTRACT(EPOCH FROM (now() - max(r.ts))) / 60.0)::float8 AS minutes_since
-        FROM bas_readings r
-        JOIN bas_points p USING (point_id)
+          ${estimatedReadings} AS estimated_readings,
+          (EXTRACT(EPOCH FROM (now() - max(newest.ts))) / 60.0)::float8 AS minutes_since
+        FROM bas_points p
         JOIN bas_stations st USING (station_id)
+        CROSS JOIN LATERAL (
+          SELECT max(r.ts) AS ts FROM bas_readings r WHERE r.point_id = p.point_id
+        ) newest
         WHERE ${stationSites}
       `),
       "reading totals",
@@ -1354,7 +1383,10 @@ export async function getCollectionHealth(
     observedAt: result.observedAt.toISOString(),
     totals: {
       activePoints: result.totals.active_points,
-      totalReadings: Number(result.readingTotals.total_readings),
+      readingsEstimate:
+        result.readingTotals.estimated_readings === null
+          ? null
+          : Math.round(result.readingTotals.estimated_readings),
       unclassifiedPoints: result.totals.unclassified_points,
       pointsAtRisk,
       pointsHistoryUnknown: historyUnknownCount(riskCounts),

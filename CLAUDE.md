@@ -2717,11 +2717,44 @@ that list's cap kept, so the line says what it said. A slow Home read is
 *Status unavailable* on the card and no gaps line, the rest of Home drawn, as
 before. **No Collection Health query changed and nothing is cached.** Not yet
 known: which section is slow in production - `reading_totals` counts every
-row of `bas_readings` on every load and is the first suspect. The CSV export
+row of `bas_readings` on every load and is the first suspect (answered and
+changed on 2026-12-11: the entry below). The CSV export
 streams outside a transaction and is not on the helper. `runbook.md` →
 *Collection Health says "That did not load" on a first load and works on
 reload* (the rule and the table of limits); `tests/bas-health-read-timing.test.ts`,
 `tests/bas-read-limits.test.ts`, `tests/bas-home-soft-failure.test.ts`.
+
+**Collection Health's `reading_totals` no longer reads the readings table;
+*Total readings* is an estimate (2026-12-11).** Production's timing line:
+`reading_totals` was 2,893 ms of a 3,479 ms warm load and 5,983 ms of an
+8,436 ms cold one, the median of five loads 7,568 ms - 70 to 80 percent of
+the page, as `count(*)` and `max(ts)` over every reading. One statement
+still, same section name. **The age is the same figure**: each point's newest
+reading through the primary key, the newest of those - Projects' and Home's
+lookup - over every point of the stations in scope, collected or not, hidden
+or not, held to the old statement's answer with no filter and under every
+project, building and JACE. **The total is PostgreSQL's own estimate for the
+table** (`lib/modules/bas/row-estimate.ts`: rows per page as last analysed x
+pages on disk now, the planner's arithmetic, summed over leaf partitions if
+the table ever has them), **shown only with no filter**, as *about 5.8
+million*, two figures; under any filter, or when the statistics cannot say (a
+table never analysed), the response carries `null` and the screen draws three
+tiles with nothing in its place. **Nothing maintained gives the exact count**:
+`held_count` is the count inside the station's buffer span, by design;
+`sum(records_written)` is per station and was 15 short on the development
+copy. No counter table, trigger, cache or collector change, by the owner's
+decision. The response field is `totals.readingsEstimate` (was
+`totalReadings`); **nothing may treat it as exact** - a caller that needs
+the count runs `count(*)` itself, as Grafana, the MCP server and the
+collector already do. The oracle script judges the line within five percent
+(`EST`) or skips it under `--site` (`SKIP`). Plausibility and every other
+section are unchanged; at 1.7 s cold, plausibility is the next part to read.
+On synthetic data (850 points, 5.76 million readings) the statement went
+from about 325 ms to about 7 ms warm. **Production's number after the change
+is not measured**, and the tile was not opened in a browser.
+`WHY-ITS-BUILT-THIS-WAY.md` § 112; `runbook.md` → *Collection Health's Total
+readings says "about", or the tile is not there*;
+`tests/bas-health-reading-totals.test.tsx`.
 
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 

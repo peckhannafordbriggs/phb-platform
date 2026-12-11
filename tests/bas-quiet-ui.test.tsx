@@ -108,7 +108,7 @@ function health(over: {
     observedAt: "2026-09-29T12:00:00.000Z",
     totals: {
       activePoints: 26,
-      totalReadings: 87_100,
+      readingsEstimate: 87_100,
       unclassifiedPoints: 0,
       pointsAtRisk: 0,
       pointsHistoryUnknown: 0,
