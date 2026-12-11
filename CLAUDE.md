@@ -2508,10 +2508,11 @@ never-collected histories qualify as empty from 2026-12-20.
 automatically and should not have been*; `tests/bas-stopped-points.test.tsx`.
 
 **Phase 13 Parts B and C - the alerts: built 2026-11-02, brought up to
-`main` 2026-12-08, deployed 2026-12-10. Rules fire in Azure and no email
-from them had been seen by 2026-12-11; the two acceptance tests are
-unfinished** (the cutover entry at the end of this log; what follows is the
-entry as written before any deployment). Part A's schedule
+`main` 2026-12-08, deployed 2026-12-10. No email arrived until the address
+was verified on the evening of 2026-12-11; the forced failure then passed
+with its email seen, and the silence email and Deployment two are still
+owed** (the cutover entry and the one after it, at the end of this log;
+what follows is the entry as written before any deployment). Part A's schedule
 mechanism was delivered by Part E's E5 (the three shadow jobs); this is the
 alerting beside it, all in `infra/main.bicep` behind `enableAlerts` (default
 false): one action group emailing `alertContactEmails` (**a shared mailbox
@@ -2794,7 +2795,8 @@ sentinel closes it, and only the flows' owner, signed in as `changeorder@`,
 can read that. Three things differ from the laptop's runs and are normal:
 a run report is dated in UTC, `1 - New Requests/_parse` was emptied of 28
 stale staging files, and no lock file sits in the live root between runs.
-**The alerts fire and nobody is told.** Phase 13's rules were deployed on
+**The alerts fire and nobody is told** (true when written; answered that
+evening, in the next entry). Phase 13's rules were deployed on
 2026-12-10; the action group has been triggered for the parked check job's
 silence since that evening and, on the day, for the classifier's real
 failure, ninety seconds after it; its one receiver is enabled and reads
@@ -2810,6 +2812,40 @@ five rules are still there and the feed still runs every hour.
 `docs/PHASE-14.md` § 10 is the record and its *Still open* table the list;
 `runbook.md` → *the classifier job fails within a minute*, *a rule fired in
 Azure and no email arrived*, *Where Phase 13 stands (2026-12-11)*.
+
+**The alert emails were never sent, because the address was unverified;
+it is verified now and the forced failure's email arrived (2026-12-11,
+evening).** Azure Monitor holds every notification to a new email address
+until somebody there answers a verification email, within thirty minutes of
+the action group being saved. The one for `controlls@phb1899.com` came with
+the 10 December deployment and was found a day later, expired. The receiver
+read `status: Enabled` the whole time; the field that says it,
+`verificationStatus`, is returned only under API version
+`2026-03-01-preview`, and read `VerificationPending`. So the morning's
+conclusion - fired and lost on the way to the mailbox - was wrong, and the
+ticket with Vitis asked for a trace of mail that was never sent. There is
+no resend in the API (the portal has a **Resend** button, not tried): the
+receiver was renamed `email-0` to `email-0b` by hand at 20:08:51 UTC, which
+sent a second verification email, and it read `Verified` at 20:18:55. The
+forced failure was then run as the runbook writes it: started 20:19:37,
+`Failed` within half a minute, `PHB job failed -
+<baseName>-bas-collector-check` fired and the action group executed at
+20:23:13, and the email was in the mailbox with that time in its subject
+and a complete body - name, severity, condition, resource, the description
+with its runbook entry, the query and a link to its rows (the owner's
+word). **What that is: one rule's email, once.** No silence email has been
+seen; every notification of the parked job's silence rule so far fell
+before the verification. **Still true: every template deployment carries
+`basCollectorCheckCron="0 0 1 1 *"`** until the owner runs Deployment two on
+purpose, which nothing now blocks. **New: the live receiver is `email-0b`
+and the template's is `email-0`**; the next template deployment renames it
+back, Azure documents verification as the address's across the tenant, and
+that has not been observed - read `verificationStatus` after it. **A new
+address in `alertContactEmails` needs a person in that mailbox when the
+deployment finishes.** `docs/phase-13-verification.md` § 8; `runbook.md` →
+*Symptom: an alert receiver reads `VerificationPending`*, *Symptom: a rule
+fired in Azure and no email arrived* (step 1b), *Where Phase 13 stands
+(2026-12-11)*.
 
 Roadmap: `docs/06-roadmap.md`. Do not implement a later phase without being told to.
 

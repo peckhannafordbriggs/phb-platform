@@ -101,10 +101,12 @@ laptop*) deletes the two jobs by hand.
 tells anyone that a deploy failed, the nightly backup failed, sign-in broke,
 a shadow job stopped, the laptop slept through a run, or a model key was
 revoked. The backup failing thirteen nights running, unnoticed, is what that
-looks like. The Phase 13 alerts were deployed on 10 December and their rules
-fire in Azure, **but as of 11 December no email from them has reached the
-mailbox** (`runbook.md` → *Where Phase 13 stands (2026-12-11)*). Until one
-has been seen, the monitoring is a person: § 7 below is the routine, and
+looks like. The Phase 13 alerts were deployed on 10 December and sent nobody
+anything for a day, because the mailbox's address had not been verified with
+Azure; **the first alert email arrived on the evening of 11 December, from a
+failure forced as a test** (`runbook.md` → *Where Phase 13 stands
+(2026-12-11)*). That is one email. Until the alerts have been seen to catch
+something on their own, the monitoring is still a person: § 7 below is the routine, and
 `ARCHITECTURE.md` § 9 lists what to look at and where. That now includes
 the change-order engine's two jobs.
 
@@ -619,8 +621,9 @@ because nothing alerted on it. The Phase 13 alerts are what tells somebody - `PH
 failed - <baseName>-db-backup` for a failed night, `PHB job silent - <baseName>-db-backup`
 for a missing one (`runbook.md` → *Alerts (Phase 13 Part B)*) - and they were built on
 2 November and **not deployed** through those nights. They were deployed on 10 December,
-and as of 11 December no email from them has reached the mailbox (`runbook.md` → *Where
-Phase 13 stands (2026-12-11)*). Until one has, **look, weekly: `runbook.md` →
+and the first email from any of them - a forced test failure, not the backup's - reached the
+mailbox on 11 December (`runbook.md` → *Where Phase 13 stands (2026-12-11)*). The backup's
+own alert has never fired, so **look, weekly: `runbook.md` →
 *Nightly database backup* → *Did it run last night?*** The same section has *The nightly backup failed* (how to read
 the log), *After a change to the script or the image* (the image is rebuilt by hand; a
 merge does not do it), and the restore procedure. Run the restore once before you need
@@ -764,9 +767,31 @@ merge to `main` rebuild the worker's image. The KB requests are in `runbook.md` 
 
 ### Not merged
 
-- Wire Sheets (Tridium Niagara), on the branch `feat/wire-sheets`. It is in `TODO.md`.
+- Wire Sheets (Tridium Niagara). Parked as a tag: *Parked experiments*, below. Its open
+  work is in `TODO.md`.
 
 Admin -> Usage (AI spend per module), PR #152, merged on 4 December 2026.
+
+### Parked experiments
+
+Work that was started, is not on `main`, and is kept as a git tag so that its branch can
+be deleted. A tag runs nothing and deploys nothing.
+
+**Wire Sheets (Tridium Niagara)**, tag `parked/wire-sheets-2026-12-01`, parked on
+11 December 2026. Karthik's module for checking Niagara wire sheet PDFs against a
+project's sequence of operations: its pages and API routes, four `ws_*` tables, a PDF
+parser, and the model calls that extract requirements and compare them. **Unfinished:**
+11 commits, the last on 1 December 2026; a merge with `main` conflicts; one of its four
+CI checks (*Typecheck, lint, test, build*) failed on its last commit; it was never merged
+and never deployed, and none of its tables is in any migration on `main`. What is left
+to build is in `TODO.md`. This brings it back as a local branch, whether or not the
+branch still exists on GitHub:
+
+```
+git fetch origin 697107a8ed25a850f8c4fae64340acd23e5e2d5e:refs/heads/feat/wire-sheets
+```
+
+The long value is the commit the tag points at.
 
 ---
 
