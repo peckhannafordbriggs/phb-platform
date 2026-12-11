@@ -767,9 +767,31 @@ merge to `main` rebuild the worker's image. The KB requests are in `runbook.md` 
 
 ### Not merged
 
-- Wire Sheets (Tridium Niagara), on the branch `feat/wire-sheets`. It is in `TODO.md`.
+- Wire Sheets (Tridium Niagara). Parked as a tag: *Parked experiments*, below. Its open
+  work is in `TODO.md`.
 
 Admin -> Usage (AI spend per module), PR #152, merged on 4 December 2026.
+
+### Parked experiments
+
+Work that was started, is not on `main`, and is kept as a git tag so that its branch can
+be deleted. A tag runs nothing and deploys nothing.
+
+**Wire Sheets (Tridium Niagara)**, tag `parked/wire-sheets-2026-12-01`, parked on
+11 December 2026. Karthik's module for checking Niagara wire sheet PDFs against a
+project's sequence of operations: its pages and API routes, four `ws_*` tables, a PDF
+parser, and the model calls that extract requirements and compare them. **Unfinished:**
+11 commits, the last on 1 December 2026; a merge with `main` conflicts; one of its four
+CI checks (*Typecheck, lint, test, build*) failed on its last commit; it was never merged
+and never deployed, and none of its tables is in any migration on `main`. What is left
+to build is in `TODO.md`. This brings it back as a local branch, whether or not the
+branch still exists on GitHub:
+
+```
+git fetch origin 697107a8ed25a850f8c4fae64340acd23e5e2d5e:refs/heads/feat/wire-sheets
+```
+
+The long value is the commit the tag points at.
 
 ---
 

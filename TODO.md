@@ -37,6 +37,10 @@ the branch. Built: projects, upload, wire sheet parser, SOO text, requirement
 extraction, comparison with an overall result. Analyze uses BAS's
 `ANTHROPIC_API_KEY`, by decision.
 
+Parked on 11 December 2026 as the tag `parked/wire-sheets-2026-12-01`, which
+holds the same commit as the branch. `HANDOVER.md` § 11 -> *Parked experiments*
+has the command that brings it back if the branch is gone.
+
 - [ ] Merge `main` into it (12 commits behind on 3 December) and run the full
   suite.
 - [ ] Its four migrations are dated 30 October and 2 November, before migrations
