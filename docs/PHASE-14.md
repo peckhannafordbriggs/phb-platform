@@ -8,12 +8,23 @@ has no pointer, it does not belong here. When a source document changes, change
 the item; when an item is done, mark it here and leave the source as the
 record of why.
 
-Status as of **2026-12-07**: Phase 12 Parts A to D are complete. Part E, the
-shadow run, opened its window on 2026-12-07; `docs/phase-12-part-e-verification.md`
-is its record and says whether it has passed. Phase 13's schedule exists as
-the shadow jobs, and its alerts are in an open pull request held until Phase
-12 is done. The two decisions Part C left were both closed on 2026-10-28.
-Nothing in Part C gates this phase. What gates it is the sequence below.
+Status as of **2026-12-10**: Phase 12 Parts A to D are complete. Part E, the
+shadow run, opened its window on 2026-12-07 and its floor ends with the
+23:00 UTC report of 2026-12-10; `docs/phase-12-part-e-verification.md` is
+its record and says whether it has passed. Phase 13's schedule exists as
+the shadow jobs. Its alerts merged on 2026-12-09 and were deployed on
+2026-12-10: the action group, seventeen log rules and three metric rules
+were read back from the resource group that day, and whether the two
+acceptance tests have been run is `docs/phase-13-verification.md`'s to say.
+The nightly database backup has been on since 2026-11-23 and wrote its
+first dump on 2026-12-04. The two decisions Part C left were both closed on
+2026-10-28. Nothing in Part C gates this phase. What gates it is the
+sequence below. **The cutover prep is built, on two draft pull requests
+titled `[HOLD until Part E passes]`, one per repository, not to be merged
+until the shadow window passes; cutover is planned for the morning of
+Friday 2026-12-11.** § 8 below says, item by item, what is done, what can
+only happen on the day, and the decisions the owner made on 2026-11-02;
+§ 9 is the order of operations on the day, corrected on 2026-12-10.
 
 Read `docs/06-roadmap.md` → *Phase 14* for the goal, `docs/PHASE-12.md` for
 what cutover is not (it is not Phase 12), and `docs/PHASE-13.md` for the
@@ -29,7 +40,7 @@ schedule that cutover repoints.
 | 0.2 | Phase 13 is done: the container runs against the **copy** on the laptop's schedule, with failure and silence alerts, and the runbook entries written in that phase | `docs/PHASE-13.md` → *Where this sits in the sequence*, *Part C — Operations* |
 | 0.3 | Phase 12 Part E is done: shadow running against the copy until every exit condition in `docs/phase-12-part-e-plan.md` § 8 holds (0.4 is one of them), and for no less than the floor — **four counted weekdays** after the first clean batch, **amended 2026-12-07** from five by the owner's decision (plan § 14c: the floor ends Thursday 2026-12-10, and by that day's 23:00 UTC report every path is observed or exercised synthetically, with no STOP and every FAIL explained, or the unmet condition decides the close), **amended 2026-11-30** from ten to five (plan § 14a), and **amended 2026-12-04** (plan § 14b): day one still needs a clean batch, a later weekday whose snapshot preceded the laptop's run counts even with no new item, and a FAIL may be explained as a laptop-side record that is not classifier output, with evidence; the sources' "weeks" is read as *Where the documents disagree* item 6 says. Every disagreement investigated, the laptop right until proven otherwise, equivalence for the judgment steps defined in writing before the window started (it is: `docs/phase-12-part-e-equivalence.md`). "Phase 12 is complete when the container has produced equivalent output for a sustained period, and the disagreements are understood. Not when it runs." | `docs/PHASE-12.md` → *Part E*; `docs/06-roadmap.md` → *Phase 12*; `docs/phase-12-part-e-plan.md` → § 8, § 14a, § 14b, § 14c |
 | 0.4 | The shadow run never wrote any of the four sentinel files into the live tree, and the one stop-the-window condition in the equivalence doc (the container deciding where the laptop refused) never fired | `docs/phase-12-part-e-equivalence.md` → *Part 2* (the stop-the-window row under `needs_human`), *Part 3 · Structural invariants* |
-| 0.5 | The open question under the timezone shift is answered: does anything downstream **read** `scrub_timestamp` or `drafted_timestamp`, or do the flows only trigger on the filename? Belongs to Part D/E; must be known before the value moves (item 1.4) | `docs/phase-12-part-e-equivalence.md` → *The timezone shift is expected and must not be normalized away* |
+| 0.5 | **Answered from the documents, 2026-11-02: nothing reads either value, and one check remains for the day.** The flow map, read from all eleven exports (`FLOW_FACTS_VERIFIED_2026-08-04.md`), lists every field Response 2 declares and reads and names no timestamp; every timestamp a flow writes anywhere is its own `utcNow()` (`PA_Flow_Spec_Stage2.md` *Last PA Action At*, `PA_Flow_Spec_Stage4.md` `transferred_at`, `Gate_D_Design_Spec.md` `date_solicited`). The build specs for the two sentinel readers name what they take from the payloads: Intake 2 reads `reply_email.to/cc/subject/body`, `co.name` and `deliverables.highlighted_form_filename` from `scrub_result.json`; Intake 3 reads `co.name`, `attempt`, `vendor_emails[]`, `vendor_roster`, `vendor_copy_filename` and `cc_list` from `vendor_drafts.json`. `scrub_timestamp` and `drafted_timestamp` are read by nothing but the differ, which normalises them away. The flows trigger on the filename. **So 1.4's value change is harmless to the flows as documented, and the `Z` can be corrected in a change of its own after cutover.** The check on the day, because the exports live inside the live tree and this prep did not read it: unzip the eleven ZIPs in `AI Files/Power Automate Flow Exports/` and `grep -l "scrub_timestamp\|drafted_timestamp" */definition.json` — the expected answer is no file; a hit reopens this item before the flag is turned on | `docs/phase-12-part-e-equivalence.md` → *The timezone shift is expected and must not be normalized away*; `phb-co-engine` → `specs/power-automate/FLOW_FACTS_VERIFIED_2026-08-04.md` § 8, `PA_Flow_Spec_Stage2.md` § 4, `Gate_B_Modification_BuildSteps.md`, `Gate_B_SharedMailbox_Draft_BuildSteps.md` |
 | 0.6 | **Decided 2026-10-29: both Anthropic keys stay as they are — personal keys linked to Jim; accepted risk.** Checked in the Claude Console on 2026-10-28: neither `ANTHROPIC-API-KEY` nor `CO-ANTHROPIC-API-KEY` expires, both are personal keys linked to Jim, and the owner decided not to replace them with service-account keys. **The risk, plainly:** the day Jim leaves the organization, Anthropic archives his personal keys, and both the BAS Analyze tab and the change-order classifier stop working at the next call, as `401 authentication_error`. Nothing warns beforehand. The recovery is a key swap, not a design change: `runbook.md` → *Both Anthropic keys fail at once as `401 authentication_error`*. Federation (`runbook.md` → *Not built: Workload Identity Federation for the Anthropic keys*) remains the hardening option after Part E, not a condition of cutover | `docs/phase-12-part-d-verification.md` → *The decisions Part D was built under*, item 5, and *Part D is complete. What Part E inherits*; `runbook.md` → *What expires, and when*, *Both Anthropic keys fail at once*; Anthropic → *Authentication* → *Key types* |
 
 ---
@@ -48,14 +59,15 @@ differ, each confirmed on the day.** The known ways:
 | 1.3 | **The dormant Bid Tracker write.** Removed from the repository lineage in Part B; **still present on the laptop** until cutover. The live mitigation stays in force until then: do not set `CO_BID_TRACKER_PATH`, and do not put a `Bid Tracker.xlsx` into `Change Order Intake`. After cutover the mitigation is no longer needed because the code is gone, and `tests/test_no_bid_tracker_write.py` is the guard. The laptop's own knowledge-base doc still tells a new operator to set `CO_BID_TRACKER_PATH` — an open doc edit the operator never made; it becomes moot when the laptop retires | `docs/12-ai-layer-inventory.md` § 3b (*Two things remain true of production*) and the *Open, and the operator's call* note; `WHY-ITS-BUILT-THIS-WAY.md` § 40 |
 | 1.4 | **The timezone value change.** Three fields carry `datetime.now()` plus a literal `Z`: `scrub_timestamp` in `scrub_result.json`, `drafted_timestamp` in `vendor_drafts.json`, `history[].at` in the state file. On the laptop they are wrong by the UTC offset; in the container they are right. **The same event stamps four to five hours later after cutover**, in two sentinel payloads. Do not correct the `Z` in the same phase as the runtime-timezone change, or the diff becomes unreadable; answer item 0.5 first | `docs/phase-12-part-e-equivalence.md` → *The timezone shift is expected and must not be normalized away* |
 | 1.5 | **The via-tmp sentinel write.** `vendor_drafts.json` is written as `<name>.tmp` then renamed. The sentinel flows' trigger was observed firing on the final name twice out of two with the rename landing one second after the create; two samples do not rule out a poll landing inside that second. If the shadow run ever shows a miss, the cure is one call-site change (write the final name once, as `scrub_result.json` already is), with the differential as its check | `docs/phase-12-part-c-verification.md` → *Before cutover: the flow-trigger decision* → *Outcome* |
-| 1.6 | **The lock.** It is a lock file through the FileStore interface, best-effort, fails open, coordinates one machine, and is not a mutex. "Whether the mechanism should change at all is a Phase 14 question, decided at cutover with the live path in view." Decide it; until then it must not be described as mutual exclusion anywhere | `docs/PHASE-12.md` → *Part C* (the lock paragraph); `WHY-ITS-BUILT-THIS-WAY.md` § 42; `docs/12-ai-layer-inventory.md` → *The lock is best-effort* |
-| 1.7 | **PDF rendering — premise corrected 2026-11-02.** The comparison image carried no LibreOffice and no PDF was compared, but **the laptop's run produces none either**: `render_xlsx_to_pdf` is defined and never called, in `f8645b7` as in the repository, and the A3 fixture store holds no rendered PDF. The only PDFs in the pipeline are the classifier's, drawn by `reportlab` (`render_qa_pdf.py`, `render_completeness_pdf.py`), which need no LibreOffice. So the image decision is about a function nothing calls, and no comparison re-run is owed either way | `docs/phase-12-part-c-verification.md` → *What this does not prove* (corrected the same day); `docs/12-ai-layer-inventory.md` § 3c and § 5 (corrected) |
+| 1.6 | **The lock.** It is a lock file through the FileStore interface, best-effort, fails open, coordinates one machine, and is not a mutex. "Whether the mechanism should change at all is a Phase 14 question, decided at cutover with the live path in view." **Decided 2026-11-02: unchanged.** The lock stays a best-effort lock file through the store; the schedule is the guard (one job, `parallelism: 1`, a timeout shorter than the interval, no retry), and the lock is never described as mutual exclusion | `docs/PHASE-12.md` → *Part C* (the lock paragraph); `WHY-ITS-BUILT-THIS-WAY.md` § 42; `docs/12-ai-layer-inventory.md` → *The lock is best-effort* |
+| 1.7 | **PDF rendering — premise corrected 2026-11-02.** The comparison image carried no LibreOffice and no PDF was compared, but **the laptop's run produces none either**: `render_xlsx_to_pdf` is defined and never called, in `f8645b7` as in the repository, and the A3 fixture store holds no rendered PDF. The only PDFs in the pipeline are the classifier's, drawn by `reportlab` (`render_qa_pdf.py`, `render_completeness_pdf.py`), which need no LibreOffice. So the image decision is about a function nothing calls, and no comparison re-run is owed either way. **Decided 2026-11-02: build without LibreOffice** (`--build-arg INCLUDE_LIBREOFFICE=false`, as every image so far); deleting the unused `render_xlsx_to_pdf` is a later cleanup, not part of cutover | `docs/phase-12-part-c-verification.md` → *What this does not prove* (corrected the same day); `docs/12-ai-layer-inventory.md` § 3c and § 5 (corrected) |
 | 1.8 | **The `400` on folder creation.** Seen once, on the first comparison run, with the folder present afterwards; never reproduced; every store error now carries Graph's code and request id. If it recurs it is a finding to understand before cutover, because it is the same `POST …:/children` the engine issues for every attempt folder | `docs/phase-12-part-c-verification.md` → *Five runs*, run 1; `runbook.md` → *The comparison job stops with `HTTP 400` creating a folder*; `co_filestore.py` → `makedirs` comment |
 | 1.9 | **`rglob` at depth.** Walked folder by folder, correct, never measured against a deep tree; "a performance question for Phase 14" | `docs/phase-12-part-b-verification.md` → the 2026-10-28 closure note |
 | 1.10 | **Speed at volume.** The Graph half took 44 to 54 s per CO against 2 to 3 s locally, one round trip per file operation. Not a defect, inside a scheduled run's budget at a handful of COs a day; cutover planning should know the number | `docs/phase-12-part-c-verification.md` → *What this does not prove* |
 | 1.11 | **The internal-sender rule.** The container decides a `@phb1899.com` sender in a vendor thread by code before any model call — `other` with no tracker effect, or `needs_human` when the message forwards or quotes vendor content — where the laptop asks the model. Owner's decision 2026-10-29, a named divergence in the equivalence doc so the shadow run does not call it a failure; after cutover it is simply how the classifier works | `docs/phase-12-part-e-equivalence.md` → *Named divergences*; `docs/phase-12-part-d-verification.md` → *D3*; `phb-co-engine` → `co_classifier/rules.py` → `internal_vendor_content` |
 | 1.12 | **`render_qa_pdf.py` differs from the live copy.** The repository's renderer groups the answers from one email under one heading, shows the scope-request note an answer addresses (`answers_note`) beside it, and escapes vendor text; the live script on SharePoint does none of these. The container renders the handoff PDF with the repository's copy. At cutover the live script is replaced by the repository's, in the same step as the engine (item 1.1 and the `Change Order Step 2` scripts) | `phb-co-engine` → `Change Order Step 2/render_qa_pdf.py` (its docstring dates the change); `docs/phase-12-part-d-verification.md` → *D4* |
-| 1.13 | **Sign an intake by the workbook's content, not the whole file's bytes, in the laptop's engine and in the cloud engine. Decided by the owner 2026-12-02.** Today `_file_sig` is the SHA-1 of the whole Inbox workbook, stored as `extra.intake_sig`. In `ingest_pending` a new value means a resubmission: an incomplete CO is scrubbed again and Intake 2 drafts a PM resend, and a complete CO is logged as a duplicate. SharePoint changes those bytes with nobody saving the file: the first time it serves a workbook whose embedded column schema is older than the library's, it swaps in the current schema and the file grows. **The reason, observed on 2026-12-01:** the shadow reader's first download rewrote the test CO ZZ FLOW2 PR-03's workbook this way. At 12:07 ET the laptop scrubbed the CO again (attempt 04), and Intake 2 drafted a duplicate PM resend, which was never sent. The cloud engine reads every workbook through Graph, so after a change to the library's columns every incomplete CO would do the same on its next run (inferred). **The change:** sign what the engine reads. Either the workbook's parts, decompressed and by name, without the parts SharePoint writes (the observed rewrite touched only `customXml/` and added `[trash]/`), or the cell values. **The change must handle two things.** (a) Every in-flight CO's state holds a whole-file SHA-1. Compared with a signature of a new form, every incomplete CO would look resubmitted on the first run: this incident on every CO at once. Store the new signature under a new key, with the grace the engine already gives a missing `intake_sig` (record it without re-queueing), and test an in-flight CO across the switch. (b) Today a PM who sends back an unchanged form gets a new attempt; under a content signature it would be skipped as the same submission. Decide which is wanted. **Done when** a test replays a stale-schema rewrite of an Inbox workbook and finds no resubmission, on the deployed image and in the laptop's copy. Until the laptop's copy is changed, the laptop stays exposed to any change of the library's columns, and so does a rollback to it (4.2) | `docs/phase-12-part-e-verification.md` → *Day one*, the 2026-12-01 entry and the decision of 2026-12-02; `runbook.md` → *the laptop scrubbed an incomplete CO again although nobody resubmitted it*; `phb-co-engine` → `run_workflow.py` → `_file_sig`, `ingest_pending` |
+| 1.13 | **Sign an intake by the workbook's content, not the whole file's bytes, in the laptop's engine and in the cloud engine. Decided by the owner 2026-12-02.** Today `_file_sig` is the SHA-1 of the whole Inbox workbook, stored as `extra.intake_sig`. In `ingest_pending` a new value means a resubmission: an incomplete CO is scrubbed again and Intake 2 drafts a PM resend, and a complete CO is logged as a duplicate. SharePoint changes those bytes with nobody saving the file: the first time it serves a workbook whose embedded column schema is older than the library's, it swaps in the current schema and the file grows. **The reason, observed on 2026-12-01:** the shadow reader's first download rewrote the test CO ZZ FLOW2 PR-03's workbook this way. At 12:07 ET the laptop scrubbed the CO again (attempt 04), and Intake 2 drafted a duplicate PM resend, which was never sent. The cloud engine reads every workbook through Graph, so after a change to the library's columns every incomplete CO would do the same on its next run (inferred). **The change:** sign what the engine reads. Either the workbook's parts, decompressed and by name, without the parts SharePoint writes (the observed rewrite touched only `customXml/` and added `[trash]/`), or the cell values. **The change must handle two things.** (a) Every in-flight CO's state holds a whole-file SHA-1. Compared with a signature of a new form, every incomplete CO would look resubmitted on the first run: this incident on every CO at once. Store the new signature under a new key, with the grace the engine already gives a missing `intake_sig` (record it without re-queueing), and test an in-flight CO across the switch. (b) Today a PM who sends back an unchanged form gets a new attempt; under a content signature it would be skipped as the same submission. Decide which is wanted. **Done when** a test replays a stale-schema rewrite of an Inbox workbook and finds no resubmission, on the deployed image and in the laptop's copy. Until the laptop's copy is changed, the laptop stays exposed to any change of the library's columns, and so does a rollback to it (4.2). **Decided by the owner 2026-12-10: this item does not gate cutover.** The failure is a duplicate PM-resend draft that nobody sends, in a rare case; the runbook already carries the symptom; and the change is the successor's first engine task (`HANDOVER.md` § 10). On cutover day it is built in neither repository: `_file_sig` is still the SHA-1 of the whole file, on the engine's `main` and on its HOLD branch (read 2026-12-10) | `docs/phase-12-part-e-verification.md` → *Day one*, the 2026-12-01 entry and the decision of 2026-12-02; `runbook.md` → *the laptop scrubbed an incomplete CO again although nobody resubmitted it*; `phb-co-engine` → `run_workflow.py` → `_file_sig`, `ingest_pending` |
+| 1.14 | **The classifier's tracker read is a download.** The cloud classifier (`--trackers graph`, `GraphWorkbookTrackers`) downloads each live tracker as the engine app (`GET /content`) and reads its tables in memory with `tables_from_xlsx`, writing nothing and opening no workbook session. Until 2026-11-30 it read through the Graph workbook API; that day the API refused the shadow's reader app on its first call (`403 AccessDenied`, *Could not obtain a WAC access token*), and the owner switched every tracker read to a download and reworded prohibition 4. It is the request the shadow reader makes at every snapshot of the window, and `tests/test_cutover.py` holds the two to each other; it has never run as the engine app against the live workbooks, so the first cloud classifier run is its first real call | `docs/phase-12-part-e-plan.md` § 2c step 3 (decision, 2026-11-30); `CLAUDE.md` prohibition 4; `docs/02-existing-co-system.md` → *Excel rules*; `phb-co-engine` → `co_classifier/tracker.py` |
 
 ---
 
@@ -86,7 +98,7 @@ differ, each confirmed on the day.** The known ways:
 
 | # | Item | Source |
 |---|---|---|
-| 4.1 | **Keep the laptop path documented as rollback for at least a month after cutover.** Retire it only after that | `docs/06-roadmap.md` → *Phase 14*; `HANDOVER.md` → *Moving the AI layer off the laptop* |
+| 4.1 | **Keep the laptop path documented as rollback for at least a month after cutover.** Retire it only after that. The procedure is written for someone with no background — `runbook.md` → *Rolling the change-order engine back to the laptop*: who owns it (whoever currently owns the platform; Jim Schwarz is the person to ask if nobody does), what to have before starting and who to ask for each thing, the steps with what each should show, how to tell it worked, what to do when a step fails — and `HANDOVER.md` links to it | `docs/06-roadmap.md` → *Phase 14*; `HANDOVER.md` → *Moving the AI layer off the laptop*; `runbook.md` → *Rolling the change-order engine back to the laptop* |
 | 4.2 | Rollback is the laptop's engine with the laptop's rules: the old intake rule (1.1), the dormant Bid Tracker write and its mitigation (1.3), the local-time `Z` stamps (1.4), and the whole-file intake signature (1.13) unless the laptop's copy was changed with the cloud's. Rolling back re-opens each of those; the month is for deciding not to | items 1.1, 1.3, 1.4, 1.13 above |
 
 ---
@@ -96,7 +108,7 @@ differ, each confirmed on the day.** The known ways:
 | # | Item | Source |
 |---|---|---|
 | 5.1 | Audit logs, error monitoring, security and permission review, backups, failed-job alerts, email action logging, AI execution logs, release process, recovery procedures — the roadmap's list for this phase, after the switch | `docs/06-roadmap.md` → *Phase 14* |
-| 5.2 | The nightly database backup job exists in the template behind `enableDbBackup` and is not yet turned on | `runbook.md` → *Nightly database backup*; `CLAUDE.md` → the 2026-10-21 backup entry |
+| 5.2 | **Done (corrected 2026-12-10; this row said *not yet turned on*).** The nightly database backup has been on since 2026-11-23 behind `enableDbBackup`. Its first thirteen executions failed and nobody was told; the first dump was written on 2026-12-04, and the platform's own *backup missing* email was added on 2026-12-09 | `runbook.md` → *Nightly database backup*, *The nightly backup failed*, *You received a backup missing email*; `CLAUDE.md` → the backup entries of 2026-10-21 and 2026-11-23 |
 
 ---
 
@@ -120,6 +132,187 @@ differ, each confirmed on the day.** The known ways:
 | Change Orders has its own Anthropic key, wired through Key Vault and parked for Part D | 2026-10-16 | `CLAUDE.md` → *Change Orders has its own Anthropic key* |
 
 ---
+
+## 8 · Cutover prep status (2026-11-02)
+
+Built on two draft pull requests, each titled `[HOLD until Part E passes]`
+and not to be merged until the shadow window passes: `phb-co-engine`
+`feat/cutover-prep-HOLD` (stacked on the image fix `fix/image-carries-job-scripts`,
+which is **not** on hold and should merge now, because the shadow jobs
+cannot start without it) and `phb-platform` `feat/cutover-prep-HOLD`
+(stacked on `chore/cutover-prep-findings`, likewise not on hold; both of those merged on 2026-11-02). What
+each item needed, and where it stands (a row corrected since carries its
+date):
+
+| # | Prep done | On the day, or still open |
+|---|---|---|
+| 0.1 | Done 2026-10-29 | — |
+| 0.2 | Phase 13 Part A exists as the shadow's three scheduled jobs. **Parts B and C are built and deployed (corrected 2026-12-10; this row said *not built*).** The alerts merged on 2026-12-09 and were deployed on 2026-12-10: one action group, a failure rule for every job, a silence rule for every scheduled job, and the runbook entries under *Alerts (Phase 13 Part B)*. The two live jobs have their own failure and silence rules in the template (the `alertCoLive*` parameters; their hours are not back-tested) | Nothing is re-targeted on the day: the cutover deployment creates the four rules with the two jobs (what-if, 2026-12-10). Whether the two acceptance tests have been run is `docs/phase-13-verification.md`'s to say. The shadow jobs' five rules are deleted by hand with their jobs (§ 9 step 9) |
+| 0.3, 0.4 | Nothing to build; the window and its record | The window; Request 6 is the gate |
+| 0.5 | **Answered** (the row above) | The one-minute grep of the eleven `definition.json` files |
+| 0.6 | Decided | — |
+| 1.1 | In the repository since 2026-10-28; `tests/test_intake_selection.py` runs in the image's suite and the HOLD engine branch changes nothing here | Run the suite inside the cutover image; read the first cloud run's state file for the intake it named |
+| 1.2 | **Done, on the engine HOLD branch.** `GraphFileStore` no longer refuses the live folder by name, at construction or at any call; the root jail is its only fence. What still refuses the live tree is listed in the comment above `LIVE_LIBRARY_FOLDER`: the shadow package refuses a copy root inside it on both stores (now on any path segment), the Part D classify job's script refuses a root without `scratch`, the local classifier entry point refuses a local root inside the synced library, and the reader addresses nothing else. `tests/test_cutover.py` (8 tests, required by `ci_suites.py`) holds the new shape, the real engine pointed where the laptop points runs past the old fence and stops only at a dead proxy, and both mutations (the refusal put back; the shadow's removed) fail by name | Merge the branch; build the image from merged `main`; prove it with `docker run --rm <image>` and the suite inside it |
+| 1.3 | The code is gone from the repository lineage; `tests/test_no_bid_tracker_write.py` runs in the image; the deploy guards now assert the Bicep never sets `CO_BID_TRACKER_PATH` on any job | Confirm no `Bid Tracker.xlsx` sits in `Change Order Intake` (a read, as the reader app). The laptop's knowledge-base doc becomes moot when the laptop retires |
+| 1.4 | Answered by 0.5: harmless to the flows. No code change at cutover, on purpose; the `Z` correction is its own later change | Read the first cloud run's `scrub_result.json` and state file: the stamps are UTC, four or five hours later than the laptop's for the same instant, and the differ's classes name it |
+| 1.5 | Nothing to change unless the window shows a miss. The one call site is `write_vendor_drafts_json` → `FS.write_text_via_tmp(...)`; the cure would be the plain `write_text(..., allow_sentinel=SENTINEL_VENDOR_DRAFTS)` that `scrub_result.json` already uses | Decide from the window's reports |
+| 1.6 | **Decided 2026-11-02: the lock stays as it is** — a lock file through the store, best-effort, failing open — and the schedule is the guard (one job, `parallelism: 1`, a timeout shorter than the interval, no retry), not the lock. The mechanism works unchanged through Graph (`create_exclusive`, exercised in Part C). Changing it would be engine surgery for a property the scheduler already provides | One read before the flag goes on: the live root's `.run_workflow.lock`. Absent, released or older than 30 minutes is fine (the first cloud run reclaims it); a fresh one from a laptop run still in flight makes the first cloud run exit without changes, which is correct, and the next schedule picks up |
+| 1.7 | **Premise corrected** (the row above): no PDF is rendered by the intake engine on either side, so no comparison re-run is owed. **Decided 2026-11-02: build without LibreOffice** — `INCLUDE_LIBREOFFICE=false`, as every image so far has been: smaller, faster to pull, and the function it would serve has no caller. The alternative, the Dockerfile's default `true`, would carry `libreoffice-calc` and fonts for dead code. Deleting `render_xlsx_to_pdf` and the Dockerfile's LibreOffice stanza is a later cleanup of its own, not part of cutover | Build with `--build-arg INCLUDE_LIBREOFFICE=false`; `runbook.md` → *Cutover* carries the command |
+| 1.8 | Unchanged; every store error carries Graph's code and request id | If the `400` recurs in the window's intake replays, it is a finding to understand before the day |
+| 1.9, 1.10 | Nothing to build: the window's intake replays run the engine through the Graph store on a tree of the live depth, and each report carries the per-CO time | Carry the numbers from the window's record into this file at close |
+| 1.11 | In code since Part D; the spec edit is 2.3 | — |
+| 1.12 | The repository's renderer rides in the image and is what the container runs. **Whether the SharePoint copy is replaced on the day is disagreement 7 below**, for the owner | Per the decision |
+| 1.13 | **Not built, in either repository** (read 2026-12-10). **Decided by the owner 2026-12-10: it does not gate cutover** — the failure is an unsent duplicate draft in a rare case, and the runbook carries the symptom (*the laptop scrubbed an incomplete CO again although nobody resubmitted it*; the cloud engine doing the same would look the same, which is inferred) | After cutover: the successor's first engine task (`HANDOVER.md` § 10). Until it is built, a second attempt on an incomplete CO that no PM resubmitted is this, and the second resend draft is deleted unsent |
+| 1.14 | **Done, on the engine HOLD branch** (2026-11-30): `GraphWorkbookTrackers` downloads and parses; `tests/test_cutover.py` holds its requests to the shadow reader's and a refused download to `NullTrackers` with its reason. The shadow reader made the same change on `main` (`phb-co-engine` #22), so the window's snapshots are this read, measured | On the first cloud classifier run (§ 9 step 6): the log has no `### TRACKER UNREADABLE` line and `run_summary.md` no *Bid Tracker not readable*. If either appears, every vendor reply that run went to a person - said, not silent - and the reason on the line is the finding |
+| 2.1 | The merge of the engine HOLD branch is the moment the repository becomes authoritative | Re-label the SharePoint spec and prompts as mirrors the same day; apply the 2.3 and 2.4 text to the SharePoint spec the same day (the mirror in the image otherwise reports drift) |
+| 2.2 | The two production jobs' crons default to the verified crons, in UTC for Eastern standard time, the classifier an hour after the intake; the deploy guards hold both and the hour gap | — |
+| 2.3 | **Drafted**: the spec mirror gains § 1.5 *Internal senders* (engine HOLD branch), placed after § 1.4's rule so the sections the classify prompt quotes verbatim are byte-for-byte unchanged and no prompt version moves; the scheduled-task prompt's edit is `docs/phase-14-spec-and-prompt-edits.md` § 2 | Apply both to SharePoint and to the Cowork task on the day — see disagreement 8 on whether the task's edit is wanted at all |
+| 2.4 | **Drafted**: § 3.1.1 *Entry granularity, and the note an answer addresses* and the § 4.0 `qa_log.json` row (engine HOLD branch), placed before § 3.2 so § 3.1's extract is unchanged; `tests/test_cutover.py` and `test_classifier_prompts.py` hold the placement | Apply to SharePoint on the day |
+| 3.1 | **The repoint exists**: two scheduled jobs in `infra/main.bicep` behind `enableCoLive` (off, every live value blank), `<baseName>-co-intake-scrub` and `<baseName>-co-resp-classifier` (shortened on 2026-12-09: the laptop task's name is 35 characters with the production `baseName` and Azure allows 32), from the one `coEngineImage`, running `infra/co-intake-job.sh` and `infra/co-classifier-job.sh`; the live root and the two tracker paths are parameters filled on the day and spelled nowhere in code; the deploy guards hold all of it, in the source and in the compiled ARM | Fill `coLiveRoot`, `coLiveBidTrackerPath`, `coLiveMasterPath`, set `enableCoLive` true and `enableCoShadow` false, deploy with the routine command. `enableCoShadow` false stops the template managing the shadow jobs and removes none of them (corrected 2026-12-10): § 9 step 9 deletes them |
+| 3.2 | `runbook.md` → *Cutover: turning the live engine on* says both: pausing the shadow is free; pausing after cutover stops the pipeline | — |
+| 3.3, 3.4 | § 9 is the order that makes it a switch and not an overlap | On the day, in that order |
+| 3.5 | The live crons are written for Eastern standard time, as the shadow's are; the March 2027 change is a commit that says so | Phase 13 Part C's entry, when written, carries the same decision |
+| 4.1, 4.2 | **The rollback is written for someone with no background**: `runbook.md` → *Rolling the change-order engine back to the laptop* (the words it uses, what to have before starting and who to ask, numbered steps each with what it should show, how to tell it worked, what to do when a step fails), linked from `HANDOVER.md`. It belongs to whoever currently owns the platform; Jim Schwarz is the person to ask if nobody does. Decided 2026-11-02: no individual is named | — |
+| 5.1 | After the switch, per the roadmap | — |
+| 5.2 | On since 2026-11-23, first dump 2026-12-04 (corrected 2026-12-10); not part of cutover | — |
+| 6.1 | Decided | — |
+| 6.2 | A flow item, unchanged; cutover swaps no connection | — |
+
+**What this prep did not read, by instruction:** the live tree. The laptop's
+engine (`CO Managment Process/AI Files/CO Intake Engine/run_workflow.py`)
+and the eleven flow exports both live inside it, so item 2 of the prep
+(the engine comparison) is `f8645b7` — verified byte-identical to the
+laptop's copy on 2026-09-10 — against the repository, and the in-place
+edits the operator may have made since are confirmed on the day, which is
+what the diff section already asks. The comparison by function, over 58
+commits and 945 changed lines in `run_workflow.py` and 107 in `co_state.py`:
+every hunk is the Part B store extraction (filesystem calls behind `FS.*`,
+CSV and JSON writes assembled in memory, the lock through `create_exclusive`,
+staging through the store's scratch area) **except** the three this file
+already names — the intake rule (1.1: `_intake_name_time`,
+`_intakes_newest_first`, `_find_intake_json`), the Bid Tracker write (1.3:
+`BID_TRACKER_PATH_HOST`, `_resolve_bid_tracker_path`,
+`seed_response_bid_tracker` and their call in `place_artifacts`, removed) and
+graph mode itself (`main`: `--store`, `--drive-id`, `--graph-auth`,
+`--sharepoint-root` required in graph mode, `--stage-dir`). The timezone
+value (1.4) is a runtime difference, not a code one. Nothing else in the
+diff changes what the engine writes, which is what the Part B differential
+measured (eight of eight) and the window's intake replays measure again on
+live inputs.
+
+## 9 · Order of operations on the day
+
+Each step's source is the item it serves. Cutover is a switch, not an
+overlap (3.4): nothing after step 4 starts until step 4 is done.
+**Corrected on 2026-12-10**, the day before the planned cutover, against a
+read-only what-if of the cutover deployment and the resource group as it
+stood that day. What the correction changed is listed after the steps.
+
+1. **Preconditions, all true**: the window is written up and the owner has
+   said it is done (0.3) — on `main`, the record's *Path coverage at close*
+   is filled in; no STOP ever (0.4); the grep in 0.5 found no file; the two
+   pull requests still open are merged in order — `phb-co-engine`
+   `feat/cutover-prep-HOLD`, then `phb-platform` `feat/cutover-prep-HOLD`
+   (the two they were stacked on, `fix/image-carries-job-scripts` and
+   `chore/cutover-prep-findings`, merged on 2026-11-02). Both are drafts:
+   mark each ready first. Merging the platform one starts the Deploy
+   workflow, which takes about fifteen minutes and moves the images of the
+   web app, the Cost Intelligence worker and both Reports jobs: wait until
+   it has finished before step 5 reads the running images. The image is
+   built from merged `main` without LibreOffice (1.7, decided) and tagged
+   for the day (`runbook.md` → *Cutover*), and `docker run --rm <image>`
+   prints `phb-co-engine image OK`; the suite runs inside the image
+   (`tests/ci_suites.py`, or at least `tests/test_cutover.py` and
+   `tests/test_intake_selection.py`) and passes (1.1, 1.2). Nothing in this
+   step touches the live tree, so all of it can be done before step 2.
+2. **The laptop's last runs land**: the last intake and classifier pair
+   before the switch both write their report and summary (3.3). Read them.
+   For a morning cutover that pair is the 07:00 intake and the 08:00
+   classifier (America/New_York), and step 3 is done before the 12:00
+   intake; for an afternoon one it is the 12:00 and the 13:00.
+3. **Disable the laptop's two scheduled tasks** in the Cowork app — disable,
+   not delete; they are the rollback (4.1). Confirm the third, duplicate
+   definition (`co-response-side-clasification`) carries no schedule.
+4. **Read the live root once**, in the OneDrive-synced folder on the owner's
+   machine or in SharePoint in a browser: no fresh `.run_workflow.lock`
+   (1.6); no `Bid Tracker.xlsx` in `Change Order Intake` (1.3); nothing in
+   `1 - New Requests` mid-ingest. Not as the reader app: it signs in only
+   as the platform's identity, from inside Azure, and nobody can be it from
+   a laptop.
+5. **The parameters file**: `enableCoLive` true, `coLiveRoot`,
+   `coLiveBidTrackerPath`, `coLiveMasterPath` filled, `coEngineImage` the
+   day's tag, `enableCoShadow` false. **`enableCoShadow` false removes
+   nothing**: a template deployment is incremental, so the three shadow
+   jobs and their alert rules stay exactly as they are, still running,
+   until step 9 deletes them; false only stops this deployment and later
+   ones from updating them. The copy stays for the rollback month. The
+   images of the web app, the Cost Intelligence worker, the Reports worker
+   and the Knowledge Base worker are read from the running resources and
+   passed on the command line, as on every deployment (`infra/README.md` →
+   *Deploy*). Run what-if first. On 2026-12-10 it showed the two jobs and,
+   with `enableAlerts` true, four alert rules created (`PHB job failed -`
+   and `PHB job silent -` for each job), the shadow jobs and their rules
+   *Ignore*, no Delete line and no scale change under the app. It also
+   showed the collector check job's cron going from the parked `0 0 1 1 *`
+   to `*/30 * * * *`, because the alerts' first deployment parked it on the
+   command line only: if the alert tests are not finished (`runbook.md` →
+   *Testing the alerts*), pass `basCollectorCheckCron="0 0 1 1 *"` on this
+   command line too. Deploy with the routine command; read the two job
+   names back from the outputs (3.1).
+6. **First cloud runs, by hand, before the schedule fires**: start the
+   intake job, read its log — `FileStore : graph`, the root, **`LIVE
+   TREE`**, the run report under `run_reports`, the state file naming the
+   newest intake by name (1.1), the UTC stamps (1.4) — then the classifier
+   job the same way (`run_summary.md` in the spec's locked format; the
+   trackers downloaded and read, no `### TRACKER UNREADABLE` line (1.14)).
+   `runbook.md` → *Cutover* has the commands, in a form that needs no CLI
+   extension. With the alerts on, each new job's silence rule emails once
+   if one of its fifteen-minute checks falls between the job's creation and
+   its first completed run, inside the rule's hours (intake 13 to 22 UTC,
+   classifier 14 to 23 UTC): expected, not a failure. Then leave the
+   schedule to it; after a morning cutover the first unattended run is the
+   17:00 UTC intake the same day.
+7. **SharePoint, the same day**: apply the 2.3 and 2.4 text to the live
+   spec; re-label the spec and the prompts as mirrors (2.1); the engine
+   copies per disagreement 7.
+8. **Record the day** in § 7 of this file: each item of § 1 as confirmed,
+   with what was read.
+9. **Once the cutover has settled, delete the shadow by hand.** Settled
+   means the first scheduled cloud runs have landed and been read, and the
+   owner says so. Turning `enableCoShadow` off did not remove anything
+   (step 5), and until this is done the shadow feed keeps running every
+   hour against the copy, on the change-order model key. Five jobs: the
+   three shadow jobs (`<baseName>-co-shadow-feed`, `-co-shadow-collect`,
+   `-co-classify`) and the two by-hand leftovers of 2026-11-30
+   (`-co-readerprobe`, `-co-trackerread`). Five alert rules: `PHB job
+   failed -` for the feed, the collector and the classify job, and `PHB job
+   silent -` for the feed and the collector. Jobs first, then their rules:
+   `runbook.md` → *After cutover: deleting the shadow jobs and their rules*
+   has the commands and what each should show. The copy is not deleted in
+   this step.
+10. **The rollback month** (4.1, 4.2): the laptop stays as it is, tasks
+    disabled, nothing deleted; rollback is `runbook.md` → *Rolling the
+    change-order engine back to the laptop*, written for someone with no
+    background. The copy is deleted on **2027-01-15**, the date its own
+    README carries, and the deletion is recorded in
+    `docs/phase-12-part-e-verification.md`. (Plan § 6 and the README both
+    call that "thirty days after cutover", which a cutover on 2026-12-11
+    would make 2027-01-10; the owner settled it on the README's date on
+    2026-12-10.)
+
+**What the correction of 2026-12-10 changed**, for anyone holding an older
+copy of this section. Step 1 named four pull requests; two were long
+merged. Step 2 named only the afternoon pair of laptop runs. Step 4 said to
+read the live root as the reader app, which cannot be done from a laptop.
+Step 5 said the shadow's three jobs go when `enableCoShadow` is false; they
+do not, and step 9 is new because of it. Step 5 named one image where the
+routine command reads four, and did not know about the parked collector
+check. Step 6 did not mention the silence rules' first email. The copy's
+deletion date was "thirty days after this day". The rollback had the same
+mistake as step 5 — it told its reader to wait for the two jobs to
+disappear after a deployment, which never happens — and `runbook.md` →
+*Rolling the change-order engine back to the laptop* was rewritten the same
+day: the jobs are deleted by hand.
 
 ## Where the documents disagree, or have gone stale
 
@@ -175,3 +368,24 @@ owners.
    **Four since 2026-12-07** (plan § 14c), with the same reading: the
    floor is the minimum, and since that day the other conditions have a
    date of their own, Thursday 2026-12-10's 23:00 UTC report.
+7. **Does the SharePoint engine copy get replaced on the day?** Item 1.12
+   says the live `render_qa_pdf.py` is replaced by the repository's "in the
+   same step as the engine (item 1.1 and the `Change Order Step 2`
+   scripts)"; item 4.2 says rollback is "the laptop's engine with the
+   laptop's rules". Both cannot hold: a laptop that runs the repository's
+   engine runs the new intake rule and no Bid Tracker write, and its task
+   prompt copies two files where the repository's engine needs a third
+   (`co_filestore.py`). **Decided 2026-11-02: no — the SharePoint copies
+   are not replaced on the day.** The container carries its own
+   engine and renderer; the SharePoint copies become the rollback engine,
+   re-labelled as such and not authoritative (2.1), untouched for the month;
+   when the laptop retires they are replaced or deleted with it. Then 1.12
+   is moot and 4.2 is exactly right.
+8. **Item 2.3 asks for the scheduled-task prompt to take the internal-sender
+   rule at cutover; item 4.2 says rollback runs the laptop's rules.** After
+   cutover the Cowork task is disabled and runs only as rollback, so editing
+   it changes what rollback does. **Decided 2026-11-02: no — the task is
+   not edited.** A rollback is the laptop exactly as it ran through the
+   window, which is what 4.2 promises. The edit stays drafted in
+   `docs/phase-14-spec-and-prompt-edits.md` § 2 so the decision can be
+   reopened with the text in hand.

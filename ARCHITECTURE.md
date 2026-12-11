@@ -329,18 +329,19 @@ Apps cron means. New York is UTC−5 in winter and UTC−4 in summer.
 | `co-shadow-feed` | `enableCoShadow` | Cron `45 11-22 * * 1-5` | Part E shadow run: reads the live change-order tree read-only, copies new items to a scratch copy, runs the cloud classifier on the copy | `phb-co-engine:<tag>`, **built by hand** from `phb-co-engine` | `phb-co-engine` → `co_shadow/` |
 | `co-shadow-collect` | `enableCoShadow` | Cron `0 16,21,23 * * 1-5` | Compares what the cloud classifier decided with what the laptop decided, writes the daily report | The same image | `phb-co-engine` → `co_shadow/` |
 | `co-classify` | `enableCoShadow` | Manual | One classifier pass against the copy, started by a person | The same image | `phb-co-engine` → `co_classifier/` |
+| `co-intake-scrub` | `enableCoLive`, **off until cutover day** | Cron `0 12,17 * * 1-5` | The production intake engine on the live change-order tree: the laptop's `co-intake-scrub` task moved to Azure. Never beside the laptop's tasks | The same image, built from the cutover commit | `phb-co-engine` → `run_workflow.py`, `infra/co-intake-job.sh` |
+| `co-resp-classifier` | `enableCoLive`, **off until cutover day** | Cron `0 13,18 * * 1-5` | The production response classifier, an hour after the intake: the laptop's `co-response-classifier` task, its Azure name shortened to fit 32 characters | The same image | `phb-co-engine` → `co_classifier/`, `infra/co-classifier-job.sh` |
 
 Read on 2026-12-07, the resource group also held two manual jobs made by hand
 on 2026-11-30 while proving the shadow reader's access (suffixes
 `co-readerprobe` and `co-trackerread`). They are in no template, run only when
 someone starts them, and can be deleted once the shadow window has closed.
 
-**Not built yet, and waiting in an open pull request** marked HOLD:
-
-- *The production change-order jobs* (PR #107, behind `enableCoLive`): the
-  intake engine at `0 12,17 * * 1-5` and the classifier at `0 13,18 * * 1-5`,
-  the laptop's schedule moved to Azure. They exist only after cutover.
-  `docs/PHASE-14.md` is the checklist.
+**In the template and created only by the cutover deployment:** the two
+production change-order jobs behind `enableCoLive` (the last two rows), the
+laptop's schedule moved to Azure. The flag is off, and the live root blank,
+until the day. `docs/PHASE-14.md` is the checklist and `runbook.md` →
+*Cutover: turning the live engine on* has the commands.
 
 **A flag turned off does not stop a job.** A template deployment leaves a
 job the template no longer names exactly as it is, schedule included.

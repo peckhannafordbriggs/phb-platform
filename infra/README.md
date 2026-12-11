@@ -323,6 +323,18 @@ failure modes.
   that reads the collector's newest successful run and fails past
   `basCollectorSilenceMinutes`, so the job-failure alert is the collector's
   alert. Needs the backup image, like `enableDbBackup`
+- Optionally the Phase 14 production jobs (`enableCoLive`, **off until
+  cutover day** and turned on only after the laptop's two scheduled tasks are
+  disabled; see `docs/PHASE-14.md` and `runbook.md`, "Cutover: turning the
+  live engine on"): two scheduled Container Apps Jobs from the same
+  `coEngineImage` - the intake engine on `coLiveIntakeCron` and the response
+  classifier on `coLiveClassifierCron`, an hour apart as on the laptop -
+  against the LIVE change-order tree, whose root is `coLiveRoot` (blank until
+  the day, spelled nowhere in code). The classifier alone carries the Change
+  Orders Anthropic key, by reference, and reads the two live tracker
+  workbooks by downloading them, read-only (`coLiveBidTrackerPath`,
+  `coLiveMasterPath`, the shadow's values). After cutover, turning the flag
+  off stops the pipeline
 
 ## The backup image is built by hand
 

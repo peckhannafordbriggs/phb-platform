@@ -78,9 +78,10 @@ cutover the laptop is the live engine. After it, keep the laptop's setup
 documented as the rollback for at least a month. **Never run both against the
 live folders at once.**
 
-**One open pull request is marked HOLD in its title and must not be merged
-early:** #107, the production engine jobs behind `enableCoLive` (hold until the
-shadow run passes). Its description says what it waits for.
+**The production engine jobs are in the template behind `enableCoLive`, which
+is off until cutover day.** They came from the last pull request marked HOLD,
+#107, held until the shadow run passed. Turning the flag on is the cutover:
+do it only from `docs/PHASE-14.md` § 9, in order.
 
 ### What nobody will be told
 
@@ -489,11 +490,12 @@ in Key Vault*.
 
 ### Moving the AI layer off the laptop
 
-The two scheduled AI tasks that drive the change-order automation still run on one Windows
-machine — **this one**, under `C:\Users\Msheth`, not the previous operator's. The Cowork
-app log settles that, and the crons match what `09 Scheduled Task Prompts VERBATIM`
-recorded — that is a document in the SharePoint `CO Process Handoff` corpus (see § 9),
-not a file in this repository. Moving them into Azure is Phases 12–14.
+The two scheduled AI tasks that drive the change-order automation run on one Windows
+machine — **this one**, under `C:\Users\Msheth` — until the Phase 14 cutover moves them
+into Azure. The Cowork app log settles which machine, and the crons match what
+`09 Scheduled Task Prompts VERBATIM` recorded (a document in the SharePoint
+`CO Process Handoff` corpus, § 9). `docs/PHASE-14.md` is the one list for cutover day;
+`docs/06-roadmap.md` has the phases.
 
 **Phase 12 Parts A to D are done, and Part E, the shadow run, opened its window on
 7 December 2026** (*Where things stand*, at the top, is current). The
@@ -521,14 +523,20 @@ and gave the other exit conditions that day's 23:00 UTC report as their deadline
 Day one was 2026-12-07. If a path is still uncovered, a STOP has been written or a FAIL is
 unexplained on Thursday, the window is not done, whatever the date.
 
-It's the only work in this project that can break a pipeline the business depends on daily,
-so the sequence matters: extract a file-access layer from a ~196 KB Python script,
-containerize it, shadow-run against a copy for weeks, and diff the output before cutover.
-Never run both against the live folders at once — the lock file and duplicate detection
-make that actively dangerous. Keep the laptop path documented as rollback for at least a
-month after cutover. **When cutover day comes, work from `docs/PHASE-14.md`**: it is the
-one list of everything the documents say must happen then, each item with its source,
-starting with the ways the laptop's engine and the repository's engine differ.
+**If you inherit this before cutover**, the day is `docs/PHASE-14.md` § 9, in order, with
+`runbook.md` → *Cutover: turning the live engine on* for the commands and what each log
+must say. It is a switch, not an overlap: the laptop's two tasks are disabled before the
+flag goes on, and nothing ever runs both against the live folders at once — the lock file
+and duplicate detection make that actively dangerous, not merely redundant.
+
+**If you inherit this after cutover**, the laptop is the rollback for a month and is then
+retired. **The rollback is written for someone who has never seen this project:
+`runbook.md` → *Rolling the change-order engine back to the laptop*** — the words it uses,
+what to have before you start and who to ask for each thing, numbered steps each with what
+you should see, how to tell it worked, and what to do when a step fails. Read it on day one,
+before you need it. It belongs to whoever currently owns the platform; if nobody does, or you
+do not know who does, Jim Schwarz is the person to ask. The rollback month runs into
+January 2027.
 
 ---
 
@@ -679,9 +687,17 @@ corpus is about the automation; this repository's `docs/` is about the platform.
    nights in a row once and nobody was told.
 5. **Find out whether cutover has happened.** If the change-order engine still runs on a
    laptop, find out whose, and read `docs/PHASE-14.md` before touching anything near it.
-6. **Go down the table in *What still depends on the person who is leaving*** and make
+6. **If cutover has happened, make `docs/PHASE-14.md` item 1.13 your first change to the
+   change-order engine.** The engine decides that a project manager resubmitted a form by
+   hashing the whole file, and SharePoint can change a file's bytes with nobody saving it.
+   When that happens an incomplete change order is checked a second time and a second
+   resend email is drafted. Nothing sends it, and `runbook.md` has the symptom (*the laptop
+   scrubbed an incomplete CO again although nobody resubmitted it*). The fix was decided on
+   2 December 2026 and is built nowhere; on 10 December the owner decided it does not hold
+   up cutover and is the first engine task after it.
+7. **Go down the table in *What still depends on the person who is leaving*** and make
    sure each row has a new home.
-7. **Run it locally** (`DEVELOPER-SETUP.md`) and make one small change through a pull
+8. **Run it locally** (`DEVELOPER-SETUP.md`) and make one small change through a pull
    request, end to end, before you need to make one in a hurry.
 
 ---
@@ -785,6 +801,7 @@ it says what breaks if the decision is undone. `§` numbers are sections of
 | The classifier is tested code with four model judgments; any judgment may decline to a person | Part D, 29 October 2026 | Most of the task was a rule the old prompt stated outright; a model should decide only what is a judgment | § 75 |
 | Three named differences from the laptop's classifier (an internal sender is never a vendor reply; one Q&A entry per commitment; `answers_note`) | 29 October 2026 | Decided by the owner during the replay, to be carried into the live prompt at cutover | `docs/phase-12-part-e-equivalence.md` |
 | The shadow run reads live with an identity that cannot write, and one STOP file halts it | Part E, plan approved 29 October 2026 | The comparison must be unable to disturb what it measures | § 76 |
+| Signing an intake by the workbook's content (`docs/PHASE-14.md` 1.13) does not hold up cutover; it is the first engine task after it | 10 December 2026 | The failure is a duplicate resend draft that nobody sends, in a rare case, and the runbook carries the symptom | `docs/PHASE-14.md` 1.13; § 10 above |
 | The shadow window's minimum length: ten laptop weekdays, cut to five, then counted differently, then cut again to end on 10 December | 29 October, 30 November, 4 December and 7 December 2026 | The read-only grant took a month, and Part C had already shown the engine equivalent. Every other exit condition was kept each time | `docs/phase-12-part-e-plan.md` § 14 onward |
 
 ### Infrastructure

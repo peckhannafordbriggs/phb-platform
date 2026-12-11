@@ -625,6 +625,48 @@ LibreOffice changes nothing it writes; cutover item 1.7's premise is
 corrected in `docs/PHASE-14.md`, `docs/12-ai-layer-inventory.md` § 3c and
 `docs/phase-12-part-c-verification.md`.
 
+**Cutover prep is built, on hold (2026-11-02).** Two draft pull requests
+titled `[HOLD until Part E passes]`, one per repository, not to be merged
+until the shadow window passes. In `phb-co-engine`: the one code change that
+is cutover — `GraphFileStore` no longer refuses `CO Managment Process` by
+name, the root jail is its only fence, the shadow package keeps its own
+refusal of a copy root in the live tree, the Part D classify job keeps to
+`scratch`, `tests/test_cutover.py` holds all of it and the real engine
+pointed where the laptop points runs past the old fence — plus the two
+production job scripts and the spec mirror's § 1.5 and § 3.1.1 (items 2.3
+and 2.4, placed so no prompt extract moves). In this repository: the two
+production jobs behind **`enableCoLive`** (off, every live value blank, held
+by the deploy guards in source and compiled ARM), `docs/PHASE-14.md` § 8
+(every item's prep status, item 0.5 answered) and § 9 (the order of
+operations on the day), `runbook.md` → *Cutover: turning the live engine
+on*, `HANDOVER.md` rewritten for the person who inherits the rollback, and
+`docs/phase-14-spec-and-prompt-edits.md`. The owner decided the same day:
+the lock stays (1.6), the image is built without LibreOffice (1.7, the
+unused function a later cleanup), the SharePoint engine copies are not
+replaced on the day and the Cowork task is not edited (disagreements 7 and
+8). The rollback is written for someone with no background (`runbook.md` →
+*Rolling the change-order engine back to the laptop*), owned by whoever
+currently owns the platform, Jim Schwarz the person to ask if nobody does.
+`WHY-ITS-BUILT-THIS-WAY.md` § 111. **Brought up to `main` on 2026-12-09:**
+the two jobs are named by variables and carry a failure and a silence rule
+like every job (Phase 13's guard; their bands are not back-tested), and the
+classifier's Azure name is `<baseName>-co-resp-classifier` - the laptop
+task's name is 35 characters with the production `baseName` against Azure's
+cap of 32 and would have failed the cutover deployment. In
+`docs/PHASE-14.md` the tracker-download item is 1.14 and the two decided
+disagreements are 7 and 8, `main` having taken 1.13 and 6. **Corrected on
+2026-12-10, the day before the planned cutover:** § 9 and the runbook's
+cutover and rollback sections said a flag turned off removes its jobs. A
+read-only what-if of the cutover deployment read the shadow jobs and their
+rules as *Ignore*, so the shadow's five jobs and five rules are deleted by
+hand once cutover has settled (§ 9 step 9; `runbook.md` → *After cutover:
+deleting the shadow jobs and their rules*), and **a rollback deletes the two
+live jobs by hand, with no deployment** - the old page told its reader to
+wait for them to disappear. The same what-if un-parks the collector check
+job unless its cron is passed again. The copy is deleted on 2027-01-15.
+**Item 1.13 does not gate cutover** (the owner, 2026-12-10): it is built
+nowhere and is the successor's first engine task.
+
 **Part C therefore has nothing left that gates Phase 14.** The one item it
 left open, the `PnP.Powershell` certificate on the `phb-co-engine` app
 registration, was **decided on 2026-11-02: it stays**, an accepted exposure
