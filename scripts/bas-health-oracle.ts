@@ -24,7 +24,9 @@ import { Client } from "pg";
  * `getCollectionHealth` - the real service the route calls - and compares what
  * it returns against Grafana's SQL executed on the same database, in the same
  * moment, for the same window and the same building. Any difference is the
- * screen being wrong. Exit code 1 on any disagreement.
+ * screen being wrong. Exit code 1 on any disagreement. One panel is not an
+ * exact comparison since 2026-12-11 - "Total readings", an estimate on the
+ * screen - and `compare` below says how it is judged.
  *
  * Read-only on every connection it opens. It is a verification tool, not part of
  * the application, and nothing in the app imports it.
@@ -483,6 +485,56 @@ function matches(a: string, b: string): boolean {
   return sameNumber(a, b);
 }
 
+/**
+ * THE ONE PANEL THE SCREEN NO LONGER ANSWERS EXACTLY (2026-12-11).
+ *
+ * Panel 2, "Total readings", is `count(*)` over every reading in Grafana and
+ * was the same on the screen until this date - where it was 70 to 80 percent
+ * of the page's load time. The screen now shows PostgreSQL's own estimate for
+ * the table, labelled "about", and with a building chosen it shows no total at
+ * all (lib/modules/bas/row-estimate.ts).
+ *
+ * So this panel is compared as what it is:
+ *
+ *   ` EST `  the screen's estimate is within ESTIMATE_TOLERANCE of Grafana's
+ *            count. Both numbers are printed. Not a mismatch.
+ *   `SKIP `  the screen shows no total (`--site`, or statistics that cannot
+ *            say). Grafana's count is printed. Not a mismatch.
+ *   `DIFF `  an estimate further out than the tolerance. That is not the
+ *            screen miscounting - it never counts - it is the table's
+ *            statistics being stale: `ANALYZE bas_readings` and run again.
+ *
+ * Five percent is far wider than the estimate was measured to be (0.2 percent
+ * on the development copy of the real data) and narrower than anything that
+ * would change what the tile prints at two significant figures by much. Every
+ * other panel is still compared exactly.
+ */
+const ESTIMATE_TOLERANCE = 0.05;
+const ESTIMATE_PREFIX = "about ";
+const NOT_SHOWN = "(not shown)";
+
+type Verdict = "same" | "estimate" | "skipped" | "different";
+
+function compare(a: string, b: string): Verdict {
+  if (a === NOT_SHOWN) return "skipped";
+  if (a.startsWith(ESTIMATE_PREFIX)) {
+    const estimate = Number(a.slice(ESTIMATE_PREFIX.length));
+    const exact = Number(b);
+    if (!Number.isFinite(estimate) || !Number.isFinite(exact)) return "different";
+    // An empty table has nothing to be a fraction of: the estimate must be 0.
+    if (exact === 0) return estimate === 0 ? "estimate" : "different";
+    return Math.abs(estimate - exact) / exact <= ESTIMATE_TOLERANCE ? "estimate" : "different";
+  }
+  return matches(a, b) ? "same" : "different";
+}
+
+const VERDICT_TAG: Record<Verdict, string> = {
+  same: "  OK ",
+  estimate: " EST ",
+  skipped: "SKIP ",
+  different: "DIFF ",
+};
+
 function report(
   left: Map<string, string>,
   leftLabel: string,
@@ -497,10 +549,15 @@ function report(
   for (const key of keys) {
     const a = left.get(key) ?? "(absent)";
     const b = right.get(key) ?? "(absent)";
-    const same = matches(a, b);
-    if (!same) mismatches += 1;
+    const verdict = compare(a, b);
+    if (verdict === "different") mismatches += 1;
     console.log(
-      `${same ? "  OK " : "DIFF "} ${key.padEnd(width)}  ${a}${same ? "" : `   !=   ${b}`}`,
+      `${VERDICT_TAG[verdict]} ${key.padEnd(width)}  ${a}` +
+        (verdict === "same"
+          ? ""
+          : verdict === "different"
+            ? `   !=   ${b}`
+            : `   (the count is ${b})`),
     );
   }
 
@@ -537,7 +594,13 @@ async function screenAnswers(options: Options): Promise<Map<string, string>> {
   const set = (id: string, value: string) => answers.set(titleOf(id), value);
 
   set("1", String(health.totals.activePoints));
-  set("2", String(health.totals.totalReadings));
+  // An estimate, or nothing: see `compare`. Never a count any more.
+  set(
+    "2",
+    health.totals.readingsEstimate === null
+      ? NOT_SHOWN
+      : `${ESTIMATE_PREFIX}${health.totals.readingsEstimate}`,
+  );
   set("3", String(health.totals.unclassifiedPoints));
   set("4", String(health.totals.pointsAtRisk));
   set(

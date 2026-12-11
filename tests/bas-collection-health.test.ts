@@ -122,10 +122,14 @@ describe("the five tiles", () => {
     expect(result.totals.activePoints).toBe(5);
   });
 
-  it("counts every reading", async () => {
+  it("shows no reading total for one building", async () => {
     const result = await health();
 
-    expect(result.totals.totalReadings).toBe(3);
+    // Until 2026-12-11 this was a count of every reading in the building (3).
+    // The total is now an estimate from the table's statistics, which know
+    // nothing about a building, so under a filter there is none - see
+    // tests/bas-health-reading-totals.test.tsx for the tile in every case.
+    expect(result.totals.readingsEstimate).toBeNull();
   });
 
   it("counts points with no role", async () => {
@@ -761,11 +765,10 @@ describe("the building filter", () => {
       a.totals.activePoints,
       b.totals.activePoints,
     ]).toEqual([7, 5, 2]);
-    expect([
-      all.totals.totalReadings,
-      a.totals.totalReadings,
-      b.totals.totalReadings,
-    ]).toEqual([5, 3, 2]);
+    // No reading total under a filter (2026-12-11): the estimate is the whole
+    // table's. What it reads with no filter is the statistics' to say, and is
+    // held in tests/bas-health-reading-totals.test.tsx.
+    expect([a.totals.readingsEstimate, b.totals.readingsEstimate]).toEqual([null, null]);
     expect([
       all.totals.unclassifiedPoints,
       a.totals.unclassifiedPoints,
