@@ -6121,3 +6121,94 @@ queues — the one thing `docs/PHASE-14.md` 3.4 exists to prevent.
 on*; `phb-co-engine` → `co_filestore.py` (the comment above
 `LIVE_LIBRARY_FOLDER`), `tests/test_cutover.py`, `infra/co-intake-job.sh`,
 `infra/co-classifier-job.sh`.
+
+---
+
+## 112 · "Total readings" is the database's estimate or it is not shown, and the newest reading is asked of each point
+
+**Decision (2026-12-11).** Collection Health's `reading_totals` statement no
+longer reads `bas_readings`. *Since newest reading* is each point's newest
+reading through the primary key and the newest of those. *Total readings* is
+PostgreSQL's own estimate for the table with no filter, labelled *about* and
+rounded to two figures, and is left out of the page when a project, building
+or JACE is chosen or when the statistics cannot say.
+
+**What it replaced, and what that cost.** One statement, `count(*)` and
+`max(ts)` over every reading joined to its points, on every load. Production's
+timing line put it at 2,893 ms of a 3,479 ms warm load and 5,983 ms of an
+8,436 ms cold one - 70 to 80 percent of the page, for a total nobody acts on
+to the last digit and an age that one index probe per point answers.
+
+**Why the age may change how it is found and not what it is.** The tile is a
+claim about the present that the collector-silence banner, Home and Projects
+all repeat. So the new statement is held to the old statement's answer, by a
+test that runs the old statement as it was written, with no filter and under
+every selection the page can make. It counts the same points the join did:
+every point of the stations in scope, collected or not, hidden or not.
+
+**Why an estimate and not an exact number from somewhere cheaper.** There is
+no such number. `bas_sync_checkpoints.held_count` is the count inside the
+station's own buffer span, by design - it is what the completeness check
+compares with the station - and sums to a sixth of the table on the
+development copy. `sum(bas_ingest_runs.records_written)` is per station and
+15 rows short of the count on the same copy, because a run row and the rows
+it wrote are not one transaction's worth of truth. A counter table, a trigger
+on the collector's inserts or a cache would each give an exact number and
+each is a second thing that has to stay right on a table whose rows cannot be
+re-fetched; the owner ruled all three out, and the collector was not to
+change.
+
+**Why the planner's arithmetic and not `reltuples` alone.** `reltuples` stands
+still between two visits by autovacuum, and on a table that only grows that
+is up to a tenth of the table. Rows-per-page as last measured, times the
+pages on disk now, is what the planner itself uses, and it moves with the
+table: 5,759,577 against a count of 5,759,600 on synthetic data, 86,942
+against 87,100 on the development copy of the real data. A test holds the
+figure to `EXPLAIN`'s row estimate, and another triples the table after an
+`ANALYZE` and holds it within five percent.
+
+**Why nothing under a filter, rather than a scoped count.** The statistics
+are the whole table's. A scoped figure means reading the rows again - the
+cost this change removes - and the whole-table figure beside *in Liberty
+Center* would be a wrong number that looks right. "Leave it out" is the one
+option that cannot mislead; the row closes to three tiles so the gap does not
+read as a figure that failed to load.
+
+**Why NULL, and no tile, when the statistics cannot say.** A table never
+analysed has `reltuples = -1`. Treating that as zero would put *about 0*
+over a restored database holding years of readings. One leaf of a partitioned
+table that nobody has analysed makes the whole answer NULL for the same
+reason: a sum that silently leaves a partition out is a smaller number with
+nothing saying so. `bas_readings` is not partitioned today; the fragment sums
+over leaves anyway because the first draft used `pg_partition_tree` alone,
+which returns no rows for an ordinary table, and returned NULL for the only
+table it is used on.
+
+**Why the field was renamed.** `totals.totalReadings` became
+`totals.readingsEstimate`, `number | null`. A field that kept its name and
+changed its meaning would have compiled everywhere it was used as a count;
+the rename made the compiler list every reader, and there were two: the
+screen and `scripts/bas-health-oracle.ts`.
+
+**What reads the exact count, and still gets it.** Nothing outside this page
+read this page's number except the oracle script. Grafana's *Total readings*
+panel, the MCP server's summary, the collector's own status query,
+`verify_chain.py` and Analyze each run their own `count(*)`; no `bas_v_*`
+view counts readings. The oracle now prints the screen's estimate beside
+Grafana's count and judges it within five percent (`EST`), or skips the line
+when the screen shows no total (`SKIP`).
+
+**What breaks if you undo it.** Put `count(*)` back and the page is three to
+six seconds slower on every load, and the slowest loads sit near the old
+5-second limit again. Show the estimate under a filter and a building reads
+the whole company's total. Drop the word *about*, or print the estimate to
+the last digit, and the screen claims a precision it does not have. Read
+`reltuples` without scaling and the tile lags the table by up to a tenth
+between autovacuum's visits. Eighteen mutations of this kind were run on
+2026-12-11 and each fails a named test.
+
+`lib/modules/bas/row-estimate.ts`; `lib/modules/bas/service.ts`
+(`reading_totals`); `runbook.md` → *Collection Health's Total readings says
+"about", or the tile is not there*, *Collection Health says "That did not
+load" on a first load and works on reload*;
+`tests/bas-health-reading-totals.test.tsx`.

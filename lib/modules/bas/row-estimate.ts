@@ -6,8 +6,8 @@ import { Prisma } from "@/lib/generated/prisma/client";
  *
  * WHY IT EXISTS. Collection Health's "Total readings" tile was `count(*)` over
  * every row of `bas_readings` on every load: 2.9 seconds warm and 6.0 seconds
- * cold in production on 2026-12-10, 70 to 80 percent of the page, for a number
- * nobody acts on to the last digit. Nothing the platform or the collector
+ * cold in production (the timing line, reported 2026-12-11), 70 to 80 percent
+ * of the page, for a number nobody acts on to the last digit. Nothing the platform or the collector
  * maintains gives that count exactly (the search is in runbook.md, *Collection
  * Health says "That did not load"*), so the tile shows this instead and says
  * "about".

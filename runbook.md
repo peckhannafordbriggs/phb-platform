@@ -9458,11 +9458,13 @@ Collection Health read twice per page load for these two numbers.
 **How to read the timing line.**
 
 ```
-{"level":"info","event":"bas.route_timing","route":"/api/modules/bas/collection-health","outcome":"ok","durationMs":374,"limitMs":20000,"sectionsMs":{"begin":109,"now":9,"selection":13,"totals":15,"reading_totals":129,"points":14,"vanished":7,"stopped":7,"plausibility":50,"runs":6,"newest_run":2,"collector_pass":2,"run_records":3,"run_gap":3,"data_gaps":3,"commit":2}}
+{"level":"info","event":"bas.route_timing","route":"/api/modules/bas/collection-health","outcome":"ok","durationMs":220,"limitMs":20000,"sectionsMs":{"begin":87,"now":10,"selection":17,"totals":21,"reading_totals":15,"points":16,"vanished":8,"stopped":8,"plausibility":15,"runs":7,"newest_run":3,"collector_pass":4,"run_records":2,"run_gap":2,"data_gaps":4,"commit":2}}
 ```
 
-(From a test database with synthetic readings. The numbers are not
-production's.)
+(The numbers are from the same read run by the oracle script on a test
+database with synthetic readings, after the change of 2026-12-11; the line is
+otherwise as the page writes it. They are not production's, which are in the
+table below.)
 
 - `durationMs` is the whole read; `limitMs` is the limit it ran under.
 - `sectionsMs` is milliseconds per part, in the order they run. `begin` is the
@@ -9476,12 +9478,48 @@ production's.)
   the same line with its own `route`, `limitMs` (20000 or 5000) and section
   names.
 
+**What production measured** (the timing line for Collection Health, as the
+owner reported it on 2026-12-11, in milliseconds):
+
+| Load | Whole read | `reading_totals` | `plausibility` | The rest |
+|---|---|---|---|---|
+| Warm | 3,479 | 2,893 | 181 | `run_gap` 155; every other part under 80 |
+| Cold | 8,436 | 5,983 | 1,727 | `newest_run` 243, `points` 212; every other part under 60 |
+
+Of five loads in 24 hours the median was 7,568 ms. `reading_totals` was 70 to
+80 percent of the page. It was one statement behind two tiles - *Total
+readings* and *Since newest reading* - as `count(*)` and `max(ts)` over every
+row of `bas_readings` joined to its points, on every load.
+
+**What was changed (2026-12-11): `reading_totals` no longer reads the readings
+table.** Same section name, still one statement, so the timing line reads
+across the change.
+
+- ***Since newest reading* is the same figure, found another way.** Each
+  point in the selection is asked for its newest reading through the readings
+  table's primary key, one index probe per point, and the tile is the newest
+  of those - the lookup Projects and Home already used. Every point of the
+  stations in the selection counts, collected or not, shown or hidden, as
+  before. `tests/bas-health-reading-totals.test.tsx` holds the age to the old
+  statement's answer with no filter and under every project, building and
+  JACE, alone and together.
+- ***Total readings* is an estimate, and only with no filter.** See the next
+  entry.
+- **Nothing else changed.** `plausibility` is as it was, and at 1.7 seconds
+  cold it is now the largest part of a first load: it walks back up to 90 days
+  for each point whose value has stopped changing. If a first load is still
+  slow after this change, that is the part to read.
+
+On a test database with synthetic data (850 points, 5.76 million readings,
+six stations) the statement went, warm, from about 325 ms to about 7 ms with
+no filter, 298 ms to 4.5 ms for one building and 146 ms to 2.6 ms for one
+JACE; the plan went from a parallel scan of the whole table to one backward
+index-only probe per point. **Production's number after the change is not
+known until it is deployed**: read `reading_totals` on the next timing lines.
+
 **What to look for.** Compare a slow first load with a warm one, section by
-section. Two parts read `bas_readings` itself and grow with it:
-`reading_totals` counts every reading in scope on every load, and
-`plausibility` walks back up to 90 days for each point whose value has stopped
-changing. Neither was changed; which one is slow in production is what the
-line is for.
+section. `plausibility` is the one part left that reads `bas_readings` at
+length.
 
 **The log query** (Log Analytics, the platform's workspace):
 
@@ -9503,6 +9541,83 @@ this rule is there to prevent.
 
 ---
 
+## Collection Health's *Total readings* says "about", or the tile is not there
+
+**Symptom.** The tile reads *about 5.8 million* where it used to read an exact
+number such as 5,759,600. Or: with a project, building or JACE chosen the row
+has three tiles and no *Total readings* at all. Or: with nothing chosen the
+tile is missing.
+
+**Cause.** Since 2026-12-11 the tile is **an estimate, never a count**.
+Counting every row of `bas_readings` on every load was 2.9 seconds of a warm
+load and 6.0 of a cold one in production (the entry above). The tile now
+shows PostgreSQL's own statistics for the table: the rows per page it
+measured when the table was last analysed or vacuumed, times the pages the
+table has on disk now. That is the number the query planner itself uses
+(`EXPLAIN SELECT * FROM bas_readings` prints it as `rows=`). It reads the
+catalog and not the table, in under a millisecond. The code is
+`lib/modules/bas/row-estimate.ts`.
+
+- **"about", to two figures.** The estimate was 86,942 against a count of
+  87,100 on the development copy of the real data (0.2 percent), and
+  5,759,577 against 5,759,600 on synthetic data. Two figures is what it can
+  honestly claim.
+- **No tile under a filter.** The statistics are the whole table's. They know
+  nothing about a building or a JACE, so there is no figure for one, and the
+  whole-table figure beside a filter would be a wrong number. The row closes
+  up to three tiles and nothing stands in its place.
+- **No tile with nothing chosen** means the statistics cannot say: the table
+  has never been analysed (a database just restored from a dump, until
+  autovacuum's first visit, usually within minutes), or it was analysed while
+  empty and has been written since. The screen shows no figure in place of a
+  guess.
+
+**Why not an exact number from somewhere cheaper.** Nothing the platform or
+the collector maintains gives it. Checked on 2026-12-11:
+
+- `bas_sync_checkpoints.held_count`, written by the collector every pass, is
+  the rows held **inside the span the station still holds**, on purpose
+  (`collector/db.py` `held_count` in `phb-bas`; its test asserts "500, not
+  501"). Summed on the development copy it is 13,739 against 87,100 stored.
+- `bas_ingest_runs.records_written`, summed, is rows the collector inserted
+  per run. It is per station, not per point, and it is not exact: 87,085
+  against 87,100 on the same copy. A pass that died before closing its run
+  row, rows loaded by an import, and duplicates removed by a point merge all
+  move one number without the other.
+
+A counter table, a trigger or a cache would give it, and each is a second
+thing to keep right; none was added, by the owner's decision.
+
+**How the estimate can drift.** It is the rows-per-page from the last
+`ANALYZE` or `VACUUM` applied to today's size. Anything that changes
+rows-per-page since then moves it: rows deleted and not yet vacuumed still
+take up their pages (a point merge that drops duplicates, a deleted point),
+and a run of unusually wide or narrow rows changes the average. On a table
+that only grows the drift is a fraction of a percent. Autovacuum corrects it
+on its own.
+
+**Fix.**
+
+- *The tile is missing with nothing chosen:* wait for autovacuum, or run
+  `ANALYZE bas_readings;` as the database administrator. It takes seconds and
+  locks nothing a reader or the collector needs.
+- *The number looks wrong:* compare it with
+  `SELECT count(*) FROM bas_readings;` (slow: this is the query the tile
+  stopped running). More than a few percent apart means stale statistics:
+  `ANALYZE bas_readings;`.
+- *You need the exact count:* run that `count(*)`, or read Grafana's *Total
+  readings* panel, which still counts. Analyze, the reports, the `bas_v_*`
+  views, the MCP tools and the collector never read this tile's number; each
+  runs its own query.
+
+**If `bas_readings` is ever partitioned** the estimate is summed over the
+partitions and needs no change; a partition nobody has analysed makes the
+tile disappear until it is, instead of showing a total that leaves it out.
+
+`tests/bas-health-reading-totals.test.tsx`; `WHY-ITS-BUILT-THIS-WAY.md` § 112.
+
+---
+
 ## Collection Health disagrees with Grafana
 
 **Grafana is the oracle, not the other way round.** It reads the same data and
@@ -9519,11 +9634,24 @@ and runs the dashboard's panel SQL against the same database in the same moment,
 then prints both answers side by side. Read-only on every connection. Exit code
 1 on any disagreement.
 
+Each line starts `OK`, `DIFF`, or - for *Total readings* alone, since
+2026-12-11 - `EST` or `SKIP` (below).
+
 The only edit made to a Grafana query is the schema rename: the standalone
 database calls these `bas.reading` and `bas.v_collection_health`, the platform
 calls them `public.bas_readings` and `public.bas_v_collection_health`.
 
-**Two differences are expected and are not defects.**
+**Three differences are expected and are not defects.**
+
+*Total readings is an estimate on the screen (since 2026-12-11).* Grafana's
+panel counts every row; the screen shows PostgreSQL's estimate for the table,
+and no total at all under a filter (*Collection Health's Total readings says
+"about"*, above). The oracle prints both numbers and marks the line `EST` when
+the estimate is within 5 percent of Grafana's count, and `SKIP` when the
+screen shows no total (`--site`, or a table never analysed). Neither is a
+disagreement. `DIFF` on this line means the estimate is more than 5 percent
+out, which is stale statistics, not a miscount: run `ANALYZE bas_readings;`
+and run the oracle again.
 
 *Drift, on `--source` only.* Grafana's datasource is the **standalone** `bas`
 database, whose collector keeps running after an import. One collector cycle of
@@ -9795,7 +9923,9 @@ that shipped the rows it claimed to exclude would be a lie rather than a filter.
 
 **Building.** `All`, or one site. It scopes **every** panel: the five tiles, the
 per-point table, the run chart, the run list, the collector-silence banner and
-the recorded gaps. A tile that silently ignored it would be worse than no
+the recorded gaps. (One exception since 2026-12-11: *Total readings* is an
+estimate for the whole table and is left out, not scoped, when anything is
+chosen - *Collection Health's Total readings says "about"*, above.) A tile that silently ignored it would be worse than no
 filter, so `tests/bas-collection-health.test.ts` has a case per panel, and each
 one asserts that something was *excluded* rather than that something was
 returned. That is why the test fixture builds a second building: with one site,
