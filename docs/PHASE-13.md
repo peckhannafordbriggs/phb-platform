@@ -26,7 +26,7 @@ Phase 13 does not wait for Phase 12 to finish. It **drives** Phase 12 Part E:
                                                            2026-10-16, on the JOB - never the web app)
 13       schedule the container against the COPY           ← Part A: delivered by Part E as three jobs;
                                                            Part B and C: the alerts, built 2026-11-02, held
-                                                           until 2026-12-08; deployed 2026-12-10, no email seen yet
+                                                           until 2026-12-08; deployed 2026-12-10; first email seen 2026-12-11
                                                            (phase-13-verification.md, sections 4 and 7)
 12 E     weeks of shadow running on that schedule
 14       new image without the by-name refusal, THEN repoint from copy to live, retire the laptop
@@ -188,9 +188,9 @@ Runbook entries, written in this phase rather than after:
 - [x] Time-zone behaviour verified (UTC only), decided for the window, and documented (`runbook.md` → *Alerts* → *The DST decision*)
 - [ ] Ordering between intake and classifier preserved - after cutover; not applicable to the shadow
 - [ ] Concurrency verified: a second trigger during a running execution does not overlap
-- [ ] A forced failure produces an email alert
-- [ ] A disabled job produces a silence alert within its window
-- [ ] Alerts name the job, the condition, and the runbook entry
+- [x] A forced failure produces an email alert (2026-12-11: forced on the collector check job, fired in 3 min 36 s, the email seen in the shared mailbox; `docs/phase-13-verification.md` § 8)
+- [ ] A disabled job produces a silence alert within its window - the rule has fired since 2026-12-10; no silence email has been seen, every notification so far having fallen before the address was verified (§ 8 there)
+- [x] Alerts name the job, the condition, and the runbook entry (seen in one email, a failure rule's, 2026-12-11; the silence and metric rules' descriptions are written the same way and their emails have not been seen)
 - [ ] Alert destination is a shared mailbox or group
 - [ ] Runbook entries written for failure, silence, and deliberate pause
 - [ ] The laptop tasks ran untouched throughout

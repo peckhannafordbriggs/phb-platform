@@ -310,7 +310,9 @@ failure modes.
 - Optionally the alerts (`enableAlerts`, off by default; built 2026-11-02,
   brought up to `main` 2026-12-08, deployed 2026-12-10; see `runbook.md`,
   "Alerts (Phase 13 Part B)", and "Where Phase 13 stands (2026-12-11)" there:
-  no email from them had been seen by that day):
+  the address must be verified with Azure within thirty minutes of the first
+  deployment that names it, or no email is sent - it was missed on the 10th
+  and done on the 11th):
   one action group emailing `alertContactEmails` (a shared mailbox or M365
   group, never a person - the deployment fails if the flag is on and the list
   is empty), a failure rule for every job that exists, a silence rule for every

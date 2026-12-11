@@ -18498,19 +18498,22 @@ succeeds is a `Completed` execution and no alert, which is what
 `replicaRetryLimit: 1` on the backup job means.
 
 **Built 2026-11-02 on a branch held for five weeks, brought up to `main`
-on 2026-12-08, deployed on 2026-12-10. Rules have fired in Azure since, and
-as of 2026-12-11 no email from any of them has been seen** (*Where Phase 13
-stands (2026-12-11)*, below). In those weeks `main`
+on 2026-12-08, deployed on 2026-12-10. Rules have fired in Azure since; no
+email arrived until the address was verified on the evening of 2026-12-11,
+and the first one seen is the forced failure's of that evening** (*Where
+Phase 13 stands (2026-12-11)*, below). In those weeks `main`
 gained three jobs with no rule - the Knowledge Base worker and the two BAS
 Reports jobs - and they have rules now; every rule was then read back
 against the jobs' real history, which is where the shadow collector's band
 was found an hour too long (*What silence means per job*, below).
 *Testing the alerts* below is the list of what remains.
 
-### Where Phase 13 stands (2026-12-11): rules firing, no email seen, the tests unfinished
+### Where Phase 13 stands (2026-12-11): the email arrives, the forced failure passed, Deployment two is left
 
 **This replaces the 2026-12-09 status below**, which is kept for how the
-state was reached.
+state was reached. Until the evening of 2026-12-11 this section was headed
+*rules firing, no email seen, the tests unfinished*; what changed is the
+third and fourth items.
 
 - **Deployed.** `Microsoft.Insights` was registered and the alerts were
   deployed on 2026-12-10: the action group, seventeen log rules and three
@@ -18525,32 +18528,57 @@ state was reached.
   mute. On 2026-12-11 `PHB job failed - <baseName>-co-resp-classifier` fired
   about ninety seconds after a real failed run: the first failure rule to
   fire in Azure on a real `BackoffLimitExceeded`.
-- **No email seen.** Not for any of those, and no other mail from Azure
-  Monitor either (the owner's word, 2026-12-11). The action group's one
-  receiver is enabled and its address is `controlls@phb1899.com`, letter
-  for letter. A ticket is open with Vitis. *Symptom: a rule fired in Azure
-  and no email arrived*, below, is how this was read and what is left to
-  check.
-- **The tests are unfinished.** *Testing the alerts*, below: Deployment one
-  is done; step 2's silence fired and its email did not arrive; step 3, the
-  forced failure, has not been run; Deployment two has not been run.
-  `docs/PHASE-13.md`'s two acceptance boxes are open.
+- **Why no email arrived until 20:23 UTC on 2026-12-11: the address had not
+  been verified.** Azure Monitor now holds every notification to a new
+  email address until somebody at that address has answered a verification
+  email, within thirty minutes of the action group being saved. The one for
+  `controlls@phb1899.com` arrived on Thursday 2026-12-10 with the first
+  deployment and was found on Friday, expired (the owner's word). Every
+  notification from 18:14 UTC on the 10th to the afternoon of the 11th was
+  handed to the action group and went nowhere. The receiver read `status:
+  Enabled` throughout, which is why the four checks below were clean; the
+  field that said so is `verificationStatus`, readable only under a newer
+  API version (*Symptom: an alert receiver reads `VerificationPending`*,
+  below). It was `VerificationPending` at 20:08 UTC, a new verification
+  email was triggered at 20:08:51, and it read `Verified` at 20:18:55.
+- **The forced failure passed, and its email was seen.** One execution of
+  the check job started by hand at 20:19:37 UTC with the command replaced,
+  `Failed` within half a minute; `PHB job failed -
+  <baseName>-bas-collector-check` fired at 20:23:13 and the action group
+  executed in the same second; the email was in the mailbox with that time
+  in its subject (the owner's word). Three minutes and thirty-six seconds
+  from the execution's start to the alert. `docs/phase-13-verification.md`
+  § 8 is the record.
+- **The silence test's email has not been seen.** Its rule has fired since
+  the 10th and every notification so far fell before the address was
+  verified. The alert's history put the action group's executions at 18:14,
+  00:14, 06:14 and 12:14 UTC; the next one after the verification is the
+  first that can arrive. `docs/PHASE-13.md`'s box for it stays open until
+  somebody has seen that email.
+- **The receiver is named `email-0b` in Azure and `email-0` in the
+  template.** The rename is how the second verification email was sent. The
+  next template deployment names it `email-0` again. Azure documents the
+  verification as kept per address for the whole tenant, so that should ask
+  for nothing; **after that deployment, read `verificationStatus` again**,
+  because it has not been observed here.
 - **The check job is still parked, on the command line only.** Both
   deployments of 2026-12-11 carried `basCollectorCheckCron="0 0 1 1 *"`. The
   parameters file has no such line, so **a template deployment that leaves
   the argument off un-parks the job**: it starts running every half hour.
-  Until the tests are finished, every deployment carries the argument.
+  That deployment is *Deployment two* of *Testing the alerts*, it is the
+  owner's to run, and nothing now stands in its way. Until it is run on
+  purpose, every deployment carries the argument.
 
-**Until an alert email has been seen in the mailbox, nothing here tells
-anybody anything.** The monitoring is still a person (`HANDOVER.md` § 7),
-and for the change-order jobs that means reading the executions and the run
-reports. The platform's own two emails (collector silent, backup missing)
-are separate and do not depend on any of this.
+**One alert email has been seen; that is all that has been seen.** It shows
+the path from a failed execution to the mailbox works for one rule. The
+platform's own two emails (collector silent, backup missing) are separate
+and do not depend on any of this.
 
 ### Symptom: a rule fired in Azure and no email arrived
 
-First establish which half failed: the rule, or the delivery. All four
-reads are read-only.
+First establish which half failed: the rule, or the delivery. All five
+reads are read-only. **Read step 1b before anything else**: it was the
+whole answer on 2026-12-11, and steps 1 to 4 were clean while it was not.
 
 1. **The receiver.** One address, enabled:
 
@@ -18562,6 +18590,22 @@ reads are read-only.
    Entra also holds a `controls@`, one L, and mail to the wrong one is
    delivered without complaint. A `status` of `Disabled` means somebody
    unsubscribed from the action group using the link in one of its emails.
+
+   **1b. Whether the address has been verified.** `status` does not say.
+   The field is `verificationStatus`, and the command above does not return
+   it; it appears only under the newer API version:
+
+   ```
+   az rest --method get --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.Insights/actionGroups/<baseName>-alerts?api-version=2026-03-01-preview" --query "properties.emailReceivers[].{name:name,address:emailAddress,status:status,verified:verificationStatus}" -o table
+   ```
+
+   `Verified` is the only value under which an email is delivered.
+   `VerificationPending` beside `Enabled` is an address nobody has verified:
+   the next section is the fix. (The version is a preview, read on
+   2026-12-11; `2025-09-01-preview`, `2024-10-01-preview` and `2023-01-01`
+   were tried the same day and return the receiver without the field. If
+   the field is missing, list the versions the provider offers and use the
+   newest.)
 2. **Whether the rule fired.** Every alert in the last day, with whether it
    was suppressed by the rule's mute:
 
@@ -18591,17 +18635,91 @@ reads are read-only.
    az rest --method get --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.AlertsManagement/actionRules?api-version=2021-08-08"
    ```
 
-**If 1 to 4 are all clean, the alert fired and the email was lost on the
-way to the mailbox**, which was the state on 2026-12-11. What is left is not
-readable with the platform owner's access: the mailbox itself and its junk
-and quarantine, and an Exchange message trace for mail from
-`azure-noreply@microsoft.com` (the documented sender; not yet seen here) to
-the address. Both are IT's. Ask for the trace by sender, recipient and the
-times from step 3.
+**If 1 to 4 are all clean and 1b reads `Verified`, the alert fired and the
+email was lost on the way to the mailbox.** What is left is not readable
+with the platform owner's access: the mailbox itself and its junk and
+quarantine, and an Exchange message trace for mail from
+`azure-noreply@microsoft.com` (the documented sender; the address the mail
+of 2026-12-11 came from was not written down) to the address. Both are
+IT's. Ask for the trace by sender, recipient and the times from step 3.
 
-**Do not finish *Testing the alerts* while this is open.** A forced failure
-whose email cannot arrive proves nothing, and Deployment two un-parks a job
-whose alert nobody would receive.
+**On 2026-12-11 this section had four steps, all four were clean, and the
+conclusion written here was "lost on the way to the mailbox"**, with a
+ticket opened with Vitis for a message trace. It was wrong: the address was
+unverified, Azure had sent nothing to lose, and the mail filter was never
+involved. Step 1b is what was missing.
+
+**Do not run a forced failure or Deployment two while a receiver is
+unverified.** A forced failure whose email cannot arrive proves nothing, and
+Deployment two un-parks a job whose alert nobody would receive.
+
+### Symptom: an alert receiver reads `VerificationPending`
+
+**What it means.** Azure Monitor sends a verification email to an address
+the first time it is put on an action group in this tenant, and sends that
+address nothing else until somebody has answered it. Azure's documentation
+gives **thirty minutes** from the save, and says an unverified receiver
+"can't receive alert or test notifications". The rules go on firing and the
+alert's history goes on saying *Action group … executed*; nothing anywhere
+says the notification was dropped. Once done, it is documented as kept for
+that address across every action group in the tenant.
+
+**When it happens.** The first deployment with `enableAlerts` on
+(2026-12-10 here), and any later change that puts a **new address** in
+`alertContactEmails`. Somebody must be in that mailbox when the deployment
+finishes. The email arrived with the deployment on a Thursday and was found
+on the Friday; the day in between is every alert that fired and reached
+nobody.
+
+**The fix, in order.**
+
+1. **In the portal:** open the action group `<baseName>-alerts` and use
+   **Resend**. This is the route Azure documents. It was not tried on
+   2026-12-11.
+2. **Without the portal:** save the action group with the receiver under a
+   different name. There is no resend operation in the API: the provider
+   lists write, delete and read on an action group, and a test notification,
+   and nothing else. A receiver under a new name is a new receiver. On
+   2026-12-11 the save was accepted at 20:08:51 UTC and the receiver read
+   `Verified` at 20:18:55, the owner having answered the email it sent. Read the
+   group first and send back everything it holds, because a `PUT` replaces
+   the whole resource:
+
+   ```json
+   {
+     "location": "Global",
+     "tags": { "<the tags the read returned>": "…" },
+     "properties": {
+       "groupShortName": "<as read>",
+       "enabled": true,
+       "emailReceivers": [
+         { "name": "email-0b", "emailAddress": "<the address, as read>", "useCommonAlertSchema": true }
+       ]
+     }
+   }
+   ```
+
+   ```
+   az rest --method put --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.Insights/actionGroups/<baseName>-alerts?api-version=2023-01-01" --body @<the file>
+   ```
+
+   `2023-01-01` is the version the template deploys with. The rules name
+   the action group by its id, so nothing else changes.
+3. **Be in the mailbox before sending either**, answer the email, then read
+   step 1b of the section above until it says `Verified`.
+4. **Then make one alert fire** (*Testing the alerts*, step 3) and see the
+   email. `Verified` is Azure's word; the email in the mailbox is the proof.
+
+**What the rename leaves behind.** The template names receivers `email-0`,
+`email-1`, … by position, so the next template deployment puts the old name
+back. That is the same address, already verified, and should ask for
+nothing more; it has not been observed here, so read step 1b after that
+deployment.
+
+**Not established:** whether saving the action group unchanged also sends a
+new verification email (the rename was done instead), and what Azure does
+with the notifications that fired while the address was unverified - none
+of the ones from 10 and 11 December has been reported as arriving late.
 
 ### Where Phase 13 stands (2026-12-09): the alerts off, the check job parked
 
@@ -19048,9 +19166,10 @@ what has fired.
 ### Testing the alerts (what has and has not been done)
 
 `docs/PHASE-13.md` is explicit: an alert rule that has never fired is a hope.
-**As of 2026-12-11 the rules are deployed, two have fired, and no email has
-been seen: the tests below are started and not finished** (*Where Phase 13
-stands (2026-12-11)*, above, says which steps are done). What had
+**As of the evening of 2026-12-11: Deployment one is done, the forced
+failure (step 3) passed with its email seen, the silence (step 2) has fired
+and its email has not been seen, and Deployment two (step 4) has not been
+run** (*Where Phase 13 stands (2026-12-11)*, above). What had
 been verified before any deployment, and how, is in `docs/phase-13-verification.md`: the queries
 were run against the live workspace exactly as the template renders them
 (2026-11-02); the collector check script was run for real against a database
@@ -19100,11 +19219,15 @@ hours.
    production parameters file enables: one action group, three metric rules,
    nine failure rules, five silence rules, three scaler rules and one new
    job - and no change under the app or any existing job. **The first mail
-   is Azure's own notice** that the address was added to the action group
-   `<baseName>-alerts`, within minutes of the deployment. If it does not
-   arrive, the address is wrong or the mail filter is holding Azure's
-   sender, and no rule's email will arrive either: fix that before reading
-   anything into steps 2 and 3.
+   is Azure's verification email, and it must be answered within thirty
+   minutes**: be in the mailbox when the deployment finishes. Until it is
+   answered Azure sends that address nothing, and nothing says so - on
+   2026-12-10 it was missed, and every alert of the next day reached nobody
+   (*Symptom: an alert receiver reads `VerificationPending`*, above, is the
+   check and the way to get a second email). Do not read anything into
+   steps 2 and 3 until the receiver reads `Verified`. If no verification
+   email arrives at all, the address is wrong or the mail filter is holding
+   Azure's sender.
 2. **The silence.** The check job now exists and has completed nothing, so
    the query of `PHB job silent - <baseName>-bas-collector-check` returns its
    row at the rule's first evaluation. The email should arrive within about
@@ -19128,9 +19251,13 @@ hours.
    image and the resources again and carries no secret; `sh` exits 1, the
    retry limit is 0, and the execution logs `BackoffLimitExceeded`.
    `PHB job failed - <baseName>-bas-collector-check` should arrive within
-   about ten minutes. Record the time it took. (The body shape is the one in
-   Azure's REST reference for *Jobs - Start*; it had not been run against
-   this environment when this was written.)
+   about ten minutes. Record the time it took. **Run on 2026-12-11, exactly
+   as written:** started 20:19:37 UTC, `Failed` within half a minute, the
+   alert fired and the action group executed at 20:23:13, and the email was
+   in the mailbox under the subject `Fired:Sev1 Azure Monitor Alert PHB job
+   failed - <baseName>-bas-collector-check … at 12/11/2026 8:23:13 PM`.
+   The job's own command, image and parked schedule were read back
+   unchanged afterwards.
 4. **Deployment two: the real schedule.** The routine command, without the
    `basCollectorCheckCron` argument: the template's default is every half
    hour, and the file never held the parked value, so there is nothing to
@@ -19143,6 +19270,12 @@ hours.
 5. **Write down what happened** in `docs/phase-13-verification.md` § 4 and
    tick the two boxes in `docs/PHASE-13.md`: the two times, the two emails,
    and anything the email did not carry that this section says it would.
+   The forced failure's half is written (§ 8 there) and its box is ticked.
+   The email's body carried everything this section says it would: the
+   rule's name, severity, condition, the job, the description with its
+   runbook entry, the query and a link to its rows, the threshold and the
+   value. Still owed: the silence email's time and subject, and Deployment
+   two.
 
 **What these two tests do not prove.** That a job which ran and then stopped
 is noticed - the silence query is stateless and asks the same question at

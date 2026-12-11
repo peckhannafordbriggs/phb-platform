@@ -434,7 +434,7 @@ copy was proven.
 | 12 C | The engine in a container, reaching SharePoint through Graph as its own identity; eight of eight fixture COs equivalent | Done 2026-10-28. `docs/phase-12-part-c-verification.md` |
 | 12 D | The classifier as tested code with four model judgments | Done 2026-10-29. `docs/phase-12-part-d-verification.md` |
 | 12 E | **Shadow run**: the cloud classifier runs against a copy, beside the laptop, and the two are compared every day | **Window closed.** Every exit condition held at the 23:00 UTC report of 10 December. The shadow jobs still run until a person deletes them. `docs/phase-12-part-e-verification.md` is the record and the authority |
-| 13 | Alerts and silence rules for every job | Deployed 2026-12-10. The rules fire in Azure; as of 2026-12-11 no email from them has been seen and the two acceptance tests are unfinished; section 9 |
+| 13 | Alerts and silence rules for every job | Deployed 2026-12-10. The address was verified and the first email seen on 2026-12-11 (a forced failure); the silence email and the second test deployment are still owed; section 9 |
 | 14 | **Cutover**: the production jobs take over and the laptop's tasks are disabled | **Done 2026-12-11.** `docs/PHASE-14.md` § 10 is the record, with what is still open. The laptop is the rollback for a month |
 
 Since cutover, **the two live jobs are the only things in Azure that write to
@@ -623,10 +623,13 @@ shows whether it has. Every alert goes to one shared mailbox, never a
 person. `runbook.md` → *Alerts (Phase 13 Part B)* says what each email
 means and what to do; `docs/PHASE-13.md` is the specification.
 
-**Deployed on 2026-12-10, and not yet working end to end:** the rules are
-listed and fire in Azure, and as of 2026-12-11 no email from them has been
-seen in the mailbox (`runbook.md` → *Where Phase 13 stands (2026-12-11)*).
-Until one has, the weekly routine in `HANDOVER.md` § 7 is the monitoring.
+**Deployed on 2026-12-10, and seen to work end to end once:** a forced
+failure's email reached the mailbox on the evening of 2026-12-11, after the
+address was verified - Azure sends an unverified address nothing, and for a
+day it sent nothing (`runbook.md` → *Where Phase 13 stands (2026-12-11)*,
+*Symptom: an alert receiver reads `VerificationPending`*). One email is not
+a record of the alerts working: keep the weekly routine in `HANDOVER.md`
+§ 7 until they have been seen to catch something on their own.
 
 ---
 
