@@ -542,6 +542,15 @@ has written no sentinel yet.**
 
 ### The alerts: firing in Azure, and no email seen
 
+**Answered the same evening; the section below is the day as it was read
+before the cause was known, and its conclusion is wrong.** The address had
+not been verified with Azure, so Azure had sent nothing: no mail was lost
+and the mail filter was not involved. It was verified at 20:18:55 UTC, the
+forced failure was run at 20:19:37, its alert fired at 20:23:13 and its
+email was seen in the mailbox. `docs/phase-13-verification.md` § 8 is the
+record; `runbook.md` → *Symptom: an alert receiver reads
+`VerificationPending`* is the check that was missing.
+
 Phase 13's rules have been in production since 2026-12-10. On this day they
 did what they were written to do, and **no email from them has been seen**.
 
@@ -586,9 +595,10 @@ for a real failure:
 `docs/PHASE-13.md`'s two acceptance boxes stay open:
 
 1. No alert email has arrived. Until one is seen in the mailbox, a rule
-   firing in Azure tells nobody anything.
+   firing in Azure tells nobody anything. *(One arrived that evening.)*
 2. The forced failure (`runbook.md` → *Testing the alerts*, step 3) has not
-   been run.
+   been run. *(Run that evening; passed, and its box is ticked. The silence
+   box is still open: no silence email has been seen.)*
 3. The collector check job is still parked on `0 0 1 1 *`. The parked
    schedule was on the command line of both of this day's deployments and
    is not in the parameters file, so **the next template deployment that
@@ -608,8 +618,9 @@ Phase 13: a person reads the executions and the run reports.
 | Items 1.1, 1.4, 1.5, 1.9, 1.10 | Whoever reads the first real run | The first change order the cloud engine processes: its state file, its `scrub_result.json` and `vendor_drafts.json`, the time it took |
 | Item 1.11, and the classifier on a real vendor reply | The same | The first vendor reply the cloud classifier decides |
 | 2.1, 2.3, 2.4: the SharePoint spec and its relabelling | The owner | § 9 step 7 |
-| Alert email delivery | Vitis | An Azure Monitor email seen in the mailbox |
-| The Phase 13 acceptance tests | The owner, after delivery works | `runbook.md` → *Testing the alerts*, steps 3 to 5 |
+| ~~Alert email delivery~~ | Closed 2026-12-11, evening: the address was unverified, not the mail lost. The ticket with Vitis asked for a trace of mail that was never sent; withdrawing it is the owner's | `docs/phase-13-verification.md` § 8 |
+| The Phase 13 silence email, and Deployment two | The owner | A `PHB job silent` email seen in the mailbox; then `runbook.md` → *Testing the alerts*, steps 4 and 5 |
+| The alert receiver's name, `email-0b` live against `email-0` in the template | Whoever runs the next template deployment | Read `verificationStatus` after it (`runbook.md` → *Symptom: an alert receiver reads `VerificationPending`*) |
 | The shadow's five jobs and five rules | The owner, parked until the following week | § 9 step 9 |
 | Item 1.13 | The successor | `HANDOVER.md` § 10 |
 | The rollback month, and the copy's deletion on 2027-01-15 | Whoever owns the platform | § 9 step 10 |

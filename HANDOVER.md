@@ -101,10 +101,12 @@ laptop*) deletes the two jobs by hand.
 tells anyone that a deploy failed, the nightly backup failed, sign-in broke,
 a shadow job stopped, the laptop slept through a run, or a model key was
 revoked. The backup failing thirteen nights running, unnoticed, is what that
-looks like. The Phase 13 alerts were deployed on 10 December and their rules
-fire in Azure, **but as of 11 December no email from them has reached the
-mailbox** (`runbook.md` → *Where Phase 13 stands (2026-12-11)*). Until one
-has been seen, the monitoring is a person: § 7 below is the routine, and
+looks like. The Phase 13 alerts were deployed on 10 December and sent nobody
+anything for a day, because the mailbox's address had not been verified with
+Azure; **the first alert email arrived on the evening of 11 December, from a
+failure forced as a test** (`runbook.md` → *Where Phase 13 stands
+(2026-12-11)*). That is one email. Until the alerts have been seen to catch
+something on their own, the monitoring is still a person: § 7 below is the routine, and
 `ARCHITECTURE.md` § 9 lists what to look at and where. That now includes
 the change-order engine's two jobs.
 
@@ -619,8 +621,9 @@ because nothing alerted on it. The Phase 13 alerts are what tells somebody - `PH
 failed - <baseName>-db-backup` for a failed night, `PHB job silent - <baseName>-db-backup`
 for a missing one (`runbook.md` → *Alerts (Phase 13 Part B)*) - and they were built on
 2 November and **not deployed** through those nights. They were deployed on 10 December,
-and as of 11 December no email from them has reached the mailbox (`runbook.md` → *Where
-Phase 13 stands (2026-12-11)*). Until one has, **look, weekly: `runbook.md` →
+and the first email from any of them - a forced test failure, not the backup's - reached the
+mailbox on 11 December (`runbook.md` → *Where Phase 13 stands (2026-12-11)*). The backup's
+own alert has never fired, so **look, weekly: `runbook.md` →
 *Nightly database backup* → *Did it run last night?*** The same section has *The nightly backup failed* (how to read
 the log), *After a change to the script or the image* (the image is rebuilt by hand; a
 merge does not do it), and the restore procedure. Run the restore once before you need
