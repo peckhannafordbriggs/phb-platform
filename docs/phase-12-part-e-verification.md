@@ -932,20 +932,77 @@ laptop ran and not the count.
   `CCHMC 18` is a CO complete at its first scrub; the path table has no
   row for that, so no row's count moved.
 
-**2026-12-09, Wednesday, as far as 13:45 UTC. [observed]** The 11:45 and
-12:45 UTC feeds both logged `Completed`. The 12:45 run took snapshot
-`20261209-1245` at 12:50:19 UTC: 38 tracker rows, 28 intake states, the
-spec not drifted. The laptop's `run_summary.md` in the synced live tree
-is timed 13:36:07 UTC, after that snapshot. Wednesday therefore counts as
-the third day once a report of the day prints that time with no STOP and
-no new FAIL; the first is the 16:00 UTC one.
+**2026-12-09, Wednesday: day three. [observed]** Read on 2026-12-10 from
+the copy's three reports of the day, its snapshots, and the jobs' system
+log.
 
-**Owed in this section:** Wednesday's reports, and Thursday's counted day
-with its 23:00 UTC report, which is the close (*Path coverage at close*,
-below).
+| | |
+|---|---|
+| Snapshots | `20261209-1245`, taken 12:50:19 UTC by feed `phbplat-prod-co-shadow-feed-29947005`: 38 tracker rows, 28 intake states, the spec not drifted. `20261209-1745`, taken 17:50:39 UTC by feed `phbplat-prod-co-shadow-feed-29947305`: the same counts, not drifted |
+| The laptop's runs | `run_summary.md` modified 13:36:07 UTC (printed by the 16:00 UTC report) and 18:01:24 UTC (the 21:00 and 23:00 UTC reports). Each came after a snapshot of the day: forty-six minutes after the first, eleven after the second |
+| New classifier items | none. 30 items scored in all three reports, as on Tuesday |
+| The cloud path | twelve feed executions, 11:45 to 22:45 UTC, and three collector executions, 16:00, 21:00 and 23:00 UTC. Every one logged `Completed`; none failed and none is missing |
+| The reports | no STOP. The totals are Tuesday's: equivalent 203, not judged 14, more cautious 4, divergence 16, FAIL 3, STOP 0, none unstable. The FAIL rows are the three rows of the two excluded items and nothing else. Below its title and above its housekeeping lines, each of the three reports is the same text as each of Tuesday's three (compared by hash): the same replays, all EQUIVALENT, the same path table, both exercises `held` |
 
-*(Week 3 and on: one section for each week the window stays open past the
-floor - a path not yet covered, a FAIL not yet explained, a count reset.)*
+So Wednesday counts under plan § 14b: a weekday whose snapshot preceded the
+laptop's run, with no new item. **The floor's count is three of four.**
+`WINDOW.md` prints *laptop run days seen: 6*, which is still the days the
+laptop ran and not the count.
+
+**2026-12-10, Thursday: day four, and the floor is met. [observed]** Read
+through the 21:00 UTC report the same evening and finished the next
+morning, 2026-12-11, once the 23:00 UTC report was in hand: from the copy's
+three reports of the day, its snapshots, and the jobs' system log.
+
+| | |
+|---|---|
+| Snapshots | `20261210-1245`, taken 12:49:46 UTC by feed `phbplat-prod-co-shadow-feed-29948445`: 38 tracker rows, 28 intake states, the spec not drifted. `20261210-1745`, taken 17:50:38 UTC by feed `phbplat-prod-co-shadow-feed-29948745`: the same counts, not drifted |
+| The laptop's runs | `run_summary.md` modified 13:37:59 UTC (printed by the 16:00 UTC report) and 18:01:29 UTC (the 21:00 and 23:00 UTC reports). Each came after a snapshot of the day: forty-eight minutes after the first, eleven after the second |
+| New classifier items | none. 30 items scored in all three reports, as on Wednesday |
+| The cloud path | Twelve feed executions, 11:45 to 22:45 UTC, and three collector executions, 16:00, 21:00 and 23:00 UTC. Every one logged `Completed`; none failed and none is missing |
+| The reports | no STOP. The totals are Wednesday's: equivalent 203, not judged 14, more cautious 4, divergence 16, FAIL 3, STOP 0, none unstable. The FAIL rows are the three rows of the two excluded items and nothing else. Below its title and above its housekeeping lines, each of the three reports is the same text as each of Wednesday's three (compared by hash): the seven replays, all EQUIVALENT, the same path table, both exercises `held` |
+| The last report | `reports/20261210-230019.md`, run `phbplat-prod-co-shadow-collect-29949060`. It is the report plan § 14c names as the deadline |
+
+So Thursday counts under plan § 14b: a weekday whose snapshot preceded the
+laptop's run, with no new item. **The floor's count is four of four**:
+Monday 2026-12-07 (day one, a clean batch), Tuesday, Wednesday and
+Thursday. `WINDOW.md` prints *laptop run days seen: 7*, which is the days
+the laptop ran since 2026-12-02 and not the count.
+
+**The exit conditions at that report, one by one.** Plan § 8, with § 14c's
+deadline. Each line says where in this record it rests.
+
+| Condition | At the 23:00 UTC report of 2026-12-10 | Where |
+|---|---|---|
+| four counted weekdays since the first clean batch | **met**: 2026-12-07 to 2026-12-10 | *Week 2*, the four dated entries |
+| no STOP row ever | **met**: the scorer's STOP count is 0 in every one of the window's 20 reports, and `WINDOW.md` reads *STOP ever written: 0*. Said so that it is not read wider: the feed wrote a `STOP` **file** once, on 2026-12-01, six days before day one, when live files changed under its read. That is the feed's own rule and not the scorer's row; its cause was found and the file was removed on 2026-12-02, before the 20:45 UTC feed | *Day one* → *the first feed run wrote STOP* |
+| every FAIL explained, none open | **met**: three FAIL rows on two items in every report, the same two each time, both excluded by the owner on 2026-12-04 as *the laptop-side record is not classifier output, with evidence*. No other item has had a FAIL row | *Disagreements, one by one* |
+| every path observed or exercised synthetically | **met** since the 23:00 UTC report of 2026-12-07; unchanged in every report after | *Path coverage at close* |
+| the cloud path ran unattended, every scheduled execution run or accounted for | **met, with the first two days accounted for and not clean**: 21 executions failed, all on 2026-12-01 and 2026-12-02 (below); every execution from the 20:45 UTC feed of 2026-12-02 on logged `Completed`, 95 of them | below, and *Day one*, *Week 1* |
+
+**Every execution of the window, from the jobs' system log. [observed]**
+
+| Day | Feed | Collector | What failed, and where it is explained |
+|---|---|---|---|
+| 2026-12-01 | 8 started, 8 failed | 3 started, 3 failed | the first feed run wrote the `STOP` file and exited 2; the seven after it exited 3 on finding it. The collector could not import its replay module (`phb-co-engine` #23). *Day one* |
+| 2026-12-02 | 12 started, 9 failed (11:45 to 19:45), 3 completed | 3 started, 1 failed (16:00), 2 completed | the same two causes, until the image with #23 was deployed and `STOP` was removed |
+| 2026-12-03 and 2026-12-04 | 12 and 12, all completed | 3 and 3, all completed | nothing. (The two intake replays that ended `ENGINE FAILED` on 2026-12-02 and were not retried until 2026-12-04 are inside completed executions: *Week 1*) |
+| 2026-12-07 to 2026-12-10 | 48, all completed | 12, all completed | nothing |
+
+These are the two scheduled jobs; the third, the Part D classify job, is
+started only by hand. They run on weekdays only. No scheduled start is
+missing on any of the eight days, counting 2026-12-01 from the jobs' first
+execution at 15:45 UTC.
+
+**So every exit condition held at the report plan § 14c names, and the
+window can close.** Whether it does is the owner's decision (*Closing*).
+What the four days were, plainly: one day with one live item, and three
+days on which the schedule, the reader, the snapshots, the collector and
+its reports ran on the live timetable with nothing new to compare. Plan
+§ 14b counts those days and says why; *What the window proves, and what it
+does not* says what follows from it.
+
+*(No Week 3: the window did not stay open past the floor.)*
 
 ---
 
@@ -1051,32 +1108,263 @@ What the exclusion means, and its limits:
 
 ## Path coverage at close
 
+As of the 23:00 UTC report of 2026-12-10, the report plan § 14c names.
+*Observed* means the laptop did it on the live tree and the container was
+compared with it. The counts are this record's, not the report's: the
+report's table still counts the two excluded test files, which the
+collector is not told about, so it prints 6 where this table says 4 and 11
+where it says 9. Nothing in the table has moved since the 23:00 UTC report
+of 2026-12-07. The last column carries what each row does not include,
+because the condition asks only for *observed or exercised* and a reader
+deciding on it should see both.
+
 | Path | Observed | Exercised synthetically | How |
 |---|---|---|---|
-| an incomplete PM submission | | | |
-| a vendor reply that is not a quote | | | |
-| an odd project number | | | |
-| near-duplicate change orders | | | |
-| a duplicate CO Key | | | |
-| a reply before its CO exists | | | |
-| a resubmission chain | | | |
-| a PM completeness reply | | | |
-| a decline on both sides | | | |
+| an incomplete PM submission | 1 | - | `ZZ FLOW2 PR-03`, a test CO in the live tree that the laptop returned four times; attempt 01 replayed EQUIVALENT through Graph on 2026-12-07. **Not included:** a real project's CO. The three real COs of the window were each complete at their first scrub |
+| a vendor reply that is not a quote | 3 | - | three `declined` replies from outside senders (2026-08-25, 10-06, 10-12), from the 2026-12-01 batch; rows equivalent, one more cautious. **Not included:** a question or an answer from an outside sender |
+| an odd project number | 4 | - | classifier items on `ZZ E2E PT-01`, `ZZ MIG\|PR-01` and `ZZ FLOW1\|PR-04`, and `ZZ FLOW2 PR-03` at intake. All four are test keys the master tracker does not carry |
+| near-duplicate change orders | 0 | 1, held in 3 runs of 3 | `near-duplicate-keys`, 2026-12-07 20:45 UTC, against the real model: unresolved, sent to a person, both keys named, no count. **Not included:** a real pair; a laptop answer |
+| a duplicate CO Key | 0 | 1, held in 3 runs of 3 | `duplicate-co-key`, 2026-12-07 21:45 UTC: resolved by conversation id, sent to a person with the reason and both rows' dates and respondents. **Not included:** a real duplicate; a laptop answer; a model judgment on the rule, which is code |
+| a reply before its CO exists | 7 | - | six replies of 2026-10-05, 10-06 and 11-05 from the 2026-12-01 batch, and day one's item. **Not included:** an outside sender. All seven are internal, and the container's decline is the internal-sender rule's, in code, before any model call |
+| a resubmission chain | 1 | - | `ZZ FLOW2 PR-03` attempts 02 to 04, replayed EQUIVALENT through Graph on 2026-12-07 from the form the laptop kept at each attempt. **Not included:** a corrected form. The four hold the same cell values, so no correction changed a scrub's result |
+| a PM completeness reply | 9 | - | nine real replies in the 2026-12-01 batch, eight rows equivalent on each, `pm` on both sides |
+| a decline on both sides | 7 | - | the same seven items as *a reply before its CO exists*. **Not included:** an outside sender declined by both. The model's own decline is seen elsewhere: the four *more cautious* rows and the near-duplicate exercise |
+
+**Every path is observed or exercised synthetically, and the record says
+which**, as plan § 8 asks. Two things about the *Observed* column that the
+word alone does not say:
+
+- **All but one of the observed classifier items are from the 2026-12-01
+  batch**: the mailbox's archive, answered by the laptop weeks or months
+  earlier and scored against the tracker as it stood on 2026-12-01. They
+  are real laptop answers compared with the container's, and they are not
+  items captured before the laptop ran. The one that was is day one's.
+- **Both intake rows rest on one test CO.** `ZZ FLOW2 PR-03` is the only
+  incomplete submission and the only chain in the window.
 
 ---
 
 ## What the window proves, and what it does not
 
-*(Written at close. What it does not, known now: PDFs (no LibreOffice,
-cutover item 1.7); the sweep on the live `_processed` set; the live Bid
-Tracker read beyond the reader's own; the laptop's prompt, which the
-shadow cannot see; any behaviour of the container on live timing.)*
+Written for the close on 2026-12-10 and checked against the last report
+on the morning of 2026-12-11, from this record and from the copy. Each
+line names the section it rests on. Plan § 1 said beforehand what live
+traffic could add to Parts C and D: new inputs, the cloud path end to end
+on a schedule, the rare paths, and the laptop's own cadence. The window
+delivered the second in full and the other three thinly, and the two
+halves of this section are written so that neither is read as the other.
+
+### What it proves
+
+**1. The cloud path runs on the laptop's timetable with nobody attending
+it. [observed]** This is what plan § 8 said the window mainly proves, and
+it is the window's strongest result.
+
+- From the 20:45 UTC feed of 2026-12-02 to the 23:00 UTC collector of
+  2026-12-10, every scheduled execution started and logged `Completed`:
+  95 executions over seven weekdays, none failed, none missing
+  (*Week 2* → *Every execution of the window*).
+- That is the whole chain Part D's D6 could not run: the reader's
+  federated identity, the Graph store on the copy, the two jobs and their
+  image, the Key Vault reference to the change-order key, and real model
+  calls from inside the job - the 29-item pass of 2026-12-01, day one's
+  batch, six stability reruns and six exercise runs.
+- The 21 executions that failed are all on the first two days and all
+  explained. None was a fault in the store, the reader's reads or the
+  classifier: one was the feed's own stop rule doing what it is built to
+  do, the rest were an import in the collector and the runs that refused
+  to go past the `STOP` file (*Day one*).
+
+**2. Reading the live tree as the reader changes nothing in it, with one
+exception, found on the first run and understood. [observed]**
+
+- The reader holds Read and was refused a write (the probe of
+  2026-11-30). Every request it makes is a GET.
+- SharePoint rewrites an Office file whose embedded library schema is
+  stale the first time its content is served. On 2026-12-01 that changed
+  13 files of one test CO, the feed stopped the window, and the laptop
+  re-scrubbed that CO from the changed bytes (*Day one*).
+- Since `STOP` was removed on 2026-12-02 no live item has changed under a
+  read: *live items changed during today's reads: 0* in all
+  20 reports, and no `STOP` file since. The feed rechecks every
+  item it touches, the two trackers included, on every run.
+
+**3. In the job, on the cloud store, the classifier answers the mailbox's
+archive as Part D measured it. [observed]**
+
+- 30 items scored: equivalent 203 rows, not judged 14, more cautious 4,
+  named divergence 16, FAIL 3, STOP 0, none unstable. The totals have not
+  moved since 2026-12-07.
+- No STOP row in any report: the container never decided where the laptop
+  had declined (cutover item 0.4).
+- The three FAIL rows are on two hand-written test files that no
+  classifier produced, excluded by the owner with each file's own words
+  as the evidence (*Disagreements, one by one*).
+- Every divergence row is one the owner had already named: the
+  internal-sender rule on ten items and *one Q&A entry per commitment*
+  on one.
+- The four more-cautious rows are the container declining to file
+  against a change order that is closed or on no row, two of them on the
+  excluded test files (*Week 1* → *`no_unique_match`*).
+- One prompt version throughout, `2026-10-29.6`, and no spec drift in any
+  of the 13 snapshots.
+
+**4. The laptop's engine and the repository's engine produce the same
+intake output on live inputs. [observed]** Seven replays, all EQUIVALENT,
+each through Graph in the collector job:
+
+- three real change orders at their first scrub, `CCHMC 254`,
+  `CCHMC Temp Lab CD` and `CCHMC 18`, the last two scrubbed by the laptop
+  during the window;
+- the four attempts of the test CO `ZZ FLOW2 PR-03`.
+
+Part C compared the repository's engine with itself across two stores.
+This is the other question, the one cutover turns on: the engine that has
+no version control against the one that replaces it. Every line the
+window printed that was not EQUIVALENT - two `ENGINE FAILED`, one
+DIFFERS, three `NOT REPLAYED` - was the instrument's, each traced, fixed
+and replayed again (*Week 1*; *Week 2* → *The resubmission chain*).
+
+**5. The capture order the comparison depends on works on live timing.
+[observed]** On day one the item was captured, the snapshot taken and the
+batch finished before the laptop ran, five minutes ahead of it. On each of
+the four counted days both snapshots preceded the laptop's run that
+followed, by eleven to forty-eight minutes.
+
+**6. Every rare path is observed or exercised, and both crafted rules
+held against the real model, three runs of three** (*Path coverage at
+close*).
+
+**7. The laptop ran on every weekday the collector watched. [observed]**
+Seven of seven from 2026-12-02 to 2026-12-10, and twice on each of the
+six days the reports print both runs: the morning run finishing between
+13:10 and 13:38 UTC and the midday run between 18:00 and 18:03 UTC (each
+report's housekeeping line). Plan § 1 could only
+infer that cadence from report filenames.
+
+### What it does not prove
+
+**The five the plan named before the window opened** (§ 8), each still
+true:
+
+- **PDFs.** The image carries no LibreOffice, and the instrument compares
+  no PDF. For `CCHMC 18` the bulletin's two PDFs were not compared; this
+  record noted only that they are the sizes of the captured inputs
+  (*Week 2*). Cutover item 1.7.
+- **The archive sweep on the live `_processed` set.** The shadow moves
+  nothing in the live tree. The sweep is held by Part D's differential
+  against the shipped script and by nothing in the window.
+- **The live Bid Tracker beyond the reader's own reads.** The reader
+  downloads it and reads its tables; nothing in the window writes a row,
+  and the flows that do were not exercised by the container.
+- **The laptop's prompt.** The shadow cannot see an edit made in the
+  Cowork task. *Spec drift: none* is about the SharePoint spec the
+  snapshot mirrors, not about that prompt.
+- **Any behaviour of the container on live timing or on the live tree.**
+  It has written only to the copy. That a flow fires on a file the
+  engine's identity writes rests on Part C's two-sample check of
+  2026-10-28. No sentinel, draft or move has been produced by the cloud
+  engine in the live process.
+
+**What the window's traffic was too thin to show:**
+
+- **One classifier item was captured live before the laptop ran**, in
+  four counted days, and it was the owner's own test reply from an
+  internal address. The internal-sender rule answered it in code. **The
+  model has not classified a vendor's live reply ahead of the laptop.**
+  The other 29 items are the archive, scored after the fact against the
+  tracker of 2026-12-01: real laptop answers, and a repeat of Part D's
+  question on the cloud path, not new mail.
+- **Three of the four counted days had no new item.** They count by the
+  owner's decision of 2026-12-04, and what they show is result 1 above
+  and nothing about judgment.
+- **No real project's change order was returned for information**, and
+  none was corrected and completed. Both intake paths rest on one test
+  CO whose four forms hold the same cell values.
+- **No reply from an outside sender arrived before its CO existed**, and
+  none was declined by both sides. All seven such items are internal.
+- **No real pair of near-duplicate keys and no real duplicate CO Key.**
+  The two exercises have no laptop answer beside them, and the
+  duplicate-key rule is code, so that exercise asks little of the model.
+- **The two intake-selection rules were never separated.** `CCHMC 18`
+  had two intake files, named in the order they arrived, so the laptop's
+  rule and the repository's pick the same one. Cutover item 1.1.
+- **A transferred attempt compares fewer files.** For
+  `CCHMC Temp Lab CD` the Vendor Copy and the Intake Form were set aside
+  by name; on `CCHMC 254` and `CCHMC 18` they were compared and agree.
+- **One quiet day**, given up when the floor went from five to four
+  (plan § 14c): a fault that shows only now and then on the timetable had
+  one day fewer to appear.
+
+**What the window found and did not fix:**
+
+- **An intake is signed by the bytes of the whole workbook**, in both
+  engines. A SharePoint rewrite therefore reads as a resubmission: a
+  second scrub and, for an incomplete CO, a duplicate PM resend draft
+  that nobody sends. That the cloud engine is exposed the same way is
+  inferred, not tested. `docs/PHASE-14.md` item 1.13.
+- **Intake 2's run history for 2026-12-01 has not been read.** The
+  re-scrub and the unsent draft were traced from the files and the
+  mailbox. The flows belong to `changeorder@`, and nobody signed in as
+  that account has read the runs (*Day one*).
+
+**What the instrument still gets wrong, so that nobody reads it for
+more:**
+
+- `WINDOW.md`'s *laptop run days seen* is the days the laptop ran, not
+  the floor's count. This record is the count.
+- Every report prints FAIL 3 and counts the two excluded files in its
+  path table. The scorer is not told about the exclusion.
+
+**Not recorded here.** What the window cost in model calls: the budget's
+actuals were not read for this record. Plan § 9 has the estimate.
+
+**What stands behind all of it.** The window was never the first
+comparison of either half (plan § 1): Part C holds the intake engine
+eight of eight through both stores, and Part D holds the classifier on
+the laptop's twenty answers three times over. For what none of the three
+has shown, the net is the one the plan named from the start: the laptop,
+kept able to take the work back for a month after cutover
+(`docs/PHASE-14.md` 4.1).
 
 ---
 
 ## Closing
 
-*(The date the floor was met - four counted weekdays, plan § 14c - and the
-date the last of the other exit conditions was met, if later; the owner's
-decision that the window is done; and the deletion of the copy thirty days
-after cutover.)*
+**The floor was met on Thursday 2026-12-10**: four counted weekdays,
+2026-12-07 to 2026-12-10 (plan § 14c).
+
+**Every other exit condition was met at the same report**, the 23:00 UTC
+report of 2026-12-10 (`reports/20261210-230019.md`), which is the deadline § 14c
+set. None was met later than the floor: path coverage has held since the
+23:00 UTC report of 2026-12-07, the two FAIL items were explained on
+2026-12-04, no STOP row was ever written, and every execution since the
+evening of 2026-12-02 completed. *Week 2* → *The exit conditions at that
+report* has them one by one.
+
+**The decision that the window is done is the owner's.** The owner asked
+on 2026-12-10 for this close to be written that evening, after the 23:00
+UTC report and only if it was clean, to be merged the next morning ahead
+of the cutover pull requests. Merging this section to `main` is that
+decision. It was written by the agent session from the copy, the reports
+and the jobs' log - drafted that evening, and finished on the morning of
+2026-12-11 after the 23:00 UTC report had been read - and nothing in it
+decides for the owner. *What the
+window proves, and what it does not* is there to be read first.
+
+**What closing does, and does not do.**
+
+- It makes cutover item 0.3 true (`docs/PHASE-14.md`): Part E is done.
+- **It stops nothing.** The three shadow jobs keep their schedules until a
+  person deletes them or parks their crons, and turning `enableCoShadow`
+  off removes none of them (`runbook.md` → *How to pause a schedule
+  deliberately*). Reports written after this close are not part of the
+  window. A STOP file or a FAIL on a new item in one of them, before the
+  laptop's tasks are disabled, is still a finding to read first, and this
+  record is where it goes.
+- **The copy is deleted on 2027-01-15**, the date written into its own
+  README on 2026-11-30 (*Day one*), by the owner's word of 2026-12-10.
+  This section's placeholder said *thirty days after cutover*; the
+  README's date is the one that stands. Until then nothing under
+  `phb-co-engine scratch/part-e-shadow-2026-11-30` is tidied, moved or
+  reformatted: it is the evidence under this record.
