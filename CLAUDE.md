@@ -437,8 +437,8 @@ competing content, and a vendor's own email is competing content. See
 comments in `app/globals.css`, which are the authority on any colour value.
 
 **Phase 12 Parts A, B, C and D complete — Part D's six steps landed
-2026-10-28/29; Part E is built and its shadow window is running (its own
-entry, below).** The change-order engine —
+2026-10-28/29; Part E is built and its shadow window met every exit
+condition on 2026-12-10 (its own entry, below).** The change-order engine —
 `run_workflow.py`, ~196 KB, which had no version control at all — is now a
 repository, `phb-co-engine`, with the first commit verified byte-identical to
 the SharePoint copy. `docs/12-ai-layer-inventory.md` is the inventory every
@@ -594,6 +594,22 @@ each run and what it does not show; the count stood at one of four that
 evening and **two of four after Tuesday 2026-12-08**, a day with no new
 item, the laptop's two runs each after a snapshot, and `CCHMC 18` scrubbed
 by the laptop and replayed EQUIVALENT.
+**Every exit condition held at the 23:00 UTC report of Thursday
+2026-12-10, the deadline plan § 14c set**: four counted weekdays (Monday
+to Thursday; Wednesday and Thursday, like Tuesday, with no new item), no
+STOP row in any of the window's 20 reports, no FAIL row beyond the two
+excluded items', every path observed or exercised, and every execution
+since the 20:45 UTC feed of 2026-12-02 `Completed` (95 of them; the 21
+that failed are all on 1 and 2 December and explained in the record).
+**Read what that is before relying on it**: the cloud path proven on the
+live timetable, and seven intake replays EQUIVALENT against the laptop's
+engine, on one classifier item captured live before the laptop ran - the
+owner's own test reply, answered by the internal-sender rule in code. No
+vendor's live reply was classified ahead of the laptop. The record's
+*What the window proves, and what it does not* is the list, and its
+*Closing* says whose decision the close is. **Closing stops nothing**: the
+three shadow jobs run until a person deletes them, and the copy is
+deleted on 2027-01-15.
 `runbook.md` → *The synthetic exercises*.
 
 **Two findings from cutover prep, 2026-11-02, both true today.** (1) The

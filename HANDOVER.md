@@ -49,22 +49,26 @@ identity and what it may touch.
 
 ### What is in flight this week
 
-**The shadow run's window is open and is due to end on Thursday 10 December.**
-The cloud copy of the change-order engine runs beside the laptop, reads the
-live folders with an identity that cannot write, and is compared with what the
-laptop did. Day one was Monday 7 December. By the owner's decision of 7
-December the window ends with Thursday's 23:00 UTC report **if every exit
-condition holds by then**: every path observed or exercised, no STOP file, no
-unexplained FAIL. If one does not hold, the window is not over, whatever the
-date. § 6 below was written while the read-only grant was still pending; the
-grant landed and was proven on 30 November.
+**The shadow run's window met every exit condition on Thursday 10 December.**
+The cloud copy of the change-order engine ran beside the laptop, read the
+live folders with an identity that cannot write, and was compared with what the
+laptop did. Day one was Monday 7 December and the fourth counted day was
+Thursday. At that day's 23:00 UTC report, the deadline the owner set on 7
+December, every path was observed or exercised, no STOP row had ever been
+written and the only FAIL rows were on two excluded test files. **Read *What
+the window proves, and what it does not* in the record before relying on it**:
+the four days brought one live item, and it was a test reply. The shadow jobs
+still run on their schedule until a person deletes them. § 6 below was written
+while the read-only grant was still pending; the grant landed and was proven
+on 30 November.
 
 - The record, and the authority on whether the window passed:
   `docs/phase-12-part-e-verification.md`. The rules: `docs/phase-12-part-e-plan.md`
   § 14 onward.
 - How to operate it: `runbook.md` → *The change-order shadow run*.
 - **Do not tidy, move or reformat those documents, or the `WINDOW.md` and
-  report files the jobs write, while the window runs.**
+  report files the jobs write.** They are the evidence under the record until
+  the copy is deleted on 15 January 2027.
 
 **Cutover is planned and has not happened.** After the window passes, the
 cloud engine takes over from the laptop. That is Phase 14, and
