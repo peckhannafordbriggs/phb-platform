@@ -38,11 +38,11 @@ gives another date.
 | Modules | All five are registered, by migration, and deployed: Change Orders, BAS, Cost Intelligence, Knowledge Base, Freeze Protection |
 | Change Orders send gate | Open (`PHB_ALLOW_SEND` is `true`) since 14 October 2026. Still one person, one draft, one click |
 | Needs Review tab | Its settings are on the running app. Replies from a note and the Trash view merged on 1 December |
-| Jobs that run by themselves | Cost Intelligence worker · Knowledge Base worker · BAS Reports scheduler and worker · nightly database backup · the change-order shadow run's feed and collector |
+| Jobs that run by themselves | Cost Intelligence worker · Knowledge Base worker · BAS Reports scheduler and worker · nightly database backup · the change-order intake and classifier (since 11 December) · the change-order shadow run's feed and collector, until they are deleted |
 | Nightly backup | Failed every night from 23 November to the morning of 4 December; fixed that day. **Succeeded on 4 (by hand), 5, 6 and 7 December**, read from the job's executions |
 | Jobs that only run when a person starts them | The classifier job. Two one-off probe jobs from 30 November are also still there and do nothing; they can be deleted |
 | Database | PostgreSQL Flexible Server in `eastus2`, 35 days of point-in-time restore (read 4 December). The deploy applies every migration on `main` when it merges: 56 as of today |
-| The change-order engine | **Still runs on the owner's laptop**, twice each weekday, exactly as before. Nothing in Azure is the live engine yet |
+| The change-order engine | **Runs in Azure since Friday 11 December 2026**: two scheduled jobs, the intake at 07:00 and 12:00 and the classifier at 08:00 and 13:00 New York time, weekdays. The laptop's two tasks are disabled and kept as the rollback. `docs/PHASE-14.md` § 10 is the record of the day and lists what is still open |
 
 `ARCHITECTURE.md` § 5 has every job with its schedule, and § 7 every Microsoft
 identity and what it may touch.
@@ -70,18 +70,30 @@ on 30 November.
   report files the jobs write.** They are the evidence under the record until
   the copy is deleted on 15 January 2027.
 
-**Cutover is planned and has not happened.** After the window passes, the
-cloud engine takes over from the laptop. That is Phase 14, and
-`docs/PHASE-14.md` is the one checklist for the day: every item any document
-says must happen at, before or after cutover, each with its source. Until
-cutover the laptop is the live engine. After it, keep the laptop's setup
-documented as the rollback for at least a month. **Never run both against the
-live folders at once.**
+**Cutover happened on Friday 11 December 2026.** The cloud engine took over
+from the laptop: the laptop's two tasks were disabled at 11:14 and the two
+production jobs were created at 11:34, New York time. `docs/PHASE-14.md`
+§ 10 is the record of the day. Three things from it to know before anything
+else:
+
+- **No real change order and no real vendor reply had been through the cloud
+  engine when the record was written.** Its runs that day found nothing new
+  to do. The first real one is the real test, and § 10's *Still open* table
+  lists what to read when it comes.
+- **The classifier failed on its first live run** and was fixed the same day
+  with a new image. `runbook.md` has the symptom (*the classifier job fails
+  within a minute*).
+- **The laptop is the rollback until mid-January and stays exactly as it is**:
+  tasks disabled, nothing deleted. **Never run both against the live folders
+  at once.**
 
 **The production engine jobs are in the template behind `enableCoLive`, which
-is off until cutover day.** They came from the last pull request marked HOLD,
-#107, held until the shadow run passed. Turning the flag on is the cutover:
-do it only from `docs/PHASE-14.md` § 9, in order.
+is on in the owner's parameters file since that day.** That file also holds
+the live root, the two tracker paths and the engine image's tag, and it is in
+no repository: the table under *What still depends on the person who is
+leaving* says how to get it. Turning the flag off removes nothing; the
+rollback (`runbook.md` → *Rolling the change-order engine back to the
+laptop*) deletes the two jobs by hand.
 
 ### What nobody will be told
 
@@ -89,10 +101,12 @@ do it only from `docs/PHASE-14.md` § 9, in order.
 tells anyone that a deploy failed, the nightly backup failed, sign-in broke,
 a shadow job stopped, the laptop slept through a run, or a model key was
 revoked. The backup failing thirteen nights running, unnoticed, is what that
-looks like. The Phase 13 alerts are in the template behind `enableAlerts`;
-until they are deployed (`runbook.md` → *Alerts (Phase 13 Part B)* →
-*Turning the alerts on, once*), the monitoring is a person: § 7 below is the
-routine, and `ARCHITECTURE.md` § 9 lists what to look at and where.
+looks like. The Phase 13 alerts were deployed on 10 December and their rules
+fire in Azure, **but as of 11 December no email from them has reached the
+mailbox** (`runbook.md` → *Where Phase 13 stands (2026-12-11)*). Until one
+has been seen, the monitoring is a person: § 7 below is the routine, and
+`ARCHITECTURE.md` § 9 lists what to look at and where. That now includes
+the change-order engine's two jobs.
 
 ### What still depends on the person who is leaving
 
@@ -102,7 +116,7 @@ day:
 
 | Thing | Where it is now | What to do |
 |---|---|---|
-| The live change-order engine and classifier | Scheduled tasks on the owner's laptop, under their Windows account | Cutover (`docs/PHASE-14.md`) is what ends this. If cutover has not happened, the tasks must be recreated on another machine first: the change-order corpus in SharePoint, `CO Process Handoff`, says how |
+| The rollback for the change-order engine | The two scheduled tasks on the owner's laptop, under their Windows account, disabled since cutover on 11 December 2026 | The live engine no longer depends on the laptop. The rollback does, until it is retired in mid-January: if the laptop leaves before then, a rollback means recreating the two tasks on another machine first, and the change-order corpus in SharePoint, `CO Process Handoff`, says how |
 | `infra/main.parameters.json` | On the owner's machine only. It is gitignored, because it names the subscription and the resource group | Get the file. Without it a template deployment cannot be run. If it is lost, rebuild it from `infra/main.parameters.example.json` and the running resources: `infra/README.md` → *Deploy* shows how to read the live values a deployment must be told |
 | The Azure budget email | Goes to the owner and to one other administrator | Put current addresses in `budgetContactEmails` and run a template deployment (§ 5) |
 | The classifier's replay fixtures | A folder on the owner's laptop, outside every repository, because they are derived from real vendor email | Needed only to re-measure the classifier against the laptop's answers. `docs/phase-12-part-d-verification.md` → D0 says what they are and how they were captured |
@@ -237,7 +251,7 @@ write window, and nothing the platform did appeared in the pipeline's state.
 |---|---|
 | `phb-platform` | The web app, the jobs, database schema, every module, CI, Azure templates |
 | `phb-bas` | The Python collector, Grafana dashboards, MCP server, backup scripts |
-| `phb-co-engine` | The change-order engine and classifier, containerised for the move off the laptop (§ 6). Not yet the live engine |
+| `phb-co-engine` | The change-order engine and classifier, containerised for the move off the laptop (§ 6). **The live engine since 11 December 2026.** Its image is built by hand; no workflow pushes one |
 
 The database is the only connection between `phb-platform` and `phb-bas`. Neither
 repository's tests can exercise the other — worth knowing before you trust a green suite.
@@ -490,6 +504,11 @@ in Key Vault*.
 
 ### Moving the AI layer off the laptop
 
+**Done on 11 December 2026.** The two tasks run in Azure as scheduled jobs and
+the laptop's are disabled; `docs/PHASE-14.md` § 10 is the record of the day and says
+what is still open. What follows was written before that day and is kept as the history
+of how it was done.
+
 The two scheduled AI tasks that drive the change-order automation run on one Windows
 machine — **this one**, under `C:\Users\Msheth` — until the Phase 14 cutover moves them
 into Azure. The Cowork app log settles which machine, and the crons match what
@@ -522,6 +541,9 @@ counted weekdays ending Thursday 2026-12-10, for the calendar before the owner's
 and gave the other exit conditions that day's 23:00 UTC report as their deadline (§ 14c).
 Day one was 2026-12-07. If a path is still uncovered, a STOP has been written or a FAIL is
 unexplained on Thursday, the window is not done, whatever the date.
+
+**Cutover happened on 11 December 2026**, so the next paragraph is history and the one
+after it is yours.
 
 **If you inherit this before cutover**, the day is `docs/PHASE-14.md` § 9, in order, with
 `runbook.md` → *Cutover: turning the live engine on* for the commands and what each log
@@ -596,8 +618,9 @@ until it was fixed on 4 December — thirteen executions, no dump written, nobod
 because nothing alerted on it. The Phase 13 alerts are what tells somebody - `PHB job
 failed - <baseName>-db-backup` for a failed night, `PHB job silent - <baseName>-db-backup`
 for a missing one (`runbook.md` → *Alerts (Phase 13 Part B)*) - and they were built on
-2 November and **not deployed** through those nights, nor as of 8 December. Until
-`az monitor scheduled-query list` shows the rules, **look, weekly: `runbook.md` →
+2 November and **not deployed** through those nights. They were deployed on 10 December,
+and as of 11 December no email from them has reached the mailbox (`runbook.md` → *Where
+Phase 13 stands (2026-12-11)*). Until one has, **look, weekly: `runbook.md` →
 *Nightly database backup* → *Did it run last night?*** The same section has *The nightly backup failed* (how to read
 the log), *After a change to the script or the image* (the image is rebuilt by hand; a
 merge does not do it), and the restore procedure. Run the restore once before you need
@@ -685,9 +708,11 @@ corpus is about the automation; this repository's `docs/` is about the platform.
    odd on purpose.
 4. **Look at last night's backup**, and put it in your week (§ 7). It failed thirteen
    nights in a row once and nobody was told.
-5. **Find out whether cutover has happened.** If the change-order engine still runs on a
-   laptop, find out whose, and read `docs/PHASE-14.md` before touching anything near it.
-6. **If cutover has happened, make `docs/PHASE-14.md` item 1.13 your first change to the
+5. **Cutover happened on 11 December 2026: read `docs/PHASE-14.md` § 10, its *Still open*
+   table first.** The first real change order through the cloud engine may not have been
+   read by anyone yet. The laptop is the rollback until mid-January: find out whose it is,
+   and that its two tasks are still disabled.
+6. **Make `docs/PHASE-14.md` item 1.13 your first change to the
    change-order engine.** The engine decides that a project manager resubmitted a form by
    hashing the whole file, and SharePoint can change a file's bytes with nobody saving it.
    When that happens an incomplete change order is checked a second time and a second

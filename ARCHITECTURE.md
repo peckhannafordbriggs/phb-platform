@@ -39,7 +39,7 @@ flowchart TB
   end
 
   subgraph outside["Outside Azure"]
-    laptop["One Windows laptop<br/>engine + 2 scheduled AI tasks"]
+    laptop["One Windows laptop<br/>rollback only since 2026-12-11<br/>its 2 tasks disabled"]
     officepc["Office PC<br/>BAS collector (phb-bas)"]
     jace["Building controllers"]
     anthropic["Anthropic API"]
@@ -53,7 +53,7 @@ flowchart TB
   app -->|"Graph, read"| sp
   app --> anthropic
   jobs --> db
-  jobs -->|"Graph"| sp
+  jobs -->|"Graph: the change-order engine<br/>reads and writes files"| sp
   jobs --> anthropic
   jobs --> blob
   kv -.->|"secret references"| app
@@ -63,7 +63,7 @@ flowchart TB
   github -->|"build, migrate, roll out"| azure
 
   jace --> officepc -->|"every 15 min"| db
-  laptop -->|"reads and writes files"| sp
+  laptop -.->|"rollback only"| sp
   sp -->|"sentinel file appears"| flows
   flows -->|"create DRAFTS, never send"| mailbox
 ```
@@ -76,8 +76,11 @@ Four things to take from the picture:
 2. **Background work is Container Apps Jobs.** Each job is the same
    repository (or `phb-co-engine`) in a different image. A queue is a table;
    there is no message broker.
-3. **The change-order automation is not part of the platform.** The laptop,
+3. **The change-order automation is not part of the platform.** The engine,
    the flows and SharePoint were there first and run without the platform.
+   Since 2026-12-11 the engine runs as two jobs in the platform's Azure
+   environment, from its own repository and as its own identity; the laptop
+   it ran on is the rollback.
    The platform is a second way to read the mailbox and send the drafts the
    flows create. The platform and the automation never call each other; both
    talk to Exchange and SharePoint.
@@ -89,7 +92,7 @@ Four things to take from the picture:
 | Repository | Holds | Runs |
 |---|---|---|
 | `phb-platform` (this one) | The web app, every module, the schema and migrations, the job scripts, the Bicep template, CI | Azure: the web app and six of the jobs |
-| `phb-co-engine` | The change-order engine (`run_workflow.py`), the classifier (`co_classifier/`), the shadow-run tooling (`co_shadow/`) | Azure: the three shadow-run jobs today. After cutover (Phase 14), the live engine |
+| `phb-co-engine` | The change-order engine (`run_workflow.py`), the classifier (`co_classifier/`), the shadow-run tooling (`co_shadow/`) | Azure: the two live change-order jobs since cutover on 2026-12-11, and the shadow-run jobs until they are deleted |
 | `phb-bas` | The BAS collector, Grafana dashboards, the `bas-mcp` server, the office PC's backup scripts | The office PC |
 
 A file missing from this repository is not missing from version control. Check
@@ -329,19 +332,21 @@ Apps cron means. New York is UTC−5 in winter and UTC−4 in summer.
 | `co-shadow-feed` | `enableCoShadow` | Cron `45 11-22 * * 1-5` | Part E shadow run: reads the live change-order tree read-only, copies new items to a scratch copy, runs the cloud classifier on the copy | `phb-co-engine:<tag>`, **built by hand** from `phb-co-engine` | `phb-co-engine` → `co_shadow/` |
 | `co-shadow-collect` | `enableCoShadow` | Cron `0 16,21,23 * * 1-5` | Compares what the cloud classifier decided with what the laptop decided, writes the daily report | The same image | `phb-co-engine` → `co_shadow/` |
 | `co-classify` | `enableCoShadow` | Manual | One classifier pass against the copy, started by a person | The same image | `phb-co-engine` → `co_classifier/` |
-| `co-intake-scrub` | `enableCoLive`, **off until cutover day** | Cron `0 12,17 * * 1-5` | The production intake engine on the live change-order tree: the laptop's `co-intake-scrub` task moved to Azure. Never beside the laptop's tasks | The same image, built from the cutover commit | `phb-co-engine` → `run_workflow.py`, `infra/co-intake-job.sh` |
-| `co-resp-classifier` | `enableCoLive`, **off until cutover day** | Cron `0 13,18 * * 1-5` | The production response classifier, an hour after the intake: the laptop's `co-response-classifier` task, its Azure name shortened to fit 32 characters | The same image | `phb-co-engine` → `co_classifier/`, `infra/co-classifier-job.sh` |
+| `co-intake-scrub` | `enableCoLive`, **on since cutover, 2026-12-11** | Cron `0 12,17 * * 1-5` | The production intake engine on the live change-order tree: the laptop's `co-intake-scrub` task moved to Azure. Never beside the laptop's tasks | The same image, built from the cutover commit | `phb-co-engine` → `run_workflow.py`, `infra/co-intake-job.sh` |
+| `co-resp-classifier` | `enableCoLive`, **on since cutover, 2026-12-11** | Cron `0 13,18 * * 1-5` | The production response classifier, an hour after the intake: the laptop's `co-response-classifier` task, its Azure name shortened to fit 32 characters | The same image | `phb-co-engine` → `co_classifier/`, `infra/co-classifier-job.sh` |
 
 Read on 2026-12-07, the resource group also held two manual jobs made by hand
 on 2026-11-30 while proving the shadow reader's access (suffixes
 `co-readerprobe` and `co-trackerread`). They are in no template, run only when
 someone starts them, and can be deleted once the shadow window has closed.
 
-**In the template and created only by the cutover deployment:** the two
-production change-order jobs behind `enableCoLive` (the last two rows), the
-laptop's schedule moved to Azure. The flag is off, and the live root blank,
-until the day. `docs/PHASE-14.md` is the checklist and `runbook.md` →
-*Cutover: turning the live engine on* has the commands.
+**Created by the cutover deployment of 2026-12-11:** the two production
+change-order jobs behind `enableCoLive` (the last two rows), the laptop's
+schedule moved to Azure. The flag, the live root and the engine image's tag
+are in the owner's parameters file. `docs/PHASE-14.md` § 10 is the record
+of the day and `runbook.md` → *Cutover: turning the live engine on* has the
+commands. **The shadow's three jobs above are still there** and run until a
+person deletes them (`docs/PHASE-14.md` § 9 step 9).
 
 **A flag turned off does not stop a job.** A template deployment leaves a
 job the template no longer names exactly as it is, schedule included.
@@ -353,8 +358,7 @@ that do.
 | What | Where | When | Owner |
 |---|---|---|---|
 | BAS collector | Office PC, Windows Task Scheduler | Every 15 minutes | `phb-bas` |
-| Change-order intake (`co-intake-scrub`) | The laptop, a scheduled AI task | 07:00 and 12:00 New York, weekdays | Whoever operates change orders |
-| Change-order classifier (`co-response-classifier`) | The laptop, a scheduled AI task | 08:00 and 13:00 New York, weekdays | The same |
+| The laptop's two change-order tasks (`co-intake-scrub`, `co-response-classifier`) | The owner's laptop, scheduled AI tasks | **Disabled since cutover on 2026-12-11.** Kept as the rollback for a month; the two jobs in the table above do this work now | Whoever owns the platform |
 | Power Automate flows | Microsoft's cloud | When a sentinel file appears, or mail arrives | The flows' owner. **Never modify them** |
 | Browser polling | Each open tab | Mailbox and Needs Review count every 20 s; BAS screens every 60 s | The platform |
 
@@ -391,7 +395,7 @@ flowchart LR
   pm["PM emails a CO form"] --> mailbox["changeorder@ mailbox"]
   mailbox --> f1["Flows: intake"]
   f1 --> sp["SharePoint tree<br/>CO Managment Process"]
-  sp --> eng["Engine on the laptop<br/>run_workflow.py<br/>07:00, 12:00"]
+  sp --> eng["Engine, a job in Azure<br/>run_workflow.py<br/>07:00, 12:00 New York"]
   eng -->|"writes scrub_result.json<br/>vendor_drafts.json"| sp
   sp --> f2["Flows: drafting"]
   f2 -->|"DRAFT emails"| mailbox
@@ -400,7 +404,7 @@ flowchart LR
   vendors -->|"replies"| mailbox
   mailbox --> f3["Flows: response capture"]
   f3 --> sp
-  sp --> cls["Classifier on the laptop<br/>08:00, 13:00"]
+  sp --> cls["Classifier, a job in Azure<br/>08:00, 13:00 New York"]
   cls -->|"classification_result.json,<br/>or a note in _needs_review"| sp
 ```
 
@@ -419,22 +423,25 @@ What the platform does to this picture:
 
 ### The move off the laptop (Phases 12 to 14)
 
-The engine and the two scheduled tasks run on one person's laptop. Moving them
-to Azure is the last large piece of work, and it is done in a strict order so
-that the laptop stays the working system until the cloud copy is proven.
+The engine and the two scheduled tasks ran on one person's laptop until
+2026-12-11. Moving them to Azure was the last large piece of work, done in a
+strict order so that the laptop stayed the working system until the cloud
+copy was proven.
 
-| Part | What | State on 2026-12-07 |
+| Part | What | State on 2026-12-11 |
 |---|---|---|
 | 12 A–B | Inventory; the engine put in version control; file access extracted behind one interface | Done |
 | 12 C | The engine in a container, reaching SharePoint through Graph as its own identity; eight of eight fixture COs equivalent | Done 2026-10-28. `docs/phase-12-part-c-verification.md` |
 | 12 D | The classifier as tested code with four model judgments | Done 2026-10-29. `docs/phase-12-part-d-verification.md` |
-| 12 E | **Shadow run**: the cloud classifier runs against a copy, beside the laptop, and the two are compared every day | **Running.** Day one was 7 December; the floor ends Thursday 10 December. `docs/phase-12-part-e-verification.md` is the record and the authority |
-| 13 | Alerts and silence rules for every job | In the template behind `enableAlerts`. Deployed only when the parameters file turns it on; section 9 |
-| 14 | **Cutover**: the production jobs take over and the laptop's tasks are disabled | Planned, after Part E passes. `docs/PHASE-14.md` |
+| 12 E | **Shadow run**: the cloud classifier runs against a copy, beside the laptop, and the two are compared every day | **Window closed.** Every exit condition held at the 23:00 UTC report of 10 December. The shadow jobs still run until a person deletes them. `docs/phase-12-part-e-verification.md` is the record and the authority |
+| 13 | Alerts and silence rules for every job | Deployed 2026-12-10. The rules fire in Azure; as of 2026-12-11 no email from them has been seen and the two acceptance tests are unfinished; section 9 |
+| 14 | **Cutover**: the production jobs take over and the laptop's tasks are disabled | **Done 2026-12-11.** `docs/PHASE-14.md` § 10 is the record, with what is still open. The laptop is the rollback for a month |
 
-Until cutover, **nothing in Azure writes to the live change-order tree.** The
-engine's identity can write to the site, but the code refuses the live folder
-by name, and the shadow run writes only to its copy.
+Since cutover, **the two live jobs are the only things in Azure that write to
+the live change-order tree.** The engine's file store is confined to the root
+it is given: the intake job's is the live folder, and the classifier's is
+`Change Order Step 2` inside it. The shadow package still refuses a root
+inside the live tree and writes only to its copy.
 
 ---
 
@@ -483,7 +490,7 @@ flowchart LR
 | `phb-platform-bas-mail` | The BAS Reports worker job | Graph `Mail.Send` | Its own ApplicationAccessPolicy, limited to `controlls@phb1899.com`; and the `BAS_REPORTS_ALLOW_SEND` gate | Request 7; *Turning report email on* |
 | Cost Intelligence app | The web app and the CIP worker | `Files.SelectedOperations.Selected` and `Lists.SelectedOperations.Selected`, on two folders | The grants. It adds new files in a project's `AI FILES` folder and replaces nothing | *Cost Intelligence* part |
 | Knowledge Base app | The web app and the KB worker | The same two permissions, on one library, read | The grant | *Knowledge Base: what to ask IT for* |
-| `phb-co-engine` | The shadow-run jobs; after cutover, the live engine | `Sites.Selected`, Write on the AI Sandbox site | The file store is confined to the root it is given and refuses the live folder by name. It also carries one certificate, kept by decision (2026-11-02) | Request 4; *Decision — the `PnP.Powershell` certificate on `phb-co-engine` stays* |
+| `phb-co-engine` | The two live change-order jobs since 2026-12-11, and the shadow-run jobs | `Sites.Selected`, Write on the AI Sandbox site | The file store is confined to the root it is given. Since cutover the store no longer refuses the live folder by name; the shadow package still does. It also carries one certificate, kept by decision (2026-11-02) | Request 4; *Decision — the `PnP.Powershell` certificate on `phb-co-engine` stays* |
 | `phb-co-engine-reader` | The shadow feed job | Read on the live change-order folder | Read only, and the reader code makes only GET requests | Request 6 |
 | GitHub deploy app (`phb-platform-github-deploy`) | `deploy.yml` | Azure roles on the resource group | Its federated credential names this repository's `production` environment and nothing else | Request 3a |
 
@@ -572,7 +579,7 @@ and nothing else; the template owns everything else and the image too.
 | Thing | How it gets to production |
 |---|---|
 | The `db-backup` image | A person runs `az acr build`. `runbook.md` → *After a change to the script or the image* |
-| The `phb-co-engine` image for the shadow and classify jobs | Built by hand from `phb-co-engine`, then the job is pointed at it |
+| The `phb-co-engine` image for the live change-order jobs (and the shadow jobs while they exist) | Built by hand from `phb-co-engine`. For the live jobs the tag goes into `coEngineImage` and a template deployment points them at it: `runbook.md` → *Cutover: turning the live engine on* → *The image* |
 | Anything in `infra/main.bicep` | A template deployment |
 | A Key Vault secret's value | A person, with `az keyvault secret set`. `runbook.md` → *Secrets set by hand in Key Vault* |
 | A database role's grants (`bas_analyze`, `bas_collector`) | A person re-runs the role script |
@@ -605,6 +612,7 @@ What exists instead, and where to look:
 | A job failed | The job's execution history in the Azure portal, and its logs in Log Analytics (kept 30 days) |
 | A deploy failed | The *Deploy* workflow's run on GitHub; it is red, and nobody is emailed unless they watch the repository |
 | The shadow run is healthy | The daily report it writes; `runbook.md` → *The change-order shadow run* |
+| The change-order engine ran | The two jobs' executions; the report each intake run writes under `AI Files/CO Intake Engine/run_reports` in the live tree, dated in UTC; `run_summary.md` in `Change Order Step 2` for the classifier |
 
 Phase 13 adds an action group and alert rules for every job (failed, and
 silent when it should have run), the database (alive, storage), the web app
@@ -615,8 +623,10 @@ shows whether it has. Every alert goes to one shared mailbox, never a
 person. `runbook.md` → *Alerts (Phase 13 Part B)* says what each email
 means and what to do; `docs/PHASE-13.md` is the specification.
 
-Until the rules are listed there, the weekly routine in `HANDOVER.md` § 7 is
-the monitoring.
+**Deployed on 2026-12-10, and not yet working end to end:** the rules are
+listed and fire in Azure, and as of 2026-12-11 no email from them has been
+seen in the mailbox (`runbook.md` → *Where Phase 13 stands (2026-12-11)*).
+Until one has, the weekly routine in `HANDOVER.md` § 7 is the monitoring.
 
 ---
 

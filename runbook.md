@@ -17307,6 +17307,12 @@ setting is named in the first lines.
 
 ## Cutover: turning the live engine on (Phase 14)
 
+**Done on 2026-12-11.** The laptop's two tasks are disabled and the two jobs
+below run the live engine; `docs/PHASE-14.md` § 10 is the record of the day.
+This section is kept as the procedure - for rebuilding the image, for a
+second cutover after a rollback, and for what each log must say. Where the
+day corrected it, the correction carries its date.
+
 **What it is.** The day the cloud engine takes over the real change-order
 process from the laptop. `docs/PHASE-14.md` is the checklist: § 9 is the
 order of operations, § 8 what was prepared on 2026-11-02 and what the owner
@@ -17326,7 +17332,11 @@ the engine's lock file coordinates one machine and the scheduler's
 `parallelism: 1` coordinates one job; nothing coordinates a laptop and a job.
 
 **The image.** From the `phb-co-engine` checkout at merged `main`, after both
-`[HOLD until Part E passes]` pull requests are in:
+`[HOLD until Part E passes]` pull requests are in (they are, since
+2026-12-11) **and at or after `0bdc59b`** (`phb-co-engine` #29): an image
+built from an earlier commit cannot run the classifier on the live tree
+(*the classifier job fails within a minute*, below). In production since
+2026-12-11: `phb-co-engine:cutover-20261211b`.
 
 ```
 az acr build --registry <registry> --image phb-co-engine:cutover-<yyyymmdd> --build-arg INCLUDE_LIBREOFFICE=false .
@@ -17341,6 +17351,17 @@ the suite inside it: `docker run --rm -w /app <image> python
 tests/test_cutover.py`, and `tests/test_intake_selection.py` for item 1.1.
 The tag is not the proof; the tests inside are. The tag goes into
 `coEngineImage`.
+
+The whole suite is run the way the engine's CI runs it, with the checkout
+the image was built from mounted read-only:
+
+```
+docker run --rm -v "<checkout>:/repo:ro" <registry>.azurecr.io/phb-co-engine:cutover-<yyyymmdd> python tests/ci_suites.py
+```
+
+It ends `35/35 suites passed, all 34 required suites present` (2026-12-11).
+Started with `-w /app` and no mount it read 33 of 35 that day: the mount
+was missing, not the image wrong.
 
 **Turning it on, in order** (`docs/PHASE-14.md` § 9 has the reasons). The
 commands here use `az resource`, `az rest` and `az monitor`, because on the
@@ -17442,6 +17463,23 @@ execution list` and `job logs show` do the same things.
    classifier 14 to 23 UTC): the rule asks whether a run completed in the
    last six hours, and a job that has just been created has none. It is
    not a failure, and the rule is quiet for six hours after it emails.
+
+**What the first runs looked like (2026-12-11), so that a quiet run is
+recognised as one.** With nothing to process, an intake run takes a little
+over two minutes, ends `Processed: 0   Skipped: 5   Failed: 0` and writes a
+report of a few hundred bytes; a classifier run takes about a minute and
+ends `nothing to process`, with `run_summary.md` rewritten. Three things
+differ from the laptop's runs and are normal:
+
+- **A run report is dated in UTC**, in its name and in its heading:
+  `Workflow_Run_Report_2026-12-11_1701.md` is the noon run. The laptop's
+  were local time.
+- **`1 - New Requests/_parse` is empty** apart from `_movetest`. The first
+  cloud run deleted 28 stale staging workbooks that the laptop's last
+  report still listed under *Could not remove*.
+- **There is no `.run_workflow.lock` in the live root between runs.** The
+  laptop could not delete it and left it marked released; the cloud engine
+  removes it.
 
 **Pausing after cutover stops the pipeline.** Before cutover, pausing the
 shadow was free. After it, a pause means no intake runs and no classifier
@@ -17558,6 +17596,42 @@ typo in the parameters file. Nothing ran. Fix the value and redeploy.
 The laptop's last run left `.run_workflow.lock` fresh (younger than 30
 minutes). The run exited without changes, correctly. Wait for the next
 schedule, or start the job again after 30 minutes.
+
+### Symptom: the classifier job fails within a minute, and its log ends `ForbiddenPath: '…/Change Order Intake/state' is outside this store's root '…/Change Order Step 2'`
+
+Seen once, on the classifier's first run on the live tree (2026-12-11,
+16:38 UTC). The log reads `### CLASSIFY`, `### STEPS: …`, a Python
+traceback through `orchestrator.py` and `co_filestore.py`, the line in the
+heading, then `### CLASSIFY EXIT 1`.
+
+**Cause.** The image was built from `phb-co-engine` before `0bdc59b` (#29).
+The job script roots the classifier's store on `<root>/Change Order Step 2`
+and also passes the intake state folder, `<root>/Change Order Intake/state`,
+which the classifier reads for the change orders waiting on a PM. That
+folder is beside the store's root, and the store addresses nothing outside
+its root. Before #29 the classifier asked its one store for it. The shadow
+run never met this: its batch reads a snapshot of the state inside its own
+root.
+
+**What it does.** Nothing is written: the pass stops while it is being set
+up, before any item is read. `run_summary.md` keeps its previous time. Every
+classifier run fails the same way until the image changes. Vendor replies
+wait in `_to_classify`; nothing is lost, and the intake job is not affected.
+`PHB job failed - <baseName>-co-resp-classifier` fires.
+
+**Fix.** An image from `phb-co-engine` `main` at or after `0bdc59b`
+(*Cutover: turning the live engine on* → *The image*), its tag in
+`coEngineImage`, a what-if that shows the image on the two live jobs and
+nothing else, the routine deployment, then one classifier run started by
+hand: `### CLASSIFY EXIT 0`. On the day that took 49 minutes from the failed
+run to a clean one.
+
+**If it appears on a current image**, the job script and the classifier's
+command line have drifted apart. `tests/test_cutover.py` in `phb-co-engine`
+runs the classifier on the arguments read out of
+`infra/co-classifier-job.sh` and should have failed first: start there. **Do
+not root the classifier's store on the whole live tree to get past it** -
+the store that writes would then reach the intake folders.
 
 ## Rolling the change-order engine back to the laptop
 
@@ -18424,12 +18498,110 @@ succeeds is a `Completed` execution and no alert, which is what
 `replicaRetryLimit: 1` on the backup job means.
 
 **Built 2026-11-02 on a branch held for five weeks, brought up to `main`
-on 2026-12-08, not deployed, and no rule has fired.** In those weeks `main`
+on 2026-12-08, deployed on 2026-12-10. Rules have fired in Azure since, and
+as of 2026-12-11 no email from any of them has been seen** (*Where Phase 13
+stands (2026-12-11)*, below). In those weeks `main`
 gained three jobs with no rule - the Knowledge Base worker and the two BAS
 Reports jobs - and they have rules now; every rule was then read back
 against the jobs' real history, which is where the shadow collector's band
 was found an hour too long (*What silence means per job*, below).
 *Testing the alerts* below is the list of what remains.
+
+### Where Phase 13 stands (2026-12-11): rules firing, no email seen, the tests unfinished
+
+**This replaces the 2026-12-09 status below**, which is kept for how the
+state was reached.
+
+- **Deployed.** `Microsoft.Insights` was registered and the alerts were
+  deployed on 2026-12-10: the action group, seventeen log rules and three
+  metric rules, read back that day. The cutover deployment of 2026-12-11
+  added four more, a failure and a silence rule for each live change-order
+  job. The parameters file has `enableAlerts` true and
+  `enableBasCollectorCheck` true.
+- **Firing.** `PHB job silent - <baseName>-bas-collector-check` has fired at
+  every evaluation since 18:14 UTC on 2026-12-10, because the check job is
+  parked and has completed nothing. The alert's history shows the action
+  group triggered at 18:14, 00:14, 06:14 and 12:14 UTC - once per six-hour
+  mute. On 2026-12-11 `PHB job failed - <baseName>-co-resp-classifier` fired
+  about ninety seconds after a real failed run: the first failure rule to
+  fire in Azure on a real `BackoffLimitExceeded`.
+- **No email seen.** Not for any of those, and no other mail from Azure
+  Monitor either (the owner's word, 2026-12-11). The action group's one
+  receiver is enabled and its address is `controlls@phb1899.com`, letter
+  for letter. A ticket is open with Vitis. *Symptom: a rule fired in Azure
+  and no email arrived*, below, is how this was read and what is left to
+  check.
+- **The tests are unfinished.** *Testing the alerts*, below: Deployment one
+  is done; step 2's silence fired and its email did not arrive; step 3, the
+  forced failure, has not been run; Deployment two has not been run.
+  `docs/PHASE-13.md`'s two acceptance boxes are open.
+- **The check job is still parked, on the command line only.** Both
+  deployments of 2026-12-11 carried `basCollectorCheckCron="0 0 1 1 *"`. The
+  parameters file has no such line, so **a template deployment that leaves
+  the argument off un-parks the job**: it starts running every half hour.
+  Until the tests are finished, every deployment carries the argument.
+
+**Until an alert email has been seen in the mailbox, nothing here tells
+anybody anything.** The monitoring is still a person (`HANDOVER.md` § 7),
+and for the change-order jobs that means reading the executions and the run
+reports. The platform's own two emails (collector silent, backup missing)
+are separate and do not depend on any of this.
+
+### Symptom: a rule fired in Azure and no email arrived
+
+First establish which half failed: the rule, or the delivery. All four
+reads are read-only.
+
+1. **The receiver.** One address, enabled:
+
+   ```
+   az monitor action-group show -g <resource group> -n <baseName>-alerts --query "emailReceivers[].{address:emailAddress,status:status}" -o table
+   ```
+
+   Read the address letter by letter. The mailbox is `controlls@`, two L's;
+   Entra also holds a `controls@`, one L, and mail to the wrong one is
+   delivered without complaint. A `status` of `Disabled` means somebody
+   unsubscribed from the action group using the link in one of its emails.
+2. **Whether the rule fired.** Every alert in the last day, with whether it
+   was suppressed by the rule's mute:
+
+   ```
+   az rest --method get --url "https://management.azure.com/subscriptions/<subscription id>/providers/Microsoft.AlertsManagement/alerts?api-version=2019-05-05-preview&targetResourceGroup=<resource group>&timeRange=1d&includeContext=false&pageCount=250" --query "value[].[name,properties.essentials.startDateTime,properties.essentials.actionStatus.isSuppressed]" -o tsv
+   ```
+
+   No row for the rule means it never fired: that is a rule problem, and
+   *What silence means per job* and the rule's query are where to look. A
+   row that reads `True` in the last column fired inside the mute (six hours
+   for a silence rule, thirty minutes for a failure rule) and was never
+   meant to email.
+3. **Whether the action group was triggered.** Take the `id` of an
+   unsuppressed alert from the same listing (`--query "value[].id"`), and
+   read its history:
+
+   ```
+   az rest --method get --url "https://management.azure.com<alert id>/history?api-version=2019-05-05-preview"
+   ```
+
+   `Action group <baseName>-alerts executed` under `ActionsTriggered` means
+   Azure Monitor handed the notification over.
+4. **Nothing in between.** Alert processing rules can drop a notification;
+   on 2026-12-11 there were none:
+
+   ```
+   az rest --method get --url "https://management.azure.com/subscriptions/<subscription id>/resourceGroups/<resource group>/providers/Microsoft.AlertsManagement/actionRules?api-version=2021-08-08"
+   ```
+
+**If 1 to 4 are all clean, the alert fired and the email was lost on the
+way to the mailbox**, which was the state on 2026-12-11. What is left is not
+readable with the platform owner's access: the mailbox itself and its junk
+and quarantine, and an Exchange message trace for mail from
+`azure-noreply@microsoft.com` (the documented sender; not yet seen here) to
+the address. Both are IT's. Ask for the trace by sender, recipient and the
+times from step 3.
+
+**Do not finish *Testing the alerts* while this is open.** A forced failure
+whose email cannot arrive proves nothing, and Deployment two un-parks a job
+whose alert nobody would receive.
 
 ### Where Phase 13 stands (2026-12-09): the alerts off, the check job parked
 
@@ -18876,8 +19048,10 @@ what has fired.
 ### Testing the alerts (what has and has not been done)
 
 `docs/PHASE-13.md` is explicit: an alert rule that has never fired is a hope.
-**As of 2026-12-08 no rule has been deployed and none has fired.** What has
-been verified, and how, is in `docs/phase-13-verification.md`: the queries
+**As of 2026-12-11 the rules are deployed, two have fired, and no email has
+been seen: the tests below are started and not finished** (*Where Phase 13
+stands (2026-12-11)*, above, says which steps are done). What had
+been verified before any deployment, and how, is in `docs/phase-13-verification.md`: the queries
 were run against the live workspace exactly as the template renders them
 (2026-11-02); the collector check script was run for real against a database
 with no run, a fresh run, a stale run and a failed run; and on 2026-12-08

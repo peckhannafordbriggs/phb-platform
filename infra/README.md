@@ -308,8 +308,9 @@ failure modes.
   copy's root and the two live tracker workbooks - the workbook paths are
   configuration here and spelled nowhere in code
 - Optionally the alerts (`enableAlerts`, off by default; built 2026-11-02,
-  brought up to `main` 2026-12-08, not deployed as of that day; see
-  `runbook.md`, "Alerts (Phase 13 Part B)"):
+  brought up to `main` 2026-12-08, deployed 2026-12-10; see `runbook.md`,
+  "Alerts (Phase 13 Part B)", and "Where Phase 13 stands (2026-12-11)" there:
+  no email from them had been seen by that day):
   one action group emailing `alertContactEmails` (a shared mailbox or M365
   group, never a person - the deployment fails if the flag is on and the list
   is empty), a failure rule for every job that exists, a silence rule for every
@@ -323,10 +324,10 @@ failure modes.
   that reads the collector's newest successful run and fails past
   `basCollectorSilenceMinutes`, so the job-failure alert is the collector's
   alert. Needs the backup image, like `enableDbBackup`
-- Optionally the Phase 14 production jobs (`enableCoLive`, **off until
-  cutover day** and turned on only after the laptop's two scheduled tasks are
-  disabled; see `docs/PHASE-14.md` and `runbook.md`, "Cutover: turning the
-  live engine on"): two scheduled Container Apps Jobs from the same
+- Optionally the Phase 14 production jobs (`enableCoLive`, off by default,
+  **on in production since cutover on 2026-12-11**, and turned on only after
+  the laptop's two scheduled tasks are disabled; see `docs/PHASE-14.md` and
+  `runbook.md`, "Cutover: turning the live engine on"): two scheduled Container Apps Jobs from the same
   `coEngineImage` - the intake engine on `coLiveIntakeCron` and the response
   classifier on `coLiveClassifierCron`, an hour apart as on the laptop -
   against the LIVE change-order tree, whose root is `coLiveRoot` (blank until

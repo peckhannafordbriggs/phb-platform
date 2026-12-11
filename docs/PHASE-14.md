@@ -8,6 +8,14 @@ has no pointer, it does not belong here. When a source document changes, change
 the item; when an item is done, mark it here and leave the source as the
 record of why.
 
+**Cutover happened on Friday 2026-12-11.** The laptop's two tasks are
+disabled and the two production jobs run the change-order engine on the live
+tree. § 10 is the record of the day: what was read at each step, each item of
+§ 1 as confirmed or still open, the classifier's failed first run and its
+fix, item 0.5 as the owner accepted it, and where the alerts stand. Read
+§ 10's *Still open* before treating this phase as finished. The paragraph
+below is the status of the day before, kept as written.
+
 Status as of **2026-12-10**: Phase 12 Parts A to D are complete. Part E, the
 shadow run, opened its window on 2026-12-07 and its floor ends with the
 23:00 UTC report of 2026-12-10; `docs/phase-12-part-e-verification.md` is
@@ -40,7 +48,7 @@ schedule that cutover repoints.
 | 0.2 | Phase 13 is done: the container runs against the **copy** on the laptop's schedule, with failure and silence alerts, and the runbook entries written in that phase | `docs/PHASE-13.md` → *Where this sits in the sequence*, *Part C — Operations* |
 | 0.3 | Phase 12 Part E is done: shadow running against the copy until every exit condition in `docs/phase-12-part-e-plan.md` § 8 holds (0.4 is one of them), and for no less than the floor — **four counted weekdays** after the first clean batch, **amended 2026-12-07** from five by the owner's decision (plan § 14c: the floor ends Thursday 2026-12-10, and by that day's 23:00 UTC report every path is observed or exercised synthetically, with no STOP and every FAIL explained, or the unmet condition decides the close), **amended 2026-11-30** from ten to five (plan § 14a), and **amended 2026-12-04** (plan § 14b): day one still needs a clean batch, a later weekday whose snapshot preceded the laptop's run counts even with no new item, and a FAIL may be explained as a laptop-side record that is not classifier output, with evidence; the sources' "weeks" is read as *Where the documents disagree* item 6 says. Every disagreement investigated, the laptop right until proven otherwise, equivalence for the judgment steps defined in writing before the window started (it is: `docs/phase-12-part-e-equivalence.md`). "Phase 12 is complete when the container has produced equivalent output for a sustained period, and the disagreements are understood. Not when it runs." | `docs/PHASE-12.md` → *Part E*; `docs/06-roadmap.md` → *Phase 12*; `docs/phase-12-part-e-plan.md` → § 8, § 14a, § 14b, § 14c |
 | 0.4 | The shadow run never wrote any of the four sentinel files into the live tree, and the one stop-the-window condition in the equivalence doc (the container deciding where the laptop refused) never fired | `docs/phase-12-part-e-equivalence.md` → *Part 2* (the stop-the-window row under `needs_human`), *Part 3 · Structural invariants* |
-| 0.5 | **Answered from the documents, 2026-11-02: nothing reads either value, and one check remains for the day.** The flow map, read from all eleven exports (`FLOW_FACTS_VERIFIED_2026-08-04.md`), lists every field Response 2 declares and reads and names no timestamp; every timestamp a flow writes anywhere is its own `utcNow()` (`PA_Flow_Spec_Stage2.md` *Last PA Action At*, `PA_Flow_Spec_Stage4.md` `transferred_at`, `Gate_D_Design_Spec.md` `date_solicited`). The build specs for the two sentinel readers name what they take from the payloads: Intake 2 reads `reply_email.to/cc/subject/body`, `co.name` and `deliverables.highlighted_form_filename` from `scrub_result.json`; Intake 3 reads `co.name`, `attempt`, `vendor_emails[]`, `vendor_roster`, `vendor_copy_filename` and `cc_list` from `vendor_drafts.json`. `scrub_timestamp` and `drafted_timestamp` are read by nothing but the differ, which normalises them away. The flows trigger on the filename. **So 1.4's value change is harmless to the flows as documented, and the `Z` can be corrected in a change of its own after cutover.** The check on the day, because the exports live inside the live tree and this prep did not read it: unzip the eleven ZIPs in `AI Files/Power Automate Flow Exports/` and `grep -l "scrub_timestamp\|drafted_timestamp" */definition.json` — the expected answer is no file; a hit reopens this item before the flag is turned on | `docs/phase-12-part-e-equivalence.md` → *The timezone shift is expected and must not be normalized away*; `phb-co-engine` → `specs/power-automate/FLOW_FACTS_VERIFIED_2026-08-04.md` § 8, `PA_Flow_Spec_Stage2.md` § 4, `Gate_B_Modification_BuildSteps.md`, `Gate_B_SharedMailbox_Draft_BuildSteps.md` |
+| 0.5 | **Answered from the documents, 2026-11-02: nothing reads either value, and one check remains for the day.** The flow map, read from all eleven exports (`FLOW_FACTS_VERIFIED_2026-08-04.md`), lists every field Response 2 declares and reads and names no timestamp; every timestamp a flow writes anywhere is its own `utcNow()` (`PA_Flow_Spec_Stage2.md` *Last PA Action At*, `PA_Flow_Spec_Stage4.md` `transferred_at`, `Gate_D_Design_Spec.md` `date_solicited`). The build specs for the two sentinel readers name what they take from the payloads: Intake 2 reads `reply_email.to/cc/subject/body`, `co.name` and `deliverables.highlighted_form_filename` from `scrub_result.json`; Intake 3 reads `co.name`, `attempt`, `vendor_emails[]`, `vendor_roster`, `vendor_copy_filename` and `cc_list` from `vendor_drafts.json`. `scrub_timestamp` and `drafted_timestamp` are read by nothing but the differ, which normalises them away. The flows trigger on the filename. **So 1.4's value change is harmless to the flows as documented, and the `Z` can be corrected in a change of its own after cutover.** The check on the day, because the exports live inside the live tree and this prep did not read it: unzip the eleven ZIPs in `AI Files/Power Automate Flow Exports/` and `grep -l "scrub_timestamp\|drafted_timestamp" */definition.json` — the expected answer is no file; a hit reopens this item before the flag is turned on. **Run on 2026-12-11: two files, not none - Intake 2 and Intake 3, each naming its field only inside a Parse JSON schema, read by no expression. The owner accepted the item on that reading, with one caveat that is still open: § 10 → *Item 0.5*** | `docs/phase-12-part-e-equivalence.md` → *The timezone shift is expected and must not be normalized away*; `phb-co-engine` → `specs/power-automate/FLOW_FACTS_VERIFIED_2026-08-04.md` § 8, `PA_Flow_Spec_Stage2.md` § 4, `Gate_B_Modification_BuildSteps.md`, `Gate_B_SharedMailbox_Draft_BuildSteps.md` |
 | 0.6 | **Decided 2026-10-29: both Anthropic keys stay as they are — personal keys linked to Jim; accepted risk.** Checked in the Claude Console on 2026-10-28: neither `ANTHROPIC-API-KEY` nor `CO-ANTHROPIC-API-KEY` expires, both are personal keys linked to Jim, and the owner decided not to replace them with service-account keys. **The risk, plainly:** the day Jim leaves the organization, Anthropic archives his personal keys, and both the BAS Analyze tab and the change-order classifier stop working at the next call, as `401 authentication_error`. Nothing warns beforehand. The recovery is a key swap, not a design change: `runbook.md` → *Both Anthropic keys fail at once as `401 authentication_error`*. Federation (`runbook.md` → *Not built: Workload Identity Federation for the Anthropic keys*) remains the hardening option after Part E, not a condition of cutover | `docs/phase-12-part-d-verification.md` → *The decisions Part D was built under*, item 5, and *Part D is complete. What Part E inherits*; `runbook.md` → *What expires, and when*, *Both Anthropic keys fail at once*; Anthropic → *Authentication* → *Key types* |
 
 ---
@@ -275,8 +283,9 @@ stood that day. What the correction changed is listed after the steps.
 7. **SharePoint, the same day**: apply the 2.3 and 2.4 text to the live
    spec; re-label the spec and the prompts as mirrors (2.1); the engine
    copies per disagreement 7.
-8. **Record the day** in § 7 of this file: each item of § 1 as confirmed,
-   with what was read.
+8. **Record the day** in § 10 of this file: each item of § 1 as confirmed,
+   with what was read. (This step said § 7 until the day. § 7 is the list of
+   what was closed before cutover, so the day has a section of its own.)
 9. **Once the cutover has settled, delete the shadow by hand.** Settled
    means the first scheduled cloud runs have landed and been read, and the
    owner says so. Turning `enableCoShadow` off did not remove anything
@@ -313,6 +322,297 @@ mistake as step 5 — it told its reader to wait for the two jobs to
 disappear after a deployment, which never happens — and `runbook.md` →
 *Rolling the change-order engine back to the laptop* was rewritten the same
 day: the jobs are deleted by hand.
+
+## 10 · The day: Friday 2026-12-11
+
+**Cutover happened.** The laptop's two tasks were disabled at 11:14 ET and
+the two production jobs were created at 11:34 ET. The intake engine ran on
+the live tree at its first attempt. The classifier stopped at startup on its
+first run, having written nothing, and ran clean 49 minutes later from a
+corrected image. **No new change order and no new vendor reply reached
+either job during the day**, so every check that needs one is still open;
+the list is at the end of this section.
+
+Times are UTC; ET is UTC-5. *The owner's word* marks what the owner
+reported and this record did not read for itself. Everything else was read
+on the day: executions and logs from Azure, and names, sizes and times of
+files from the OneDrive-synced copy of the live tree on the owner's machine.
+Nothing was written to the live tree from that machine. **The record was
+written after the 18:00 run and holds nothing later.**
+
+### What happened, in order
+
+| UTC | What | Read from |
+|---|---|---|
+| 13:14 | The laptop's last runs landed: `Workflow_Run_Report_2026-12-11_0814.md` (the laptop names a report in its local time) and `run_summary.md` | The synced tree |
+| 13:35 | The Part E close merged, `phb-platform` #177 | GitHub |
+| 13:56 | `phb-co-engine` #20 merged, `d7db21c` | GitHub |
+| 13:57 | `phb-platform` #107 merged, `01dbf9d` | GitHub |
+| 14:17 | Image `phb-co-engine:cutover-20261211` pushed (digest `sha256:8077a678…`), built by the owner. Its in-image checks were the owner's; this record did not see them | The registry |
+| 16:14 | Both laptop tasks disabled (11:14 ET) | The owner's word |
+| 16:15 | § 9 step 4. The lock file in the live root was marked released by the laptop's 08:14 run; no `Bid Tracker.xlsx` under `Change Order Intake`; nothing mid-ingest in `1 - New Requests` | The synced tree |
+| 16:26 | The Deploy workflow started by the merge of #178 (16:12) finished. The four running images were read after it | GitHub, Azure |
+| 16:27 | What-if of the cutover deployment, with `basCollectorCheckCron="0 0 1 1 *"` on the command line: six resources to create (the two jobs, and `PHB job failed -` and `PHB job silent -` for each), no Delete, no scale change under the app, the collector check job's schedule unchanged. Shown to the owner before the deployment | `az deployment group what-if` |
+| 16:34 | Deployment `cutover-20261211` Succeeded (11:34 ET); both job names returned | The owner's word; both jobs read back |
+| 16:35 to 16:37 | First intake run, started by hand: `phbplat-prod-co-intake-scrub-jstefds`, Succeeded | Executions, log |
+| 16:38 | First classifier run, started by hand: `phbplat-prod-co-resp-classifier-vk5z8jb`, **Failed** at startup | Executions, log |
+| 16:57 | `phb-co-engine` #29 merged, `0bdc59b`: the fix | GitHub |
+| 17:00 to 17:02 | First scheduled intake run, alone: `phbplat-prod-co-intake-scrub-29950140`, Succeeded, still on the first image | Executions, log |
+| 17:04 | What-if of the second deployment, the parked cron on the command line again: nothing to create or delete; the image on the two live jobs is the only change | `az deployment group what-if` |
+| 17:26 | Deployment `cutover-20261211b` Succeeded (12:26 ET) | The owner's word; the image on the next execution |
+| 17:26 to 17:28 | Classifier run, started by hand, on `cutover-20261211b`: `phbplat-prod-co-resp-classifier-4diud82`, Succeeded | Executions, log |
+| 18:00 to 18:01 | First scheduled classifier run, alone, on `cutover-20261211b`: `phbplat-prod-co-resp-classifier-29950200`, Succeeded. The same four items skipped as already holding a result, `nothing to process`, `### CLASSIFY EXIT 0`, no `### TRACKER UNREADABLE` line | Executions, log |
+
+### The first intake run
+
+The log read, in order: `### LIVE ROOT: /CO Managment Process`, **`LIVE
+TREE: this run is the production engine on the real change-order folders`**,
+`root='CO Managment Process'`, `FileStore : graph … auth=federated`, `Live
+folder:`, `Report dir :`, `Transfer detect:`, then
+
+```
+  - Swept 28 stale staging file(s) from Inbox/_parse/ (PA's own delete had not cleared them): […]
+  - Tracking.xlsx regenerated from state/ (5 active CO(s)).
+  - WARN: reclaiming stale run lock (released at 2026-12-11T08:14:30, released by prior run).
+Processed: 0   Skipped: 5   Failed: 0
+Report: /CO Managment Process/AI Files/CO Intake Engine/run_reports/Workflow_Run_Report_2026-12-11_1637.md
+### INTAKE EXIT 0
+```
+
+The report is in the live tree (1,750 bytes, 16:37:27). The scheduled run at
+17:00 read the same way without the sweep and the lock line, and wrote
+`Workflow_Run_Report_2026-12-11_1701.md` (388 bytes).
+
+**Three things the cloud engine did on its first run that the laptop never
+did.** None is a defect; each is something a person who knew the laptop's
+tree will notice.
+
+- **It emptied `1 - New Requests/_parse`.** Twenty-eight staging workbooks
+  that the flow's own delete had left behind were removed. The engine has
+  always tried to sweep them: the laptop's last report lists the same files
+  under *Could not remove stale Inbox/_parse/ file(s)*. Through Graph the
+  delete works. Only the `_movetest` folder is left there.
+- **It removed the lock file.** The laptop could not delete it either (its
+  last report: *host blocked delete; overwrote lock contents*) and left
+  `.run_workflow.lock` in the live root marked released. After the cloud run
+  there is no lock file there at all (read 17:36).
+- **It dates a run report in UTC**, in its name and in its heading.
+  `…_1637.md` is the run that ended at 11:37 ET; the laptop's last report,
+  `…_0814.md`, is in local time. Anyone looking for "the noon run" in
+  `run_reports` now looks for `_17…`.
+
+Both cloud reports list the same five change orders as the laptop's last
+one, all skipped as already scrubbed, and nothing else.
+
+### The classifier's failed first run, and the fix
+
+The first run stopped 38 seconds after it started:
+
+```
+co_filestore.ForbiddenPath: 'CO Managment Process/Change Order Intake/state' is outside
+this store's root 'CO Managment Process/Change Order Step 2'. The store addresses nothing
+outside the folder it was given.
+### CLASSIFY EXIT 1
+```
+
+**Cause.** `infra/co-classifier-job.sh` roots the classifier's store on
+`<root>/Change Order Step 2` and passes `--intake-state <root>/Change Order
+Intake/state`, which the classifier reads for the list of change orders
+waiting on a PM. That folder is beside the store's root, not inside it, and
+the root is the store's fence. The pass ended while it was being set up,
+before any item was read.
+
+**Why the shadow window did not find it.** The shadow's batch reads a
+snapshot of the intake state that sits inside its own root. The production
+job script is the first caller to ask a Step 2 store for the live state
+folder, and it ran nowhere before this day. The window proved the classifier
+and the store; it never ran this script against this layout.
+
+**What the failed run did.** It wrote nothing: `run_summary.md` still
+carried the laptop's 13:14 time afterwards, and no other file in the live
+tree changed. Both trackers had been downloaded before it stopped, with no
+`### TRACKER UNREADABLE` line. `PHB job failed -
+phbplat-prod-co-resp-classifier` fired in Azure at 16:40, about ninety
+seconds after the execution ended.
+
+**The fix**, `phb-co-engine` #29: with `--store graph` the intake state
+folder gets a second store, rooted on exactly that folder, handed to the
+classifier behind a view with three read methods and no other. The
+classifier's own store is not widened: it still addresses nothing outside
+Step 2. The job script is unchanged. Two tests in `tests/test_cutover.py`
+hold it, one of which runs the CLI on the arguments read out of the job
+script itself; put back, the defect fails that test with the production
+error word for word. The alternative, rooting the classifier's store on the
+whole live tree, was not taken: the store that writes would then reach the
+intake folders.
+
+**The second image.** `phb-co-engine:cutover-20261211b`, built from engine
+`main` at `0bdc59b` without LibreOffice, registry run `chc5`, digest
+`sha256:f85b2c2994c00ba3fe1aba5bcc88adb4f3a41156fe24dea2d5eae8f263a35199`.
+Pulled and run the same day: `phb-co-engine image OK`, and the whole suite
+inside it, the way CI runs it (the merged checkout mounted read-only at
+`/repo`): 35 of 35 suites, all 34 required present. `tests/test_cutover.py`
+and `tests/test_intake_selection.py` are among them.
+
+**The run on the second image** read `### STEPS:
+bid_leader,classify,qa,match`, the archive sweep's two lines (nothing to
+archive), then
+
+```
+### RUN SUMMARY
+### items: written 0, dry_run 0, skipped_has_result 4, skipped_cancelled 0, left_unwritten 0
+nothing to process
+### CLASSIFY EXIT 0
+```
+
+with no `### TRACKER UNREADABLE` line, and `run_summary.md` rewritten in
+`Change Order Step 2` at 17:27:52. The four items it saw are the four
+folders that have sat in `_to_classify` since October, each already holding
+a result.
+
+### Item 0.5: two hits, accepted with one caveat
+
+The grep was run before the flag went on, over the eleven export ZIPs in
+`AI Files/Power Automate Flow Exports/`, read in memory from the synced
+tree. The expected answer was no file. It found two:
+
+| Export | Field | Where it appears |
+|---|---|---|
+| Intake 2 | `scrub_timestamp` | Inside the Parse JSON action's schema, which is a sample `scrub_result.json` pasted in as the schema |
+| Intake 3 | `drafted_timestamp` | Inside the Parse JSON action's schema, as `{"type":"string"}` |
+
+In both definitions the name appears in the schema and nowhere else: no
+expression reads either field, and the only date function in the two is
+Intake 3's own `utcNow()`. A field that is declared and never read does not
+care whether its value is the laptop's local time or the container's UTC.
+**The owner accepted item 0.5 on that reading, and the deployment went
+ahead.**
+
+**The caveat.** All eleven exports are dated **2026-08-04**. They are the
+flows as they stood that day, not as they run today, and at least one flow
+has been edited since: `CO Response 2` gained a step on 2026-10-21
+(`docs/13-needs-review.md` § 7). No edit to Intake 2 or Intake 3 since
+August is recorded anywhere this project can read, and nothing here can
+read a flow's current definition. **What closes it** is the run history of
+Intake 2 and Intake 3 on the first sentinel the cloud engine writes - Intake
+2 on its first `scrub_result.json`, Intake 3 on its first
+`vendor_drafts.json` - each run Succeeded with its Parse JSON action green.
+That history is visible only to the flows' owner, signed in to Power
+Automate as `changeorder@`. **Open at the end of the day: the cloud engine
+has written no sentinel yet.**
+
+### § 1, item by item
+
+| # | On the day | State |
+|---|---|---|
+| 1.1 | `tests/test_intake_selection.py` passes inside `cutover-20261211b`. No run processed a change order, so the cloud engine has written no state file: the three in `Change Order Intake/state` are dated 2 October, 1 December and 8 December | **Half open**: the first state file the cloud engine writes names the newest intake by name |
+| 1.2 | Both intake logs read `LIVE TREE`, with `root='CO Managment Process'`; the store addressed the live folder. `tests/test_cutover.py` passes in the image | Confirmed |
+| 1.3 | No `Bid Tracker.xlsx` under `Change Order Intake` (16:15). The laptop, which carried the write, is off | Confirmed |
+| 1.4 | The laptop's half was seen: the lock it released reads `2026-12-11T08:14:30`, local time. The cloud engine has written none of the three fields. One difference this item did not name was seen instead: run reports are named in UTC (above) | **Open**: read the first cloud `scrub_result.json`, `vendor_drafts.json` and state file |
+| 1.5 | No sentinel written | **Open**: the first `vendor_drafts.json`, and Intake 3's run on it |
+| 1.6 | The first run reclaimed the laptop's released lock and said so; the lock file is gone from the live root afterwards. The three intake and classifier runs that completed did not overlap | Confirmed |
+| 1.7 | Both images built with `INCLUDE_LIBREOFFICE=false` | Confirmed |
+| 1.8 | No `400` in any of the day's logs. No run created a folder | Not exercised |
+| 1.9, 1.10 | With nothing to process and five items skipped, the intake runs took 2 min 36 s and 2 min 10 s from start to end; the classifier, with four items already holding a result, 66 s. No per-CO time yet | **Open**: the first run that processes a change order |
+| 1.11 | No item reached the classifier | Not exercised live |
+| 1.12 | The SharePoint copy was not replaced, by the decision of 2026-11-02 (disagreement 7): the live `render_qa_pdf.py` still carries its July date. The container renders with its own copy | As decided |
+| 1.13 | Not built. Does not gate cutover (the owner, 2026-12-10) | Open: the successor's first engine task |
+| 1.14 | The first tracker downloads as the engine app, on the failed run and again on the clean one: no `### TRACKER UNREADABLE` line, nothing in `run_summary.md` about an unreadable tracker | Confirmed |
+
+### The rest of § 9
+
+- **Step 3**: the owner's word for both tasks. Whether the third, duplicate
+  definition (`co-response-side-clasification`) carries no schedule was not
+  reported to this record.
+- **Step 5**: the parameters file holds `enableCoLive` true, the three
+  `coLive*` values, `coEngineImage` on the `b` tag and `enableCoShadow`
+  false. Two backups of the file from before each edit are on the owner's
+  machine, outside the repository.
+- **Step 7, SharePoint the same day (2.1, 2.3, 2.4)**: the owner's. Read at
+  17:29, the live `CO_Response_Agent_SKILL.md` was last modified on
+  2026-08-04, so the spec edits had not been applied by then. The
+  classifier's log printed nothing about the mirror.
+- **Step 9 is parked** by the owner until the following week. The shadow's
+  three jobs, the two by-hand leftovers and their five rules are all still
+  there, and the feed still runs every hour against the copy on the
+  change-order model key. With the laptop off, what the shadow's collector
+  compares against is no longer a laptop's answer (inferred, not read):
+  nothing it reports after 16:14 on this day belongs to the Part E record.
+- **Step 10**: the laptop is as it was, tasks disabled, nothing deleted.
+
+### The alerts: firing in Azure, and no email seen
+
+Phase 13's rules have been in production since 2026-12-10. On this day they
+did what they were written to do, and **no email from them has been seen**.
+
+Read on the day, read-only:
+
+- The action group has one email receiver, enabled, and its address is
+  `controlls@phb1899.com` exactly: twenty-one characters, two L's.
+- `PHB job silent - phbplat-prod-bas-collector-check` has fired at every
+  fifteen-minute evaluation since 18:14 on 2026-12-10. That is the parked
+  job never having completed, which is the silence test's own condition.
+  The alert's history shows the action group triggered at 18:14, 00:14,
+  06:14 and 12:14: once per six-hour mute, as the rule is written.
+- No alert processing rule was found that could have suppressed a
+  notification.
+- The owner has seen no email from Azure Monitor in the mailbox at all (the
+  owner's word).
+- Entra holds two similar addresses, `controlls@` (display name *Controlls*,
+  a licensed user account) and `controls@` (display name *Controls*). The
+  action group's is the first, as decided on 2026-11-02.
+
+**So the case is fired and not delivered**, somewhere between Azure Monitor
+handing the message over and the mailbox. Nothing readable from the owner's
+account says where: not the mailbox, not Azure's delivery log, not an
+Exchange message trace. A ticket is open with Vitis Technologies (the
+owner's word).
+
+The two new jobs' rules fired as § 9 step 6 said they would, and one fired
+for a real failure:
+
+- `PHB job failed - phbplat-prod-co-resp-classifier` at 16:40:26, for the
+  failed run that ended at 16:38:55. It is the first time a failure rule
+  has fired in Azure on a real `BackoffLimitExceeded`. The alert's history
+  shows the action group triggered a second later.
+- `PHB job silent - phbplat-prod-co-resp-classifier` from 16:35:32, a
+  minute after the job was created with no completed run, inside its hours.
+  It repeated at 16:50, 17:05 and 17:20, each inside the six-hour mute,
+  and raised nothing after the first completed run at 17:28. The intake
+  job's two rules did not fire at all: its first run completed three minutes
+  after the job was created.
+
+**The alert tests are not finished, and are not to be read as passed.**
+`docs/PHASE-13.md`'s two acceptance boxes stay open:
+
+1. No alert email has arrived. Until one is seen in the mailbox, a rule
+   firing in Azure tells nobody anything.
+2. The forced failure (`runbook.md` → *Testing the alerts*, step 3) has not
+   been run.
+3. The collector check job is still parked on `0 0 1 1 *`. The parked
+   schedule was on the command line of both of this day's deployments and
+   is not in the parameters file, so **the next template deployment that
+   leaves the argument off un-parks the job**. Until the tests are
+   finished, every deployment carries `basCollectorCheckCron="0 0 1 1 *"`.
+4. *Deployment two* and the write-up in `docs/phase-13-verification.md` § 4
+   follow those.
+
+Until then the change-order jobs are watched the way everything was before
+Phase 13: a person reads the executions and the run reports.
+
+### Still open
+
+| What | Whose | Closed by |
+|---|---|---|
+| The 0.5 caveat | The owner, as `changeorder@` | Intake 2's and Intake 3's run history on the first cloud-written sentinel |
+| Items 1.1, 1.4, 1.5, 1.9, 1.10 | Whoever reads the first real run | The first change order the cloud engine processes: its state file, its `scrub_result.json` and `vendor_drafts.json`, the time it took |
+| Item 1.11, and the classifier on a real vendor reply | The same | The first vendor reply the cloud classifier decides |
+| 2.1, 2.3, 2.4: the SharePoint spec and its relabelling | The owner | § 9 step 7 |
+| Alert email delivery | Vitis | An Azure Monitor email seen in the mailbox |
+| The Phase 13 acceptance tests | The owner, after delivery works | `runbook.md` → *Testing the alerts*, steps 3 to 5 |
+| The shadow's five jobs and five rules | The owner, parked until the following week | § 9 step 9 |
+| Item 1.13 | The successor | `HANDOVER.md` § 10 |
+| The rollback month, and the copy's deletion on 2027-01-15 | Whoever owns the platform | § 9 step 10 |
 
 ## Where the documents disagree, or have gone stale
 
